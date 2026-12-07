@@ -27,7 +27,7 @@ in
 
     terminal = pack "core CLI tools (fetch, browse, clipboard, av wrangling, compression)";
     rice = pack "ricing CLI (pywal, rofi)";
-    coding = pack "dev tooling (nix-alien, devenv, secret/keyring CLIs)";
+    coding = pack "dev tooling (nix-alien, devenv, claude code, secret/keyring CLIs)";
     keyboard = pack "QMK firmware tooling (the Vial GUI lives in frogix.vial)";
     gui = pack "personal GUI apps (obsidian, calibre, warpinator, obs, pandoc)";
     music = pack "music listening/library tools (production plugins live in frogix.musicMaking)";
@@ -92,6 +92,7 @@ in
         bubblewrap
         mp3val
         flac
+        gh
 
         # compressed stuff
         unar
@@ -115,6 +116,7 @@ in
         inputs.nix-alien.packages.${pkgs.stdenv.hostPlatform.system}.nix-alien
 
         devenv
+        claude-code
         gnome-keyring
         sops
       ];
