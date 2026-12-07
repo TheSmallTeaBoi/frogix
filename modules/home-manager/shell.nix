@@ -25,6 +25,20 @@ in
       shell = ["/run/current-system/sw/bin/bash"]
     '';
 
+    # ...but that only covers bare terminals. Starting an agent passes argv,
+    # which herdr-app wraps as `fish -ic 'command <argv>; exec <argv> -i'` —
+    # the person's login shell, so the tmux autostart in config.fish runs and
+    # execs tmux before the agent ever starts ("start an agent" dumped you in
+    # a plain tmux shell). The autostart guards on HERDR_ENV, which only the
+    # herdr TUI exports; herdr-core exports HC_TERMINAL_ID instead. conf.d is
+    # sourced before config.fish, so deriving the marker here lands in time
+    # for the guard and leaves the TUI path (HERDR_ENV already set) a no-op.
+    xdg.configFile."fish/conf.d/herdr-core.fish".text = ''
+      if set -q HC_TERMINAL_ID; and not set -q HERDR_ENV
+          set -gx HERDR_ENV 1
+      end
+    '';
+
     programs.fish = {
       enable = true;
       functions = {

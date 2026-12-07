@@ -23,6 +23,22 @@ in
     # electron apps should run native wayland
     environment.variables.NIXOS_OZONE_WL = "1";
 
+    # graphical apps (herdr, app launchers, systemctl --user units) inherit the
+    # session PATH, which on this setup lacks /run/current-system/sw/bin — so
+    # anything only on the system profile (pi, agy) is invisible to them even
+    # though a shell resolves it fine. systemd --user merges this into every
+    # session process's environment (environment.d is read by systemd --user at
+    # login, and niri-session runs in that scope).
+    environment.sessionVariables.PATH = lib.mkForce ([
+      "/run/wrappers/bin"
+      "$HOME/.nix-profile/bin"
+      "/nix/profile/bin"
+      "$HOME/.local/state/nix/profile/bin"
+      "/etc/profiles/per-user/$USER/bin"
+      "/nix/var/nix/profiles/default/bin"
+      "/run/current-system/sw/bin"
+    ]);
+
     programs.niri.enable = true;
 
     services.displayManager = {
