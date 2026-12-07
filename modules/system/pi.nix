@@ -171,11 +171,6 @@ in
           # openui: render_widget draws interactive dashboards, charts, diagrams
           # and maps inline in the TUI via OpenUI Lang — no browser, no network
           "npm:pi-openui"
-          # open-tui: polished header/footer, framed editor, git + telemetry
-          # status, compact tool rows, thinking peek and fullscreen copy
-          # buttons. settings live in ~/.pi/agent/open-tui.json via /open-tui;
-          # replaces the pretty-tui package (one TUI renderer at a time)
-          "npm:pi-open-tui"
           # rpiv-ask-user-question: registers the ask_user_question tool, a
           # structured questionnaire (typed options, multi-select, optional
           # external-editor answer) the model can put to the user instead of
@@ -319,7 +314,18 @@ in
 
     extensions = lib.mkOption {
       type = lib.types.listOf (lib.types.either lib.types.path lib.types.str);
-      default = [ ./pi/surplus-provider.ts ];
+      default = [
+        ./pi/surplus-provider.ts
+        # herdr-ask-user-blocked: bridge rpiv-ask-user-question's questionnaire
+        # into Herdr's agent attention. the plugin mounts its dialog via
+        # ctx.ui.custom() without pi's `blocked` option, so Herdr saw plain
+        # `working` while a question waited; this re-asserts the blocked OSC 7501
+        # status (which is what Herdr's "needs attention" reads) while the
+        # questionnaire waits. lives here, outside the npm package, so plugin
+        # updates and rebuilds keep it. redundant (and harmless) if the plugin
+        # adds native `blocked` support upstream
+        ./pi/herdr-ask-user-blocked.ts
+      ];
       defaultText = lib.literalExpression "[ ./pi/surplus-provider.ts ]";
       description = ''
         shared extensions passed to pi via --extension on every invocation.

@@ -171,6 +171,24 @@ function scopedBest(market) {
   };
 }
 
+// surplus's catalog publishes per-model reasoning capabilities in `m.reasoning`
+// ({mandatory, default_enabled, supported_efforts, default_effort}). pi would
+// otherwise offer its generic off/minimal/low/medium/high for every model, so
+// translate it to pi's thinkingLevelMap (string = value sent upstream, null =
+// level hidden; xhigh/max are opt-in and only shown when given a string).
+// no map when surplus lists no efforts: pi defaults then apply.
+const toLevelMap = (r) => {
+  const efforts = r?.supported_efforts;
+  if (!Array.isArray(efforts)) return r?.mandatory ? { off: null } : undefined;
+  const map = {};
+  for (const lvl of ["minimal", "low", "medium", "high"]) map[lvl] = efforts.includes(lvl) ? lvl : null;
+  for (const lvl of ["xhigh", "max"]) if (efforts.includes(lvl)) map[lvl] = lvl;
+  // "none" is surplus's name for reasoning off; mandatory models cannot turn it off
+  if (r.mandatory) map.off = null;
+  else if (efforts.includes("none")) map.off = "none";
+  return map;
+};
+
 const toPiModel = (m, market) => {
   const p = scopedBest(market);
   const routable = p.input != null && p.output != null;
@@ -183,9 +201,13 @@ const toPiModel = (m, market) => {
     type: "chat",
     id: m.id,
     name,
+    // gpt-oss-style models only declare reasoning through `m.reasoning`, not in
+    // supported_parameters/features
     reasoning:
       (m.supported_parameters ?? []).includes("reasoning") ||
-      (m.supported_features ?? []).includes("reasoning"),
+      (m.supported_features ?? []).includes("reasoning") ||
+      Boolean(m.reasoning?.mandatory || m.reasoning?.supported_efforts),
+    thinkingLevelMap: toLevelMap(m.reasoning),
     // pi models declare text|image input; video-capable entries (glm-5v-*)
     // just lose the video modality
     input: (m.architecture?.input_modalities ?? []).filter((x) => x === "text" || x === "image"),
@@ -304,17 +326,6 @@ export default function (pi) {
     apiKey: "$SURPLUS_API_KEY",
     api: "openai-completions",
     models: [
-      {
-        type: "chat",
-        id: "deepseek-v4.1-flash",
-        name: "DeepSeek V4.1 Flash",
-        reasoning: true,
-        input: ["text"],
-        contextWindow: 131072,
-        maxTokens: 65536,
-        compat: COMPAT,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      },
       {
         type: "chat",
         id: "glm-5.3-flash",
