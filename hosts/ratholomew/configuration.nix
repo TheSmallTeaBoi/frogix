@@ -133,12 +133,26 @@
       user = {
         directories = [
           ".barony"
+          ".browser"
+          # Nix's per-user fetcher/evaluation caches (flake input metadata,
+          # locked-input lookups and eval results). /nix itself is already
+          # persistent, so this keeps the metadata cache warm across tmpfs-root
+          # reboots without persisting the whole home cache.
+          ".cache/nix"
+          ".claude"
+          # Claude Code's data directory: auth credentials, per-project
+          # history/sessions, settings, todos. Wiping it on reboot logs you
+          # out of claude and loses session state; the onboarding config in
+          # ~/.claude.json is persisted separately in user.files.
           ".config"
           ".gemini"
           {
             directory = ".gnupg";
             mode = "0700";
           }
+          ".herdr" # herdr's worktree checkouts (~/.herdr/worktrees, the default
+          # worktree directory) and CLI self-update state; uncommitted agent work
+          # lives there, so a tmpfs root would destroy it on every reboot
           ".local/share/7DaysToDie"
           ".local/share/Beam Eye Tracker"
           ".local/share/BeamNG"

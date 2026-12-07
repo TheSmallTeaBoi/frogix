@@ -20,6 +20,12 @@ let
     || userCfg.initialHashedPassword != null
     || userCfg.initialPassword != null;
   isTmpfsRoot = (config.fileSystems."/".fsType or null) == "tmpfs";
+
+  # app caches that cost real work to regenerate. emacs is a home-manager area,
+  # so its flag is read through the hm tree (`or false` keeps non-frogix/
+  # standalone evals working); jerrito is a plain nixos program.
+  doomEmacsEnabled = config.home-manager.users.${user}.frogix.emacs.enable or false;
+  jerritoEnabled = config.programs.jerrito.enable or false;
 in
 {
   options.frogix.impermanence = {
@@ -33,7 +39,8 @@ in
       description = ''
         persist only declared system and user state under persistPath using
         nix-community/impermanence (NixOS bind mounts, not Home Manager
-        symlinks). auto-persists state for enabled frogix/system services,
+        symlinks). auto-persists state for enabled frogix/system services
+        (including doom emacs's cache and jerrito's downloaded model store),
         redirects sops-nix's age key and sshd host keys into persistPath, and
         caps journald/coredump usage. host disk mounts (/, /persist, /nix) stay
         in hosts/<name>/
@@ -160,9 +167,21 @@ in
       files = [
         "/etc/machine-id"
       ]
+      # plocate's index lives in /var/cache, not /var/lib; without it vitrina's
+      # launcher file search is dead until the first updatedb run past midnight.
+      # NOTE: a FILE, not a directory — a directories entry here makes the
+      # activation mkdir fail once updatedb has created the regular file.
+      ++ lib.optional config.services.locate.enable "/var/cache/locatedb"
       ++ cfg.extraFiles;
 
       directories = [
+        # Root's per-user nix fetcher cache. git-type flake inputs (e.g.
+        # niri-nix on codeberg) are always fetched through ~/.cache/nix/gitv3,
+        # never from the store — a tmpfs /root wipes it each reboot, forcing
+        # `sudo nixos-rebuild` to refetch from the network and breaking
+        # rebuilds entirely whenever an input forge is down. Users persist
+        # their own via frogix.impermanence.user.directories (see ratholomew).
+        "/root/.cache/nix"
         # NixOS UID/GID maps and declarative user tracking — critical so
         # dynamic system IDs never shift across reboots.
         "/var/lib/nixos"
@@ -174,9 +193,6 @@ in
       ++ lib.optional config.services.tailscale.enable "/var/lib/tailscale"
       ++ lib.optional config.services.displayManager.sddm.enable "/var/lib/sddm"
       ++ lib.optional config.services.infract.enable "/var/lib/infract"
-      # plocate's index lives in /var/cache, not /var/lib; without it vitrina's
-      # launcher file search is dead until the first updatedb run past midnight
-      ++ lib.optional config.services.locate.enable "/var/cache/locatedb"
       ++ lib.optional config.services.mysql.enable "/var/lib/mysql"
       ++ lib.optional config.services.postgresql.enable "/var/lib/postgresql"
       ++ lib.optional config.services.navidrome.enable "/var/lib/navidrome"
@@ -192,7 +208,18 @@ in
       ++ cfg.extraDirectories;
 
       users.${user} = {
-        directories = cfg.user.directories;
+        directories =
+          # doom's cache dir: emoji artwork (~7 MB re-downloaded on first use),
+          # projectile's project list + frecency, recentf/savehist/saveplace and
+          # undo-fu sessions. Regenerable, but not free, and a tmpfs root throws
+          # it away every boot.
+          lib.optional doomEmacsEnabled ".cache/doom"
+          # jerrito downloads a 1.5 GB GGUF into <cache>/models; only the model
+          # store is persisted. server.json/server.lock record a pid from the
+          # previous boot, and a persisted lock makes the next start wait 240 s
+          # for a server that can never come up (<15 min lock-age takeover).
+          ++ lib.optional jerritoEnabled ".cache/jerrito/models"
+          ++ cfg.user.directories;
         files = cfg.user.files;
       };
     };
