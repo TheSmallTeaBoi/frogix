@@ -76,7 +76,7 @@ false
 
 
 
-dev tooling (nix-alien, devenv, secret/keyring CLIs)
+dev tooling (nix-alien, devenv, claude code, secret/keyring CLIs)
 
 
 
@@ -728,7 +728,8 @@ false
 
 persist only declared system and user state under persistPath using
 nix-community/impermanence (NixOS bind mounts, not Home Manager
-symlinks). auto-persists state for enabled frogix/system services,
+symlinks). auto-persists state for enabled frogix/system services
+(including doom emacs’s cache and jerrito’s downloaded model store),
 redirects sops-nix’s age key and sshd host keys into persistPath, and
 caps journald/coredump usage. host disk mounts (/, /persist, /nix) stay
 in hosts/<name>/
@@ -1442,7 +1443,7 @@ attribute set of string
 
 ```nix
 {
-  PI_BG_HANDOFF_CONFIG = "/nix/store/46vjdw00lnqnmjkn1ymq9n1bhhbrkcab-pi-bg-handoff.json";
+  PI_BG_HANDOFF_CONFIG = "/nix/store/nqclsqizvsazd9wc6i6mr7ci65hkixqs-pi-bg-handoff.json";
 }
 ```
 
@@ -1702,7 +1703,6 @@ attribute set
     "npm:@agent-sh/computer-use-linux"
     "npm:pi-bg-handoff"
     "npm:pi-openui"
-    "npm:pi-open-tui"
     "npm:@juicesharp/rpiv-ask-user-question"
     "npm:@aliou/pi-guardrails"
     "npm:@shelken/pi-co-authored-by"
@@ -1711,7 +1711,7 @@ attribute set
   subagents = {
     defaultModel = "inherit";
     defaultSubagentOnlyExtensions = [
-      "/nix/store/q3hay99c6giqbql4jd6xvmf59lfsjkzp-surplus-provider.ts"
+      "/nix/store/v4x4c8g24k945pp5n5809i423vi3i93w-surplus-provider.ts"
     ];
   };
   theme = "system";
