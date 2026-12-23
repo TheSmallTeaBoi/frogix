@@ -9,6 +9,7 @@ Singleton {
 
     property var sinks: []
     property var sources: []
+    property var sinkInputs: []
     property string defaultSink: ""
     property string defaultSource: ""
     property real sinkVol: 0
@@ -24,8 +25,13 @@ Singleton {
             onRead: (line) => {
                 const isSink = line.indexOf("on sink ") >= 0
                 const isSource = line.indexOf("on source ") >= 0
-                if (!isSink && !isSource)
+                const isInput = line.indexOf("on sink-input ") >= 0
+                if (!isSink && !isSource && !isInput)
                     return
+                if (isInput) {
+                    sinkInputsProc.running = true
+                    return
+                }
                 if (line.indexOf("'change'") >= 0) {
                     if (isSink)
                         sinkVolProc.running = true
@@ -51,6 +57,7 @@ Singleton {
         statusProc.running = true
         sinkVolProc.running = true
         sourceVolProc.running = true
+        sinkInputsProc.running = true
     }
 
     function apply(args) {
@@ -85,6 +92,17 @@ Singleton {
 
     function setDefault(id) {
         apply(["set-default", id])
+    }
+
+    function setSinkInputVolume(id, v) {
+        const clamped = Math.max(0, Math.min(1, v))
+        root.sinkInputs = root.sinkInputs.map(a => a.id === id ? Object.assign({}, a, { vol: clamped }) : a)
+        Quickshell.execDetached(["pactl", "set-sink-input-volume", String(id), `${Math.round(clamped * 100)}%`])
+    }
+
+    function toggleSinkInputMute(id) {
+        root.sinkInputs = root.sinkInputs.map(a => a.id === id ? Object.assign({}, a, { muted: !a.muted }) : a)
+        Quickshell.execDetached(["pactl", "set-sink-input-mute", String(id), "toggle"])
     }
 
     Timer {
@@ -174,6 +192,37 @@ Singleton {
                     root.sourceVol = parseFloat(m[1])
                     root.sourceMuted = Boolean(m[2])
                 }
+            }
+        }
+    }
+
+    Process {
+        id: sinkInputsProc
+        command: ["pactl", "list", "sink-inputs"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const blocks = this.text.split(/Sink Input #/)
+                const apps = []
+                for (let i = 1; i < blocks.length; i++) {
+                    const b = blocks[i]
+                    const idM = b.match(/^(\d+)/)
+                    if (!idM)
+                        continue
+                    const muteM = b.match(/Mute:\s*(yes|no)/)
+                    const volM = b.match(/Volume:[^\n]*?(\d+)%/)
+                    const appM = b.match(/application\.name\s*=\s*"([^"]+)"/)
+                    const nodeM = b.match(/node\.name\s*=\s*"([^"]+)"/)
+                    const name = appM ? appM[1] : (nodeM ? nodeM[1] : `Stream ${idM[1]}`)
+                    if (name.startsWith("ee_soe_") || name === "Output Level Meter" || name === "Spectrum")
+                        continue
+                    apps.push({
+                        id: idM[1],
+                        name: name,
+                        vol: volM ? Math.min(1, parseInt(volM[1], 10) / 100) : 1,
+                        muted: muteM ? muteM[1] === "yes" : false
+                    })
+                }
+                root.sinkInputs = apps
             }
         }
     }

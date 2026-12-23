@@ -8,32 +8,122 @@
 let
   cfg = config.frogix.vitrina;
 
-  # brightness via DDC/CI (this box has no sysfs backlight — brightnessctl
-  # was adjusting a scrolllock led). the shadow value file drives the
-  # vitrina OSD; setvcp runs async so the keys feel instant.
+  # display-aware brightness helper: prefers sysfs backlight (laptops /
+  # internal panels) via brightnessctl, falls back to DDC/CI (external
+  # monitors) via ddcutil, and reports "unavailable" when neither exists.
+  # The shadow value file drives the vitrina OSD and Control Center slider.
   vitrina-bright = pkgs.writeShellApplication {
     name = "vitrina-bright";
     runtimeInputs = with pkgs; [
       coreutils
+      brightnessctl
       ddcutil
       gawk
     ];
     text = ''
       f="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/vitrina-bright"
-      if [ -s "$f" ]; then
-        v=$(cat "$f")
-      else
-        v=$(ddcutil getvcp 10 --brief 2>/dev/null | awk '{print $4}' | head -1)
-        case "$v" in ""|*[!0-9]*) v=50;; esac
-      fi
+
+      backend() {
+        if compgen -G "/sys/class/backlight/*" >/dev/null 2>&1; then
+          echo "sysfs"
+        elif compgen -G "/dev/i2c-*" >/dev/null 2>&1 && ddcutil detect --brief 2>/dev/null | grep -q "^Display "; then
+          echo "ddc"
+        else
+          echo "none"
+        fi
+      }
+
+      read_val() {
+        case "$1" in
+          sysfs)
+            local cur max
+            cur="$(brightnessctl get 2>/dev/null || echo 0)"
+            max="$(brightnessctl max 2>/dev/null || echo 100)"
+            [ "$max" -gt 0 ] || max=100
+            echo $(( cur * 100 / max ))
+            ;;
+          ddc)
+            if [ -s "$f" ]; then
+              cat "$f"
+            else
+              local v
+              v="$(ddcutil getvcp 10 --brief 2>/dev/null | awk '{print $4}' | head -1)"
+              case "$v" in ""|*[!0-9]*) v=50 ;; esac
+              echo "$v"
+            fi
+            ;;
+          *)
+            echo ""
+            ;;
+        esac
+      }
+
+      b="$(backend)"
       case "''${1:-}" in
-        up) v=$((v + 10));;
-        down) v=$((v - 10));;
+        status)
+          if [ "$b" = "none" ]; then
+            echo "unavailable"
+          else
+            v="$(read_val "$b")"
+            case "$v" in ""|*[!0-9]*) v=50 ;; esac
+            printf 'available %s\n' "$v"
+          fi
+          exit 0
+          ;;
+      esac
+
+      [ "$b" = "none" ] && exit 0
+
+      v="$(read_val "$b")"
+      case "$v" in ""|*[!0-9]*) v=50 ;; esac
+      case "''${1:-}" in
+        up) v=$((v + 10)) ;;
+        down) v=$((v - 10)) ;;
+        set)
+          case "''${2:-}" in
+            ""|*[!0-9]*) exit 1 ;;
+            *) v="$2" ;;
+          esac
+          ;;
       esac
       [ "$v" -gt 100 ] && v=100
       [ "$v" -lt 0 ] && v=0
-      ddcutil setvcp 10 "$v" >/dev/null 2>&1 &
+
+      if [ "$b" = "sysfs" ]; then
+        brightnessctl set "''${v}%" >/dev/null 2>&1 || true
+      else
+        ddcutil setvcp 10 "$v" >/dev/null 2>&1 &
+      fi
       printf '%s' "$v" > "$f"
+    '';
+  };
+
+  # color picker: uses niri's native compositor color picker (`niri msg pick-color`),
+  # copies the #rrggbb hex code to the clipboard, and sends a confirmation notification.
+  vitrina-colorpick = pkgs.writeShellApplication {
+    name = "vitrina-colorpick";
+    runtimeInputs = with pkgs; [
+      niri
+      wl-clipboard
+      libnotify
+      gnugrep
+      coreutils
+    ];
+    text = ''
+      if [ -z "''${NIRI_SOCKET:-}" ]; then
+        niri_dir="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+        for s in "$niri_dir"/niri*.sock; do
+          if [ -S "$s" ]; then
+            export NIRI_SOCKET="$s"
+            break
+          fi
+        done
+      fi
+      out="$(niri msg pick-color 2>/dev/null || true)"
+      hex="$(printf '%s\n' "$out" | grep -oE '#[0-9a-fA-F]{6}' | head -n1 || true)"
+      [ -n "$hex" ] || exit 0
+      printf '%s' "$hex" | wl-copy
+      notify-send -a "Color Picker" "Copied $hex" "Hex color copied to clipboard"
     '';
   };
 
@@ -224,6 +314,164 @@ let
     '';
   };
 
+  # privacy indicator probe: prints "<mic> <cam>" (0 or 1 each) for active
+  # microphone or webcam capture. Checks PipeWire running capture sources and
+  # falls back to fuser on /dev/video* for direct V4L2 clients.
+  vitrina-devices = pkgs.writeShellApplication {
+    name = "vitrina-devices";
+    runtimeInputs = with pkgs; [
+      pipewire
+      jq
+      psmisc
+      coreutils
+    ];
+    text = ''
+      mic=0
+      cam=0
+      if dump="$(pw-dump 2>/dev/null)"; then
+        read -r mic cam < <(printf '%s' "$dump" | jq -r '
+          [ .[] | select(.type == "PipeWire:Interface:Node" and .info.state == "running") | (.info.props["media.class"] // "") ] as $c |
+          (if ($c | any(. == "Audio/Source")) then 1 else 0 end),
+          (if ($c | any(. == "Video/Source" or . == "Stream/Input/Video")) then 1 else 0 end)
+        ' | paste -sd ' ' -) || true
+      fi
+      if [ "$cam" = 0 ] && compgen -G "/dev/video*" >/dev/null 2>&1; then
+        if fuser /dev/video* >/dev/null 2>&1; then
+          cam=1
+        fi
+      fi
+      printf '%s %s\n' "''${mic:-0}" "''${cam:-0}"
+    '';
+  };
+
+  # wallpaper/theme cycle controller: customizes or disables the wal-cycle
+  # user timer via a systemd drop-in override, and supports immediate shuffle.
+  vitrina-walcycle = pkgs.writeShellApplication {
+    name = "vitrina-walcycle";
+    runtimeInputs = with pkgs; [
+      coreutils
+      systemd
+    ];
+    text = ''
+            state_dir="''${XDG_STATE_HOME:-$HOME/.local/state}"
+            mins_file="$state_dir/vitrina-walcycle-mins"
+            dropin_dir="''${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/wal-cycle.timer.d"
+            dropin="$dropin_dir/override.conf"
+            default_mins="${toString config.frogix.pywal.cycleInterval}"
+
+            read_mins() {
+              if [ -r "$mins_file" ]; then
+                tr -d '[:space:]' < "$mins_file"
+              else
+                printf '%s' "$default_mins"
+              fi
+            }
+
+            case "''${1:-status}" in
+              status)
+                mins="$(read_mins)"
+                case "$mins" in ""|*[!0-9]*) mins="$default_mins" ;; esac
+                if systemctl --user is-active --quiet wal-cycle.timer 2>/dev/null; then
+                  printf '1 %s\n' "$mins"
+                else
+                  printf '0 %s\n' "$mins"
+                fi
+                ;;
+              set)
+                mins="''${2:-0}"
+                case "$mins" in ""|*[!0-9]*) exit 2 ;; esac
+                mkdir -p "$state_dir" "$dropin_dir"
+                printf '%s\n' "$mins" > "$mins_file"
+                if [ "$mins" -le 0 ]; then
+                  cat > "$dropin" <<'EOF'
+      [Timer]
+      OnBootSec=
+      OnUnitActiveSec=
+      EOF
+                  systemctl --user daemon-reload >/dev/null 2>&1 || true
+                  systemctl --user stop wal-cycle.timer >/dev/null 2>&1 || true
+                else
+                  cat > "$dropin" <<EOF
+      [Timer]
+      OnBootSec=
+      OnUnitActiveSec=
+      OnBootSec=''${mins}min
+      OnUnitActiveSec=''${mins}min
+      EOF
+                  systemctl --user daemon-reload >/dev/null 2>&1 || true
+                  systemctl --user restart wal-cycle.timer >/dev/null 2>&1 || true
+                fi
+                ;;
+              next)
+                systemctl --user start wal-cycle.service >/dev/null 2>&1 || true
+                ;;
+              *)
+                echo "usage: vitrina-walcycle status|set <mins>|next" >&2
+                exit 2
+                ;;
+            esac
+    '';
+  };
+
+  # lists wallpaper image paths from FROGIX_WALLPAPERS_DIR for the Appearance
+  # thumbnail grid (capped to keep UI memory light).
+  vitrina-wallpapers = pkgs.writeShellApplication {
+    name = "vitrina-wallpapers";
+    runtimeInputs = with pkgs; [
+      coreutils
+      findutils
+    ];
+    text = ''
+      dir="''${FROGIX_WALLPAPERS_DIR:-${toString config.frogix.wallpapersDir}}"
+      [ -d "$dir" ] || exit 0
+      find "$dir" -maxdepth 3 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) 2>/dev/null | sort | head -n 60
+    '';
+  };
+
+  # lightweight CPU / RAM / temperature probe for the Controls footer strip.
+  # Prints "<cpu%> <ram%> <tempC>" (tempC is "-" if no thermal sensor found).
+  vitrina-sysstats = pkgs.writeShellApplication {
+    name = "vitrina-sysstats";
+    runtimeInputs = with pkgs; [
+      coreutils
+      gawk
+    ];
+    text = ''
+      read -r _ u1 n1 s1 i1 w1 q1 sq1 st1 _ < /proc/stat
+      sleep 0.15
+      read -r _ u2 n2 s2 i2 w2 q2 sq2 st2 _ < /proc/stat
+      t1=$((u1+n1+s1+i1+w1+q1+sq1+st1))
+      t2=$((u2+n2+s2+i2+w2+q2+sq2+st2))
+      dt=$((t2 - t1))
+      di=$(( (i2 + w2) - (i1 + w1) ))
+      if [ "$dt" -gt 0 ]; then
+        cpu=$(( (dt - di) * 100 / dt ))
+      else
+        cpu=0
+      fi
+
+      ram="$(awk '/MemTotal:/ {t=$2} /MemAvailable:/ {a=$2} END { if (t>0) printf "%d", (t-a)*100/t; else print 0 }' /proc/meminfo)"
+
+      temp="-"
+      for f in /sys/class/hwmon/hwmon*/temp1_input /sys/class/thermal/thermal_zone*/temp; do
+        if [ -r "$f" ]; then
+          raw="$(cat "$f" 2>/dev/null || true)"
+          case "$raw" in
+            *[!0-9]*|"") continue ;;
+            *)
+              if [ "$raw" -gt 1000 ]; then
+                temp=$((raw / 1000))
+                break
+              fi
+              ;;
+          esac
+        fi
+      done
+
+      printf '%s %s %s\n' "$cpu" "$ram" "$temp"
+    '';
+  };
+
   # the music player and editor are nixos-side choices (frogix.packages and
   # frogix.shell), read through nixosConfig; standalone home-manager eval (the
   # docs pass) has no nixosConfig, and the emacs area is the editor fallback.
@@ -333,7 +581,10 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    home.sessionVariables.FROGIX_MAIN_SCREEN = config.frogix.screens.main;
+    home.sessionVariables = {
+      FROGIX_MAIN_SCREEN = config.frogix.screens.main;
+      FROGIX_WALLPAPERS_DIR = toString config.frogix.wallpapersDir;
+    };
     home.packages = [
       pkgs.quickshell
       pkgs.playerctl
@@ -341,13 +592,19 @@ in
       pkgs.ddcutil
       pkgs.wlsunset
       pkgs.libqalculate
-      pkgs.curl # lyrics fetch in shell.qml
+      pkgs.curl # lyrics + calendar weather fetch
+      pkgs.libnotify # timer & color-picker notifications
       vitrina-bright
+      vitrina-colorpick
       vitrina-nightlight
       vitrina-caffeine
       vitrina-lock
       vitrina-lock-suspend
       vitrina-record
+      vitrina-devices
+      vitrina-walcycle
+      vitrina-wallpapers
+      vitrina-sysstats
     ];
 
     # keep libqalculate's exchange-rate cache fresh so the launcher's qalc
@@ -392,13 +649,39 @@ in
     };
 
     xdg.configFile."vitrina" = {
-      # ship the static qml plus the generated hotkey cheatsheet as one dir
+      # ship the static qml plus the generated hotkey cheatsheet as one dir;
+      # symlink the directory as a whole so onChange fires once per rebuild
+      # and restarts any running quickshell instance inside the user's session.
       source = pkgs.runCommand "vitrina-config" { } ''
         cp -r ${./vitrina} $out
         chmod -R u+w $out
         cp ${hotkeysJson} $out/hotkeys.json
       '';
-      recursive = true;
+      onChange = ''
+        uid="$(id -u)"
+        export XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$uid}"
+        if ${pkgs.procps}/bin/pgrep -u "$uid" -f "quickshell.*vitrina" >/dev/null 2>&1; then
+          ${pkgs.quickshell}/bin/qs kill --any-display -p "${config.xdg.configHome}/vitrina" >/dev/null 2>&1 \
+            || ${pkgs.procps}/bin/pkill -u "$uid" -f "/bin/(\.quickshell-wrapped|quickshell) .*vitrina" || true
+          sleep 0.3
+          niri_sock="''${NIRI_SOCKET:-}"
+          if [ -z "$niri_sock" ]; then
+            for s in "$XDG_RUNTIME_DIR"/niri*.sock; do
+              if [ -S "$s" ]; then
+                niri_sock="$s"
+                break
+              fi
+            done
+          fi
+          if [ -n "$niri_sock" ]; then
+            NIRI_SOCKET="$niri_sock" ${pkgs.niri}/bin/niri msg action spawn -- \
+              ${pkgs.quickshell}/bin/quickshell -p "${config.xdg.configHome}/vitrina" >/dev/null 2>&1 || true
+          else
+            ${pkgs.systemd}/bin/systemd-run --user --quiet --collect -p KillMode=process \
+              ${pkgs.quickshell}/bin/quickshell -p "${config.xdg.configHome}/vitrina" || true
+          fi
+        fi
+      '';
     };
 
     # emoji search dataset, shared with rofi-emoji so both stay in sync

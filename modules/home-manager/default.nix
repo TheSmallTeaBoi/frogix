@@ -25,6 +25,7 @@
     ./pywal.nix
     ./sunshine.nix
     ./tmux.nix
+    ./update-notifier.nix
     ./vesktop.nix
     ./vitrina.nix
     ./xdg.nix

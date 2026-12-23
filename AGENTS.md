@@ -133,7 +133,25 @@ Rules for options:
    `flake.nix`'s `nixosDocModule` / `hmDocModule` — otherwise the docs eval
    fails. `frogix.user`, `frogix.home.stateVersion`, `home.username`,
    `home.homeDirectory`, and `home.stateVersion` are already seeded there.
-5. Regenerate docs and format (commands below).
+5. Add an entry to `CHANGELOG.md` if the change is user-facing (new module,
+   option rename/removal, changed default, or breaking behaviour — see
+   *Update the changelog* below).
+6. Regenerate docs and format (commands below).
+
+### Update the changelog
+
+`CHANGELOG.md` is read by `frogix-changelog` (part of `frogix.updateNotifier`)
+to surface unread changes in new shells after a user pulls and rebuilds.
+
+- Add an entry at the **top** of `CHANGELOG.md` (newest first) whenever you
+  ship a user-facing change: new modules or notable features, renamed/removed
+  options, changed defaults, or anything requiring a host config edit. Skip
+  trivial internal refactors, formatting-only commits, or host-only tweaks.
+- Start every entry with a `## YYYY-MM-DD — <short title>` heading.
+  `frogix-changelog` tracks read state by exact heading line, so do not
+  rewrite or delete headings of already-published entries.
+- Keep bullets concise and action-oriented; call out any required host config
+  changes explicitly.
 
 ### Add a host
 

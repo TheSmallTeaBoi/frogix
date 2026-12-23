@@ -626,39 +626,54 @@ class ExtraFilterIndex:
         return False
 
     def is_denyallow_blocked(
-        self, req_url: str, first_party_url: str, rtype: str
+        self, req_url: str, first_party_url: str, rtype: str, fp_host: str = ""
     ) -> bool:
         """O(1) check for ``*$script,3p,denyallow=...,domain=...`` rules."""
         if not self.denyallow_count:
             return False
+        if not fp_host:
+            try:
+                fp_host = (urlsplit(first_party_url).hostname or "").lower()
+            except ValueError:
+                return False
+        if not fp_host:
+            return False
+
+        # Fast path: 99%+ of hosts have no $denyallow rules — skip parsing req_url
+        fp_keys = _domain_keys(fp_host)
+        matched_rules = None
+        for k in fp_keys:
+            rules = self.denyallow_rules.get(k)
+            if rules:
+                if matched_rules is None:
+                    matched_rules = list(rules)
+                else:
+                    matched_rules.extend(rules)
+        if not matched_rules:
+            return False
+
         try:
             r_host = (urlsplit(req_url).hostname or "").lower()
-            fp_host = (urlsplit(first_party_url).hostname or "").lower()
         except ValueError:
             return False
-        if not r_host or not fp_host:
+        if not r_host:
             return False
 
         is_3p = _etld1(r_host) != _etld1(fp_host)
-        fp_keys = _domain_keys(fp_host)
         fp_key_set = set(fp_keys)
         r_keys = set(_domain_keys(r_host))
 
-        for k in fp_keys:
-            rules = self.denyallow_rules.get(k)
-            if not rules:
+        for types, tp_only, allow_list, exc_doms in matched_rules:
+            if tp_only and not is_3p:
                 continue
-            for types, tp_only, allow_list, exc_doms in rules:
-                if tp_only and not is_3p:
-                    continue
-                if types and rtype not in types:
-                    continue
-                if exc_doms and fp_key_set.intersection(exc_doms):
-                    continue
-                # If request host is in denyallow, it is ALLOWED by this rule
-                if r_keys.intersection(allow_list):
-                    continue
-                return True
+            if types and rtype not in types:
+                continue
+            if exc_doms and fp_key_set.intersection(exc_doms):
+                continue
+            # If request host is in denyallow, it is ALLOWED by this rule
+            if r_keys.intersection(allow_list):
+                continue
+            return True
         return False
 
     def is_popup_blocked(self, target_url: str, opener_url: str) -> bool:

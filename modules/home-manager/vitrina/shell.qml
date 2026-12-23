@@ -54,10 +54,44 @@ ShellRoot {
                     applyWs(evt.WorkspacesChanged.workspaces)
                 } else if (evt.WorkspaceActivated) {
                     activateWs(evt.WorkspaceActivated.id, evt.WorkspaceActivated.focused)
+                } else if (evt.WindowFocusChanged || evt.WindowsChanged || evt.WindowOpenedOrChanged || evt.WindowClosed) {
+                    focusedWinProc.running = false
+                    focusedWinProc.running = true
                 }
             }
         }
         onExited: (code) => wsRestart.restart()
+    }
+
+    /* ---------------------------------------------------------------- active window pill */
+    property string activeAppName: ""
+    property string activeAppIcon: ""
+
+    Process {
+        id: focusedWinProc
+        command: ["sh", "-c", `${shell.niriSockInit} exec niri msg --json focused-window`]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let win = null
+                try {
+                    win = JSON.parse(this.text)
+                } catch (e) {
+                    return
+                }
+                if (!win || !win.id) {
+                    shell.activeAppName = ""
+                    shell.activeAppIcon = ""
+                    return
+                }
+                const appId = String(win.app_id || "").trim()
+                const title = String(win.title || "").trim()
+                const entry = appId.length > 0 ? (DesktopEntries.heuristicLookup(appId) ?? DesktopEntries.byId(appId)) : null
+                const pretty = entry && entry.name ? entry.name : (appId.length > 0 ? appId.split(".").pop() : title)
+                shell.activeAppName = pretty.length > 0 ? (pretty.charAt(0).toUpperCase() + pretty.slice(1)) : ""
+                shell.activeAppIcon = entry && entry.icon ? shell.resolveAppIcon(entry.icon) : (appId.length > 0 ? shell.resolveAppIcon(appId) : "")
+            }
+        }
     }
 
     function applyWs(list) {
@@ -126,6 +160,14 @@ ShellRoot {
         }
     }
 
+    function focusWorkspace(idx) {
+        Quickshell.execDetached(["sh", "-c", `${shell.niriSockInit} exec niri msg action focus-workspace "$1"`, "--", String(idx)])
+    }
+
+    function stepWorkspace(down) {
+        Quickshell.execDetached(["sh", "-c", `${shell.niriSockInit} exec niri msg action ${down ? "focus-workspace-down" : "focus-workspace-up"}`])
+    }
+
     NotificationServer {
         id: ns
         bodySupported: true
@@ -135,16 +177,128 @@ ShellRoot {
         onNotification: (n) => {
             n.tracked = true
             shell.hasUnread = true
-            if (shell.dnd)
+            const nextTimes = Object.assign({}, shell.notifTimes)
+            nextTimes[n.id] = Date.now()
+            shell.notifTimes = nextTimes
+            if (shell.dnd || shell.isAppMuted(n.appName))
                 return
             if (!shell.islandExpanded) {
                 shell.flashNotif = n
-                notifFlashTimer.restart()
+                shell.startNotifCountdown()
             }
         }
     }
 
+    property var mutedApps: []
+
+    FileView {
+        id: mutedAppsFile
+        path: `${Quickshell.env("HOME")}/.local/state/vitrina-muted-apps`
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            const lines = String(text()).split("\n").map(s => s.trim()).filter(s => s.length > 0)
+            shell.mutedApps = lines
+        }
+        onLoadFailed: shell.mutedApps = []
+    }
+
+    function isAppMuted(appName) {
+        const key = String(appName || "").trim().toLowerCase()
+        if (key.length === 0)
+            return false
+        return mutedApps.some(a => a.toLowerCase() === key)
+    }
+
+    function toggleAppMute(appName) {
+        const name = String(appName || "").trim()
+        if (name.length === 0)
+            return
+        const key = name.toLowerCase()
+        const next = isAppMuted(name) ? mutedApps.filter(a => a.toLowerCase() !== key) : mutedApps.concat([name])
+        mutedApps = next
+        mutedAppsFile.setText(next.join("\n") + (next.length > 0 ? "\n" : ""))
+    }
+
     property var flashNotif: null
+    property var notifTimes: ({})
+    property real notifProgress: 0
+    property real nowTick: Date.now()
+    property bool notifHovering: false
+
+    Timer {
+        id: ageTickTimer
+        interval: 30000
+        repeat: true
+        running: true
+        onTriggered: shell.nowTick = Date.now()
+    }
+
+    NumberAnimation {
+        id: notifCountdownAnim
+        target: shell
+        property: "notifProgress"
+        from: 1
+        to: 0
+        duration: 8000
+        easing.type: Easing.Linear
+        paused: shell.notifHovering
+        onFinished: {
+            if (shell.notifProgress <= 0.001 && !shell.notifHovering)
+                shell.flashNotif = null
+        }
+    }
+
+    function startNotifCountdown() {
+        notifCountdownAnim.stop()
+        shell.notifProgress = 1
+        notifCountdownAnim.start()
+    }
+
+    function stopNotifCountdown() {
+        notifCountdownAnim.stop()
+        shell.notifProgress = 0
+    }
+
+    function fmtAge(id, nowMs) {
+        const ts = notifTimes[id]
+        if (!ts)
+            return ""
+        const sec = Math.max(0, Math.floor((nowMs - ts) / 1000))
+        if (sec < 60)
+            return "now"
+        const min = Math.floor(sec / 60)
+        if (min < 60)
+            return min + "m"
+        const hr = Math.floor(min / 60)
+        if (hr < 24)
+            return hr + "h"
+        return Math.floor(hr / 24) + "d"
+    }
+
+    function resolveNotifIcon(n) {
+        if (!n)
+            return ""
+        const raw = String(n.appIcon || "").trim()
+        if (raw.length > 0) {
+            if (raw.startsWith("file://"))
+                return raw
+            if (raw.startsWith("/"))
+                return "file://" + raw
+            const resolved = resolveAppIcon(raw)
+            if (resolved && resolved.length > 0)
+                return resolved
+        }
+        const entry = String(n.desktopEntry || "").trim()
+        if (entry.length > 0) {
+            const byEntry = resolveAppIcon(entry)
+            if (byEntry && byEntry.length > 0)
+                return byEntry
+        }
+        return ""
+    }
+
     /* mirrors island.expanded; the notification server lives outside the
        panel component, so it can't reach the island's id directly */
     property bool islandExpanded: false
@@ -153,8 +307,11 @@ ShellRoot {
     onDndChanged: {
         if (dnd) {
             flashNotif = null
-            notifFlashTimer.stop()
+            notifHovering = false
+            stopNotifCountdown()
         }
+        if (shell.osdArmed)
+            shell.showToggleOsd("\uf1f6", dnd ? "Do Not Disturb On" : "Do Not Disturb Off", dnd)
     }
 
     /* do not disturb is a shell setting, so persist it outside the nix store */
@@ -176,10 +333,18 @@ ShellRoot {
     }
 
     property bool nightLight: false
+    onNightLightChanged: {
+        if (shell.osdArmed)
+            shell.showToggleOsd("\uf186", nightLight ? "Night Light On" : "Night Light Off", nightLight)
+    }
 
     /* caffeine (idle inhibit) switch state, mirrored by the vitrina-caffeine
        script */
     property bool caffeine: false
+    onCaffeineChanged: {
+        if (shell.osdArmed)
+            shell.showToggleOsd("\uf0f4", caffeine ? "Caffeine On" : "Caffeine Off", caffeine)
+    }
 
     FileView {
         path: `${shell.runtimeDir}/vitrina-caffeine`
@@ -228,6 +393,335 @@ ShellRoot {
                 islandWindow.expanded = false
             }
             closeLauncher()
+        }
+    }
+
+    /* ---------------------------------------------------------------- timer / pomodoro */
+    property int timerRemaining: 0
+    property int timerTotal: 0
+    property bool timerRunning: false
+    property string timerLabel: ""
+
+    Timer {
+        id: countdownTimer
+        interval: 1000
+        repeat: true
+        running: shell.timerRunning && shell.timerRemaining > 0
+        onTriggered: {
+            if (shell.timerRemaining > 1) {
+                shell.timerRemaining -= 1
+            } else {
+                const doneLabel = shell.timerLabel.length > 0 ? shell.timerLabel : "Timer"
+                shell.timerRemaining = 0
+                shell.timerTotal = 0
+                shell.timerRunning = false
+                shell.timerLabel = ""
+                Quickshell.execDetached(["notify-send", "-u", "critical", "-a", "Timer", doneLabel + " finished", "Countdown reached 0:00"])
+            }
+        }
+    }
+
+    function startTimer(seconds, label) {
+        const s = Math.max(1, Math.floor(seconds))
+        shell.timerTotal = s
+        shell.timerRemaining = s
+        shell.timerLabel = label || "Timer"
+        shell.timerRunning = true
+    }
+
+    function toggleTimerPause() {
+        if (shell.timerRemaining <= 0)
+            return
+        shell.timerRunning = !shell.timerRunning
+    }
+
+    function cancelTimer() {
+        shell.timerRunning = false
+        shell.timerRemaining = 0
+        shell.timerTotal = 0
+        shell.timerLabel = ""
+    }
+
+    function parseTimerDuration(raw) {
+        const s = String(raw || "").trim().toLowerCase()
+        if (s.length === 0)
+            return 0
+        if (/^\d+$/.test(s))
+            return parseInt(s, 10) * 60
+        let total = 0
+        let matched = false
+        const re = /(\d+)\s*([hms])/g
+        let m
+        while ((m = re.exec(s)) !== null) {
+            matched = true
+            const n = parseInt(m[1], 10)
+            if (m[2] === "h")
+                total += n * 3600
+            else if (m[2] === "m")
+                total += n * 60
+            else
+                total += n
+        }
+        return matched ? total : 0
+    }
+
+    /* ---------------------------------------------------------------- display brightness */
+    property bool brightAvailable: false
+    property real brightVal: 0.5
+
+    Process {
+        id: brightStatusProc
+        command: ["vitrina-bright", "status"]
+        running: true
+        stdout: SplitParser {
+            onRead: (line) => {
+                const parts = line.trim().split(/\s+/)
+                if (parts[0] === "available") {
+                    shell.brightAvailable = true
+                    const v = parseInt(parts[1], 10)
+                    if (!isNaN(v))
+                        shell.brightVal = Math.max(0, Math.min(1, v / 100))
+                } else {
+                    shell.brightAvailable = false
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: brightSetTimer
+        interval: 120
+        property int pct: 50
+        onTriggered: Quickshell.execDetached(["vitrina-bright", "set", String(pct)])
+    }
+
+    function setBrightness(v) {
+        if (!shell.brightAvailable)
+            return
+        const clamped = Math.max(0, Math.min(1, v))
+        shell.brightVal = clamped
+        brightSetTimer.pct = Math.round(clamped * 100)
+        brightSetTimer.restart()
+    }
+
+    /* ---------------------------------------------------------------- appearance & wallpapers */
+    property string riceMode: "dark"
+    property bool walCycleEnabled: true
+    property int walCycleMins: 15
+    property var wallpapers: []
+
+    FileView {
+        id: riceModeView
+        path: `${Quickshell.env("HOME")}/.config/rice/mode`
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            const m = String(text()).trim()
+            shell.riceMode = m === "light" ? "light" : "dark"
+        }
+        onLoadFailed: shell.riceMode = "dark"
+    }
+
+    Process {
+        id: walCycleStatusProc
+        command: ["vitrina-walcycle", "status"]
+        running: true
+        stdout: SplitParser {
+            onRead: (line) => {
+                const parts = line.trim().split(/\s+/)
+                if (parts.length >= 2) {
+                    shell.walCycleEnabled = parts[0] === "1"
+                    const m = parseInt(parts[1], 10)
+                    if (!isNaN(m))
+                        shell.walCycleMins = m
+                }
+            }
+        }
+    }
+
+    Process {
+        id: wallpapersProc
+        command: ["vitrina-wallpapers"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                shell.wallpapers = this.text.split("\n").map(s => s.trim()).filter(s => s.length > 0)
+            }
+        }
+    }
+
+    function setWalCycle(mins) {
+        shell.walCycleEnabled = mins > 0
+        shell.walCycleMins = mins
+        Quickshell.execDetached(["vitrina-walcycle", "set", String(mins)])
+    }
+
+    function setRiceMode(mode) {
+        if (shell.riceMode === mode)
+            return
+        shell.riceMode = mode
+        Quickshell.execDetached(["rice-mode", mode])
+    }
+
+    function applyWallpaper(path) {
+        if (!path || path.length === 0)
+            return
+        Quickshell.execDetached(["set-wal", path])
+    }
+
+    /* ---------------------------------------------------------------- scratchpad */
+    property string scratchNote: ""
+
+    FileView {
+        id: scratchFile
+        path: `${Quickshell.env("HOME")}/.local/state/vitrina-note`
+        watchChanges: true
+        printErrors: false
+        onLoaded: {
+            const txt = String(text())
+            if (txt !== shell.scratchNote)
+                shell.scratchNote = txt
+        }
+        onLoadFailed: shell.scratchNote = ""
+    }
+
+    Timer {
+        id: scratchSaveTimer
+        interval: 450
+        onTriggered: scratchFile.setText(shell.scratchNote)
+    }
+
+    function updateScratchNote(txt) {
+        if (shell.scratchNote === txt)
+            return
+        shell.scratchNote = txt
+        scratchSaveTimer.restart()
+    }
+
+    /* ---------------------------------------------------------------- displays */
+    property var displaysList: []
+
+    Process {
+        id: displaysProc
+        command: ["sh", "-c", `${shell.niriSockInit} exec niri msg --json outputs`]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let raw = null
+                try {
+                    raw = JSON.parse(this.text)
+                } catch (e) {
+                    return
+                }
+                const out = []
+                for (const key in raw) {
+                    const o = raw[key]
+                    if (!o)
+                        continue
+                    const mode = (o.modes && o.current_mode !== undefined && o.modes[o.current_mode]) ? o.modes[o.current_mode] : null
+                    const hz = mode ? Math.round(mode.refresh_rate / 1000) : 0
+                    const res = mode ? (mode.width + "\u00d7" + mode.height + (hz > 0 ? " @ " + hz + "Hz" : "")) : ""
+                    const scale = o.logical ? Number(o.logical.scale).toFixed(1) + "\u00d7" : ""
+                    const transform = o.logical && o.logical.transform && o.logical.transform !== "Normal" ? o.logical.transform : ""
+                    out.push({
+                        name: o.name || key,
+                        model: [o.make || "", o.model || ""].join(" ").trim(),
+                        res: res,
+                        scale: scale,
+                        transform: transform,
+                        isMain: (o.name || key) === Quickshell.env("FROGIX_MAIN_SCREEN")
+                    })
+                }
+                out.sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0) || a.name.localeCompare(b.name))
+                shell.displaysList = out
+            }
+        }
+    }
+
+    /* ---------------------------------------------------------------- system stats */
+    property int sysCpu: 0
+    property int sysRam: 0
+    property string sysTemp: "-"
+
+    Process {
+        id: sysStatsProc
+        command: ["vitrina-sysstats"]
+        stdout: SplitParser {
+            onRead: (line) => {
+                const parts = line.trim().split(/\s+/)
+                if (parts.length >= 3) {
+                    shell.sysCpu = parseInt(parts[0], 10) || 0
+                    shell.sysRam = parseInt(parts[1], 10) || 0
+                    shell.sysTemp = parts[2]
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: sysStatsTimer
+        interval: 3000
+        repeat: true
+        running: shell.islandExpanded
+        triggeredOnStart: true
+        onTriggered: {
+            if (!sysStatsProc.running)
+                sysStatsProc.running = true
+        }
+    }
+
+    /* ---------------------------------------------------------------- screen capture */
+    Timer {
+        id: captureDelayTimer
+        interval: 260
+        property string kind: ""
+        onTriggered: {
+            if (kind === "region")
+                Quickshell.execDetached(["sh", "-c", `${shell.niriSockInit} exec niri msg action screenshot`])
+            else if (kind === "screen")
+                Quickshell.execDetached(["sh", "-c", `${shell.niriSockInit} exec niri msg action screenshot-screen`])
+            else if (kind === "window")
+                Quickshell.execDetached(["sh", "-c", `${shell.niriSockInit} exec niri msg action screenshot-window`])
+            else if (kind === "color")
+                Quickshell.execDetached(["vitrina-colorpick"])
+        }
+    }
+
+    function captureScreen(kind) {
+        if (islandWindow)
+            islandWindow.closeOverlays()
+        closeLauncher()
+        captureDelayTimer.kind = kind
+        captureDelayTimer.restart()
+    }
+
+    /* ---------------------------------------------------------------- privacy indicators */
+    property bool micInUse: false
+    property bool camInUse: false
+
+    Process {
+        id: deviceStatusProc
+        command: ["vitrina-devices"]
+
+        stdout: SplitParser {
+            onRead: (line) => {
+                const parts = line.trim().split(/\s+/)
+                if (parts.length >= 2) {
+                    shell.micInUse = parts[0] === "1"
+                    shell.camInUse = parts[1] === "1"
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: deviceStatusTimer
+        interval: 2000
+        repeat: true
+        running: true
+        triggeredOnStart: true
+        onTriggered: {
+            if (!deviceStatusProc.running)
+                deviceStatusProc.running = true
         }
     }
 
@@ -599,6 +1093,35 @@ ShellRoot {
             clipboardCopyTimer.filePath = item.copyFile || ""
             clipboardCopyTimer.restart()
             return
+        } else if (item.kind === "action") {
+            const act = item.action
+            const arg = item.actionArg
+            if (act === "capture") {
+                captureScreen(arg)
+                return
+            }
+            closeLauncher()
+            if (act === "lock")
+                runPower(["hyprlock", "--grace", "0"])
+            else if (act === "suspend")
+                runPower(["vitrina-lock-suspend"])
+            else if (act === "reboot")
+                runPower(["systemctl", "reboot"])
+            else if (act === "shutdown")
+                runPower(["systemctl", "poweroff"])
+            else if (act === "nightlight")
+                nightLightToggle.running = true
+            else if (act === "dnd")
+                setDnd(!dnd)
+            else if (act === "caffeine")
+                caffeineToggle.running = true
+            else if (act === "record")
+                record("toggle")
+            else if (act === "timer")
+                startTimer(arg, item.timerLabel || "Timer")
+            else if (act === "timer-cancel")
+                cancelTimer()
+            return
         } else if (item.copyText && item.copyText.length > 0) {
             Quickshell.clipboardText = item.copyText
         } else {
@@ -690,14 +1213,71 @@ ShellRoot {
         return out.slice(0, 200).map(x => x.item)
     }
 
-    /* the "All" mode: calculator result (if any), apps, then files, all in
-       one ranked list — the Spotlight-like behaviour */
+    function actionLauncherItems() {
+        const query = launcherNorm(launcherQuery).trim()
+        if (query.length === 0)
+            return []
+        const out = []
+        const timerM = query.match(/^(?:timer|t|pomodoro)\s+(.+)$/)
+        if (timerM) {
+            const secs = parseTimerDuration(timerM[1])
+            if (secs > 0) {
+                out.push({
+                    kind: "action",
+                    action: "timer",
+                    actionArg: secs,
+                    timerLabel: "Timer",
+                    title: "Start " + fmtDuration(secs) + " timer",
+                    subtitle: "Countdown in the top pill",
+                    icon: ""
+                })
+            }
+        }
+        const terms = launcherTerms()
+        const catalog = [
+            { title: "Lock Screen", subtitle: "System  ·  Lock session", keys: "lock screen hyprlock", action: "lock" },
+            { title: "Suspend", subtitle: "System  ·  Lock and sleep", keys: "suspend sleep", action: "suspend" },
+            { title: "Reboot", subtitle: "System  ·  Restart machine", keys: "reboot restart", action: "reboot" },
+            { title: "Shutdown", subtitle: "System  ·  Power off machine", keys: "shutdown poweroff halt", action: "shutdown" },
+            { title: nightLight ? "Turn Off Night Light" : "Turn On Night Light", subtitle: "Controls  ·  Color temperature", keys: "night light sunset redshift", action: "nightlight" },
+            { title: dnd ? "Disable Do Not Disturb" : "Enable Do Not Disturb", subtitle: "Controls  ·  Mute notification previews", keys: "dnd do not disturb mute notifications", action: "dnd" },
+            { title: caffeine ? "Disable Caffeine" : "Enable Caffeine", subtitle: "Controls  ·  Keep screen awake", keys: "caffeine awake inhibit idle", action: "caffeine" },
+            { title: recording ? "Stop Screen Recording" : "Start Screen Recording", subtitle: "Capture  ·  Record main monitor", keys: "record recording screen video", action: "record" },
+            { title: "Screenshot Region", subtitle: "Capture  ·  Select area", keys: "screenshot region area capture snip", action: "capture", actionArg: "region" },
+            { title: "Screenshot Screen", subtitle: "Capture  ·  Full monitor", keys: "screenshot screen full monitor capture", action: "capture", actionArg: "screen" },
+            { title: "Screenshot Window", subtitle: "Capture  ·  Active window", keys: "screenshot window capture", action: "capture", actionArg: "window" },
+            { title: "Color Picker", subtitle: "Capture  ·  Pick hex color under cursor", keys: "color picker eyedropper hex hyprpicker", action: "capture", actionArg: "color" },
+            { title: "Start Pomodoro (25m)", subtitle: "Timer  ·  25 minute focus countdown", keys: "pomodoro timer focus 25m", action: "timer", actionArg: 1500, timerLabel: "Pomodoro" }
+        ]
+        if (timerRemaining > 0)
+            catalog.push({ title: "Cancel Timer", subtitle: "Timer  ·  Stop active countdown", keys: "cancel stop timer", action: "timer-cancel" })
+        for (let i = 0; i < catalog.length; i++) {
+            const c = catalog[i]
+            if (launcherMatches(c.keys + " " + launcherNorm(c.title), terms)) {
+                out.push({
+                    kind: "action",
+                    action: c.action,
+                    actionArg: c.actionArg || "",
+                    timerLabel: c.timerLabel || "",
+                    title: c.title,
+                    subtitle: c.subtitle,
+                    icon: ""
+                })
+            }
+        }
+        return out
+    }
+
+    /* the "All" mode: calculator result (if any), system actions, apps, then
+       files, all in one ranked list — the Spotlight-like behaviour */
     function everythingLauncherItems() {
         const query = launcherNorm(launcherQuery).trim()
         const out = []
         const calc = operationItem()
         if (calc)
             out.push(calc)
+        if (query.length > 0)
+            out.push.apply(out, actionLauncherItems().slice(0, 4))
         const apps = appLauncherItems()
         out.push.apply(out, query.length === 0 ? apps : apps.slice(0, 12))
         out.push.apply(out, fileLauncherItems())
@@ -1279,17 +1859,13 @@ ShellRoot {
         }
     }
 
-    Timer {
-        id: notifFlashTimer
-        interval: 8000
-        onTriggered: shell.flashNotif = null
-    }
-
     property bool hasPlayer: false
     property bool isPlaying: false
     property real mprisPos: 0
     property real mprisAt: 0
     property string playerName: ""
+    property string lastActivePlayer: ""
+    property var activePlayer: null
     property string artistName: ""
     property string trackName: ""
     property var players: []
@@ -1357,8 +1933,11 @@ ShellRoot {
     }
 
     function pc(args, player) {
-        const target = player ? ["-p", player] : (playerName.length > 0 ? ["-p", playerName] : [])
-        if (args[0] === "play-pause") {
+        const targetName = player && player.length > 0 ? player : playerName
+        const target = targetName.length > 0 ? ["-p", targetName] : []
+        if (targetName.length > 0)
+            lastActivePlayer = targetName
+        if (args[0] === "play-pause" && (targetName.length === 0 || targetName === playerName)) {
             isPlaying = !isPlaying
             /* resume drift from here so the lyric does not jump while the
                next playerctl poll is still 800ms away */
@@ -1374,6 +1953,8 @@ ShellRoot {
     function seek(player, sec) {
         if (!(sec >= 0))
             return
+        if (player && player.length > 0)
+            lastActivePlayer = player
         /* jump the lyric clock to the seek target immediately instead of
            drifting from the pre-seek position until the next poll */
         mprisPos = sec
@@ -1452,8 +2033,10 @@ ShellRoot {
         stdout: StdioCollector {
             onStreamFinished: {
                 const lines = this.text.split("\n").filter(l => l.trim().length > 0)
-                const players = []
+                const rawPlayers = []
                 let playing = null
+                let playingLast = null
+                let lastEntry = null
                 let paused = null
                 for (let i = 0; i < lines.length; i++) {
                     const parts = lines[i].split("|")
@@ -1464,26 +2047,44 @@ ShellRoot {
                         art: parts[6] ?? "",
                         title: parts.slice(7).join("|"),
                         playing: parts[1] === "Playing",
+                        paused: parts[1] === "Paused",
                         position: (parseFloat(parts[2]) || 0) / 1e6,
                         length: (parseFloat(parts[3]) || 0) / 1e6
                     }
-                    players.push(entry)
-                    if (entry.playing && playing === null)
-                        playing = entry
-                    if (paused === null && parts[1] === "Paused")
+                    rawPlayers.push(entry)
+                    if (entry.playing) {
+                        if (playing === null)
+                            playing = entry
+                        if (entry.name === shell.lastActivePlayer && playingLast === null)
+                            playingLast = entry
+                    }
+                    if (entry.name === shell.lastActivePlayer && lastEntry === null)
+                        lastEntry = entry
+                    if (paused === null && entry.paused)
                         paused = entry
                 }
-                shell.players = players.slice(0, 6)
+                const chosen = playingLast ?? playing ?? lastEntry ?? paused ?? (rawPlayers.length > 0 ? rawPlayers[0] : null)
+                if (playingLast || playing)
+                    shell.lastActivePlayer = (playingLast ?? playing).name
+                /* keep the active/playing player first so the hover mini-player
+                   and newly opened music card bind to it instead of D-Bus order */
+                const sorted = rawPlayers.slice().sort((a, b) => {
+                    if (chosen) {
+                        if (a === chosen)
+                            return -1
+                        if (b === chosen)
+                            return 1
+                    }
+                    if (a.playing !== b.playing)
+                        return a.playing ? -1 : 1
+                    if (a.paused !== b.paused)
+                        return a.paused ? -1 : 1
+                    return 0
+                })
+                shell.players = sorted.slice(0, 6)
+                shell.activePlayer = chosen
                 if (Date.now() - shell.lastMpris < 800)
                     return
-                const chosen = playing ?? paused ?? (lines.length > 0 ? {
-                    name: "",
-                    artist: "",
-                    title: "",
-                    playing: false,
-                    position: 0,
-                    length: 0
-                } : null)
                 shell.hasPlayer = chosen !== null && chosen.title.length > 0
                 shell.isPlaying = chosen ? chosen.playing : false
                 shell.mprisPos = chosen ? chosen.position : 0
@@ -1878,6 +2479,7 @@ ShellRoot {
     }
 
     property bool wifiOn: true
+    property string wifiSsid: ""
     property bool btOn: false
     property string connDev: ""
     property string connAddr: ""
@@ -1885,10 +2487,29 @@ ShellRoot {
     property var wifiNets: []
     property var btDevices: []
     property bool osdVisible: false
+    property bool osdArmed: false
     property bool brightSeen: false
     property string osdKind: "volume"
     property real osdValue: 0
     property bool osdMuted: false
+    property string osdIcon: ""
+    property string osdLabel: ""
+
+    Timer {
+        id: osdArmTimer
+        interval: 1500
+        running: true
+        onTriggered: shell.osdArmed = true
+    }
+
+    function showToggleOsd(icon, label, active) {
+        shell.osdKind = "toggle"
+        shell.osdIcon = icon
+        shell.osdLabel = label
+        shell.osdMuted = !active
+        shell.osdVisible = true
+        osdTimer.restart()
+    }
 
     /* brightness OSD — the vitrina-bright script writes the value here.
        reload() is async: parse in onLoaded, not right after reload() */
@@ -1965,6 +2586,10 @@ ShellRoot {
             shell.osdMuted = Wp.sinkMuted
             shell.osdVisible = true
             osdTimer.restart()
+        }
+        function onSourceMutedChanged() {
+            if (shell.osdArmed)
+                shell.showToggleOsd(Wp.sourceMuted ? "\uf131" : "\uf130", Wp.sourceMuted ? "Mic Muted" : "Mic On", !Wp.sourceMuted)
         }
     }
 
@@ -2055,6 +2680,7 @@ ShellRoot {
                 const connPart = parts[1] ?? ""
                 const cm = connPart.match(/connected network\s+(.+)$/im)
                 const connectedSsid = cm ? cm[1].trim() : ""
+                shell.wifiSsid = connectedSsid
                 const nets = []
                 const lines = table.split("\n")
                 for (let i = 0; i < lines.length; i++) {
@@ -2082,11 +2708,12 @@ ShellRoot {
 
     Process {
         id: btDevicesProc
-        command: ["sh", "-c", "echo PAIRED; bluetoothctl devices Paired; echo CONNECTED; bluetoothctl devices Connected"]
+        command: ["sh", "-c", "echo PAIRED; bluetoothctl devices Paired; echo CONNECTED; bluetoothctl devices Connected; echo BATT; for m in $(bluetoothctl devices Connected | awk '{print $2}'); do p=$(bluetoothctl info \"$m\" 2>/dev/null | sed -n 's/.*Battery Percentage:.*(\\([0-9]*\\)).*/\\1/p' | head -1); [ -n \"$p\" ] && echo \"$m $p\"; done"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const paired = {}
                 const conn = {}
+                const batt = {}
                 let mode = ""
                 const lines = this.text.split("\n")
                 for (let i = 0; i < lines.length; i++) {
@@ -2097,6 +2724,16 @@ ShellRoot {
                     }
                     if (line === "CONNECTED") {
                         mode = "c"
+                        continue
+                    }
+                    if (line === "BATT") {
+                        mode = "b"
+                        continue
+                    }
+                    if (mode === "b") {
+                        const bm = line.match(/^(\S+)\s+(\d+)$/)
+                        if (bm)
+                            batt[bm[1]] = parseInt(bm[2], 10)
                         continue
                     }
                     const m = line.match(/^Device\s+(\S+)\s+(.*)$/)
@@ -2112,7 +2749,8 @@ ShellRoot {
                     out.push({
                         mac: mac,
                         name: paired[mac],
-                        connected: conn[mac] === true
+                        connected: conn[mac] === true,
+                        battery: batt[mac] !== undefined ? batt[mac] : -1
                     })
                 shell.btDevices = out
             }
@@ -2235,6 +2873,9 @@ ShellRoot {
                     item: wsPill
                 }
                 Region {
+                    item: appPill
+                }
+                Region {
                     item: powerPill
                 }
                 Region {
@@ -2282,10 +2923,13 @@ ShellRoot {
             property bool expanded: false
             onExpandedChanged: {
                 shell.islandExpanded = expanded
-                if (expanded)
+                if (expanded) {
                     shell.flashNotif = null
-                else
+                    shell.notifHovering = false
+                    shell.stopNotifCountdown()
+                } else {
                     shell.closeLauncher()
+                }
             }
             Component.onCompleted: shell.islandWindow = island
             Component.onDestruction: {
@@ -2294,15 +2938,70 @@ ShellRoot {
             }
             property bool outOpen: false
             property bool inOpen: false
+            property bool appsOpen: false
             property bool powerOpen: false
             property bool trayOpen: false
+            property var expandedNotifGroups: ({})
+
+            function isGroupExpanded(key) {
+                return Boolean(expandedNotifGroups[key])
+            }
+
+            function toggleGroupExpanded(key) {
+                const next = Object.assign({}, expandedNotifGroups)
+                next[key] = !next[key]
+                expandedNotifGroups = next
+            }
+
+            readonly property var notifDisplayItems: {
+                const list = ns.trackedNotifications.values
+                const groups = []
+                const byKey = {}
+                for (let i = 0; i < list.length; i++) {
+                    const n = list[i]
+                    const key = (n && n.appName && n.appName.length > 0) ? n.appName : "Notifications"
+                    if (!byKey[key]) {
+                        byKey[key] = { key: key, items: [] }
+                        groups.push(byKey[key])
+                    }
+                    byKey[key].items.push(n)
+                }
+                const out = []
+                for (let g = 0; g < groups.length; g++) {
+                    const grp = groups[g]
+                    const expanded = Boolean(expandedNotifGroups[grp.key])
+                    if (grp.items.length === 1 || !expanded) {
+                        out.push({
+                            notif: grp.items[0],
+                            groupKey: grp.key,
+                            groupItems: grp.items,
+                            stackCount: grp.items.length,
+                            isGroupHead: grp.items.length > 1,
+                            isExpandedHead: false
+                        })
+                    } else {
+                        for (let j = 0; j < grp.items.length; j++) {
+                            out.push({
+                                notif: grp.items[j],
+                                groupKey: grp.key,
+                                groupItems: grp.items,
+                                stackCount: grp.items.length,
+                                isGroupHead: false,
+                                isExpandedHead: j === 0
+                            })
+                        }
+                    }
+                }
+                return out
+            }
+
             property string tab: "music"
             readonly property int tabIndex: tab === "settings" ? 1 : 0
             readonly property int panelMaxH: Math.min(690, modelData.height - 80)
             /* calendar morph target: a 280-wide calendar plus 12px side padding,
                and header row + gap + calendar height + bottom padding */
             readonly property int calW: 304
-            readonly property int calH: 312
+            readonly property int calH: calCard.implicitHeight + 48
             property var trayMenuHandle: null
             property string trayMenuTitle: ""
             property var trayMenuStack: []
@@ -2345,6 +3044,7 @@ ShellRoot {
             property int playerIndex: 0
             property bool shuffleOn: false
             property int loopState: 0
+            readonly property var activePlayer: shell.activePlayer
             readonly property var currentPlayer: players.length > 0 ? players[Math.min(playerIndex, players.length - 1)] : null
 
             function toggleShuffle(name) {
@@ -2383,6 +3083,7 @@ ShellRoot {
                 powerOpen = false
                 shell.calendarOpen = false
                 if (expanded) {
+                    playerIndex = 0
                     shell.hasUnread = false
                     wifiNetsProc.running = true
                     btDevicesProc.running = true
@@ -2411,14 +3112,67 @@ ShellRoot {
                         anchors.top: parent.top
                         anchors.topMargin: 2
                         anchors.horizontalCenter: parent.horizontalCenter
+                        property bool miniPlayerOpen: false
+                        readonly property bool notifExpanded: notifRow.active && notifHoverHandler.hovered
+                        readonly property bool miniActive: miniPlayerOpen && !island.expanded && !shell.calendarOpen && !notifRow.active && island.hasPlayer
                         readonly property bool open: island.expanded || shell.calendarOpen
-                        width: island.expanded ? 740 : (shell.calendarOpen ? island.calW : (notifRow.active ? notifRow.width + 24 : headRow.width + 24))
-                        height: island.expanded ? Math.min(cols.implicitHeight + cols.y + 22, island.panelMaxH) : (shell.calendarOpen ? island.calH : 26)
-                        radius: morph.open ? 22 : 13
+                        width: island.expanded ? 740 : (shell.calendarOpen ? island.calW : (morph.notifExpanded ? 380 : (morph.miniActive ? Math.max(344, headRow.width + 24) : (notifRow.active ? notifRow.width + 24 : headRow.width + 24))))
+                        height: island.expanded ? Math.min(cols.implicitHeight + cols.y + 16, island.panelMaxH) : (shell.calendarOpen ? island.calH : (morph.notifExpanded ? Math.min(notifExpandedCard.implicitHeight + 24, 240) : (morph.miniActive ? 86 : 26)))
+                        radius: morph.open ? 22 : ((morph.notifExpanded || morph.miniActive) ? 18 : 13)
                         color: Colors.bg
                         border.width: 1
                         border.color: Colors.alpha(Colors.accent, "3d")
                         clip: true
+
+            HoverHandler {
+                id: morphMenuHover
+                enabled: morph.open
+                onHoveredChanged: {
+                    if (hovered)
+                        morphLeaveTimer.stop()
+                    else if (morph.open)
+                        morphLeaveTimer.restart()
+                }
+            }
+
+            Timer {
+                id: morphLeaveTimer
+                interval: 350
+                onTriggered: {
+                    if (!morphMenuHover.hovered && morph.open && !pwInput.activeFocus && !scratchEdit.activeFocus) {
+                        island.expanded = false
+                        shell.calendarOpen = false
+                    }
+                }
+            }
+
+            HoverHandler {
+                id: notifHoverHandler
+                enabled: notifRow.active
+                onHoveredChanged: shell.notifHovering = hovered && notifRow.active
+            }
+
+            HoverHandler {
+                id: pillHoverHandler
+                enabled: !island.expanded && !shell.calendarOpen && !notifRow.active && island.hasPlayer
+                onHoveredChanged: {
+                    if (hovered) {
+                        miniHoverDelay.restart()
+                    } else {
+                        miniHoverDelay.stop()
+                        morph.miniPlayerOpen = false
+                    }
+                }
+            }
+
+            Timer {
+                id: miniHoverDelay
+                interval: 220
+                onTriggered: {
+                    if (pillHoverHandler.hovered && !island.expanded && !shell.calendarOpen && !notifRow.active && island.hasPlayer)
+                        morph.miniPlayerOpen = true
+                }
+            }
 
 
 
@@ -2459,6 +3213,23 @@ ShellRoot {
                 Behavior on opacity {
                     NumberAnimation {
                         duration: 180
+                    }
+                }
+
+                ClippingRectangle {
+                    visible: island.activePlayer !== null && island.activePlayer.art.length > 0 && !island.expanded
+                    width: 16
+                    height: 16
+                    radius: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Colors.alpha(Colors.accent, "22")
+
+                    Image {
+                        anchors.fill: parent
+                        source: island.activePlayer ? island.activePlayer.art : ""
+                        sourceSize: Qt.size(32, 32)
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true
                     }
                 }
 
@@ -2581,12 +3352,12 @@ ShellRoot {
                     }
                 }
 
-                Text {
-                    text: "|"
-                    color: Colors.alpha(Colors.fg, "2e")
-                    font.pixelSize: 12
-                    height: parent.height
-                    verticalAlignment: Text.AlignVCenter
+                Rectangle {
+                    width: 1
+                    height: 11
+                    radius: 0.5
+                    color: Colors.alpha(Colors.fg, "26")
+                    anchors.verticalCenter: parent.verticalCenter
                 }
 
                 Text {
@@ -2597,6 +3368,78 @@ ShellRoot {
                     font.weight: Font.DemiBold
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
+                }
+
+                Text {
+                    text: "\uf130"
+                    font.family: "Maple Mono NF"
+                    font.pixelSize: 11
+                    color: Colors.accent2
+                    height: parent.height
+                    verticalAlignment: Text.AlignVCenter
+                    visible: shell.micInUse
+                    scale: visible ? 1 : 0
+
+                    Behavior on scale {
+                        NumberAnimation {
+                            duration: 180
+                            easing.type: Easing.OutBack
+                        }
+                    }
+                }
+
+                Text {
+                    text: "\uf03d"
+                    font.family: "Maple Mono NF"
+                    font.pixelSize: 11
+                    color: Colors.accent2
+                    height: parent.height
+                    verticalAlignment: Text.AlignVCenter
+                    visible: shell.camInUse
+                    scale: visible ? 1 : 0
+
+                    Behavior on scale {
+                        NumberAnimation {
+                            duration: 180
+                            easing.type: Easing.OutBack
+                        }
+                    }
+                }
+
+                Text {
+                    text: "\uf1f6"
+                    font.family: "Maple Mono NF"
+                    font.pixelSize: 11
+                    color: Colors.muted
+                    height: parent.height
+                    verticalAlignment: Text.AlignVCenter
+                    visible: shell.dnd
+                    scale: visible ? 1 : 0
+
+                    Behavior on scale {
+                        NumberAnimation {
+                            duration: 180
+                            easing.type: Easing.OutBack
+                        }
+                    }
+                }
+
+                Text {
+                    text: "\uf0f4"
+                    font.family: "Maple Mono NF"
+                    font.pixelSize: 11
+                    color: Colors.accent
+                    height: parent.height
+                    verticalAlignment: Text.AlignVCenter
+                    visible: shell.caffeine
+                    scale: visible ? 1 : 0
+
+                    Behavior on scale {
+                        NumberAnimation {
+                            duration: 180
+                            easing.type: Easing.OutBack
+                        }
+                    }
                 }
 
                 Rectangle {
@@ -2616,7 +3459,32 @@ ShellRoot {
                     }
                 }
 
+                Row {
+                    id: timerPillIndicator
+                    visible: shell.timerRemaining > 0
+                    height: parent.height
+                    spacing: 4
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "\uf252"
+                        font.family: "Maple Mono NF"
+                        font.pixelSize: 10
+                        color: shell.timerRunning ? Colors.accent : Colors.muted
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: shell.fmtDuration(shell.timerRemaining)
+                        font.family: "Maple Mono NF"
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        color: shell.timerRunning ? Colors.accent : Colors.muted
+                    }
+                }
+
                 Rectangle {
+                    id: recDotIndicator
                     width: 7
                     height: 7
                     radius: 3.5
@@ -2637,15 +3505,19 @@ ShellRoot {
                 Row {
                     id: notifRow
                     readonly property bool active: shell.flashNotif !== null && !island.expanded && !shell.calendarOpen
+                    onActiveChanged: {
+                        if (!active)
+                            shell.notifHovering = false
+                    }
                     x: 12
                     y: 0
                     height: 26
                     spacing: 8
-                    opacity: active ? 1 : 0
+                    opacity: active && !morph.notifExpanded ? 1 : 0
                     visible: opacity > 0.01
                     Behavior on opacity {
                         NumberAnimation {
-                            duration: 180
+                            duration: 150
                         }
                     }
                     Text {
@@ -2675,9 +3547,183 @@ ShellRoot {
                     }
                 }
 
+                Column {
+                    id: notifExpandedCard
+                    readonly property var extraActions: shell.flashNotif ? shell.flashNotif.actions.filter(a => a.identifier !== "default") : []
+                    readonly property string resolvedIcon: shell.resolveNotifIcon(shell.flashNotif)
+                    x: 14
+                    y: 12
+                    width: 380 - 28
+                    spacing: 5
+                    z: 2
+                    opacity: morph.notifExpanded ? 1 : 0
+                    visible: opacity > 0.01
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: 160
+                        }
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 16
+
+                        Row {
+                            anchors.left: parent.left
+                            anchors.right: toastCloseBtn.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 7
+
+                            IconImage {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 14
+                                height: 14
+                                implicitSize: 14
+                                visible: notifExpandedCard.resolvedIcon.length > 0
+                                source: notifExpandedCard.resolvedIcon
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: notifExpandedCard.resolvedIcon.length === 0
+                                text: "\uf0f3"
+                                font.family: "Maple Mono NF"
+                                font.pixelSize: 11
+                                color: shell.flashNotif && shell.flashNotif.urgency === 2 ? Colors.accent2 : Colors.accent
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 22
+                                elide: Text.ElideRight
+                                text: shell.flashNotif && shell.flashNotif.appName ? shell.flashNotif.appName : "Notification"
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                                color: shell.flashNotif && shell.flashNotif.urgency === 2 ? Colors.accent2 : Colors.accent
+                            }
+                        }
+
+                        Text {
+                            id: toastCloseBtn
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "\uf00d"
+                            font.family: "Maple Mono NF"
+                            font.pixelSize: 10
+                            color: toastCloseHover.containsMouse ? Colors.fg : Colors.muted
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: 120
+                                }
+                            }
+
+                            MouseArea {
+                                id: toastCloseHover
+                                anchors.fill: parent
+                                anchors.margins: -5
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    shell.flashNotif = null
+                                    shell.notifHovering = false
+                                    shell.stopNotifCountdown()
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: shell.flashNotif ? shell.flashNotif.summary : ""
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        color: Colors.fg
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        width: parent.width
+                        visible: text.length > 0
+                        text: shell.flashNotif && shell.flashNotif.body ? shell.flashNotif.body : ""
+                        font.pixelSize: 11
+                        lineHeight: 1.2
+                        color: Colors.muted
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 7
+                        elide: Text.ElideRight
+                    }
+
+                    Row {
+                        visible: notifExpandedCard.extraActions.length > 0
+                        width: parent.width
+                        topPadding: 3
+                        spacing: 6
+
+                        Repeater {
+                            model: notifExpandedCard.extraActions
+
+                            delegate: Rectangle {
+                                required property var modelData
+                                width: toastActionLabel.implicitWidth + 16
+                                height: 22
+                                radius: 7
+                                color: toastActionHover.containsMouse ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0f")
+                                border.width: 1
+                                border.color: toastActionHover.containsMouse ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "1c")
+
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: 120
+                                    }
+                                }
+
+                                Text {
+                                    id: toastActionLabel
+                                    anchors.centerIn: parent
+                                    text: modelData.text
+                                    color: toastActionHover.containsMouse ? Colors.accent : Colors.fg
+                                    font.pixelSize: 10
+                                }
+
+                                MouseArea {
+                                    id: toastActionHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        modelData.invoke()
+                                        shell.flashNotif = null
+                                        shell.notifHovering = false
+                                        shell.stopNotifCountdown()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    id: notifProgressBar
+                    visible: notifRow.active
+                    x: morph.radius
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 1
+                    height: 2
+                    radius: 1
+                    width: Math.max(0, (morph.width - morph.radius * 2) * shell.notifProgress)
+                    color: shell.flashNotif && shell.flashNotif.urgency === 2 ? Colors.alpha(Colors.accent2, "cc") : Colors.alpha(Colors.accent, "aa")
+                    z: 3
+                }
+
                 MouseArea {
                     /* clicking the toast runs the notification's default action;
-                       action-less notifications still open the island */
+                       action-less notifications still open the island. Right-click
+                       dismisses the preview immediately. */
                     x: 0
                     y: 0
                     width: morph.width
@@ -2685,13 +3731,184 @@ ShellRoot {
                     enabled: notifRow.active
                     visible: notifRow.active
                     z: 1
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
+                    onClicked: (mouse) => {
+                        if (mouse.button === Qt.RightButton) {
+                            shell.flashNotif = null
+                            shell.notifHovering = false
+                            shell.stopNotifCountdown()
+                            return
+                        }
                         if (shell.handleNotificationClick(shell.flashNotif)) {
                             shell.flashNotif = null
-                            notifFlashTimer.stop()
+                            shell.notifHovering = false
+                            shell.stopNotifCountdown()
                         } else {
                             island.toggleExpand()
+                        }
+                    }
+                }
+
+                Item {
+                    id: miniPlayerCard
+                    x: 12
+                    y: 32
+                    width: morph.width - 24
+                    height: 44
+                    z: 2
+                    opacity: morph.miniActive ? 1 : 0
+                    visible: opacity > 0.01
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: 150
+                        }
+                    }
+
+                    Rectangle {
+                        x: 0
+                        y: -4
+                        width: parent.width
+                        height: 1
+                        color: Colors.alpha(Colors.fg, "12")
+                    }
+
+                    /* clicking anywhere on the mini-player background opens the full island */
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            morph.miniPlayerOpen = false
+                            island.tab = "music"
+                            island.toggleExpand()
+                        }
+                    }
+
+                    ClippingRectangle {
+                        id: miniArt
+                        width: 40
+                        height: 40
+                        radius: 9
+                        color: Colors.alpha(Colors.accent, "22")
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        Image {
+                            anchors.fill: parent
+                            source: island.activePlayer ? island.activePlayer.art : ""
+                            sourceSize: Qt.size(80, 80)
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            visible: status === Image.Ready
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            visible: !island.activePlayer || island.activePlayer.art.length === 0
+                            text: "\uf001"
+                            font.family: "Maple Mono NF"
+                            font.pixelSize: 16
+                            color: Colors.accent
+                        }
+                    }
+
+                    Column {
+                        anchors.left: miniArt.right
+                        anchors.leftMargin: 10
+                        anchors.right: miniCtls.left
+                        anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 2
+
+                        Text {
+                            width: parent.width
+                            text: island.activePlayer ? island.activePlayer.title : ""
+                            color: Colors.fg
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: island.activePlayer ? island.activePlayer.artist : ""
+                            color: Colors.muted
+                            font.pixelSize: 10
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    Row {
+                        id: miniCtls
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "\uf048"
+                            font.family: "Maple Mono NF"
+                            font.pixelSize: 13
+                            color: miniPrevHover.containsMouse ? Colors.accent : Colors.fg
+
+                            MouseArea {
+                                id: miniPrevHover
+                                anchors.fill: parent
+                                anchors.margins: -5
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: island.pc(["previous"], island.activePlayer ? island.activePlayer.name : "")
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 30
+                            height: 30
+                            radius: island.isPlaying ? 9 : 15
+                            color: miniPlayHover.containsMouse ? Colors.alpha(Colors.accent, "d9") : Colors.accent
+
+                            Behavior on radius {
+                                NumberAnimation {
+                                    duration: 220
+                                    easing.type: Easing.OutBack
+                                }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                leftPadding: island.isPlaying ? 0 : 1
+                                text: island.isPlaying ? "\uf04c" : "\uf04b"
+                                font.family: "Maple Mono NF"
+                                font.pixelSize: 12
+                                color: Colors.bg
+                            }
+
+                            MouseArea {
+                                id: miniPlayHover
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: island.pc(["play-pause"], island.activePlayer ? island.activePlayer.name : "")
+                            }
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "\uf051"
+                            font.family: "Maple Mono NF"
+                            font.pixelSize: 13
+                            color: miniNextHover.containsMouse ? Colors.accent : Colors.fg
+
+                            MouseArea {
+                                id: miniNextHover
+                                anchors.fill: parent
+                                anchors.margins: -5
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: island.pc(["next"], island.activePlayer ? island.activePlayer.name : "")
+                            }
                         }
                     }
                 }
@@ -2703,7 +3920,45 @@ ShellRoot {
                 width: headRow.width
                 height: 26
                 enabled: !notifRow.active
+                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                cursorShape: Qt.PointingHandCursor
                 onClicked: (mouse) => {
+                    if (mouse.button === Qt.MiddleButton) {
+                        island.pc(["play-pause"], island.activePlayer ? island.activePlayer.name : "")
+                        return
+                    }
+                    if (shell.timerRemaining > 0) {
+                        const tp = timerPillIndicator.mapFromItem(headHit, mouse.x, mouse.y)
+                        const onTimer = tp.x >= -4 && tp.x <= timerPillIndicator.width + 4 && tp.y >= 0 && tp.y <= headHit.height
+                        if (onTimer) {
+                            if (mouse.button === Qt.RightButton) {
+                                shell.cancelTimer()
+                            } else {
+                                island.tab = "settings"
+                                island.connView = "timer"
+                                if (!island.expanded)
+                                    island.toggleExpand()
+                            }
+                            return
+                        }
+                    }
+                    if (shell.recording) {
+                        const rp = recDotIndicator.mapFromItem(headHit, mouse.x, mouse.y)
+                        const onRec = rp.x >= -5 && rp.x <= recDotIndicator.width + 5 && rp.y >= -5 && rp.y <= recDotIndicator.height + 5
+                        if (onRec) {
+                            if (mouse.button === Qt.RightButton) {
+                                shell.record("stop")
+                            } else {
+                                island.tab = "settings"
+                                island.connView = "recording"
+                                if (!island.expanded)
+                                    island.toggleExpand()
+                            }
+                            return
+                        }
+                    }
+                    if (mouse.button === Qt.RightButton)
+                        return
                     /* the clock morphs the pill into the calendar, but only from
                        the collapsed bar; when expanded the header just collapses */
                     const p = clockText.mapFromItem(headHit, mouse.x, mouse.y)
@@ -2712,6 +3967,18 @@ ShellRoot {
                         shell.toggleCalendar()
                     else
                         island.toggleExpand()
+                }
+
+                WheelHandler {
+                    enabled: !island.expanded && !shell.calendarOpen && !notifRow.active
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: (event) => {
+                        if (event.angleDelta.y === 0)
+                            return
+                        const step = event.angleDelta.y > 0 ? 0.05 : -0.05
+                        Wp.setSinkVolume(Wp.sinkVol + step)
+                        event.accepted = true
+                    }
                 }
             }
 
@@ -2739,11 +4006,11 @@ ShellRoot {
 
             Rectangle {
                 id: tabBar
-                x: 13
+                x: 16
                 y: 34
-                width: tabRow.implicitWidth + 8
-                height: 26
-                radius: 9
+                width: tabRow.implicitWidth + 6
+                height: 28
+                radius: 10
                 color: Colors.alpha(Colors.fg, "08")
                 border.width: 1
                 border.color: Colors.alpha(Colors.fg, "12")
@@ -2787,17 +4054,17 @@ ShellRoot {
                     x: 3
                     y: 3
                     height: parent.height - 6
-                    spacing: 0
+                    spacing: 2
 
                     Repeater {
                         id: tabRepeater
                         model: [{
                             "id": "music",
-                            "label": "music",
+                            "label": "Media",
                             "icon": ""
                         }, {
                             "id": "settings",
-                            "label": "settings",
+                            "label": "Controls",
                             "icon": ""
                         }]
 
@@ -2805,19 +4072,47 @@ ShellRoot {
                             required property var modelData
                             required property int index
                             height: tabRow.height
-                            width: 34
+                            width: tabContent.implicitWidth + 20
 
-                            Text {
-                                id: tabIcon
+                            Row {
+                                id: tabContent
                                 anchors.centerIn: parent
-                                text: modelData.icon
-                                font.family: "Maple Mono NF"
-                                font.pixelSize: 12
-                                color: island.tab === modelData.id ? Colors.accent : Colors.muted
+                                spacing: 6
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.icon
+                                    font.family: "Maple Mono NF"
+                                    font.pixelSize: 11
+                                    color: island.tab === modelData.id ? Colors.accent : (tabHover.containsMouse ? Colors.fg : Colors.muted)
+
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 120
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.label
+                                    font.pixelSize: 11
+                                    font.weight: island.tab === modelData.id ? Font.DemiBold : Font.Medium
+                                    color: island.tab === modelData.id ? Colors.fg : (tabHover.containsMouse ? Colors.fg : Colors.muted)
+
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 120
+                                        }
+                                    }
+                                }
                             }
 
                             MouseArea {
+                                id: tabHover
                                 anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
                                 onClicked: island.tab = modelData.id
                             }
                         }
@@ -2827,9 +4122,9 @@ ShellRoot {
 
             Row {
                 id: cols
-                x: 13
-                y: 70
-                spacing: 14
+                x: 16
+                y: 74
+                spacing: 16
                 opacity: island.expanded ? 1 : 0
                 visible: opacity > 0.01
 
@@ -2851,389 +4146,415 @@ ShellRoot {
                             visible: island.tab === "music"
 
                             Item {
-                                                    id: musicCard
-                                                    width: parent.width
-                                                    height: 262
-                                                    visible: island.currentPlayer !== null
-                                                    readonly property var cur: island.currentPlayer
-                                                    readonly property real progress: cur && cur.length > 0 ? Math.min(1, cur.position / cur.length) : 0
-                                                    readonly property bool playing: cur !== null && cur.playing
-                                                    readonly property string art: cur !== null && cur.art ? cur.art : ""
-                                                    readonly property string glyph: {
-                                                        const n = cur ? cur.name.toLowerCase() : ""
-                                                        if (n.includes("chromium") || n.includes("chrome") || n.includes("brave"))
-                                                            return "\uf268"
-                                                        if (n.includes("firefox"))
-                                                            return "\uf269"
-                                                        if (n.includes("spotify"))
-                                                            return "\uf1bc"
-                                                        if (n.includes("mpv") || n.includes("vlc"))
-                                                            return "\uf008"
-                                                        return "\uf001"
-                                                    }
+                                id: musicCard
+                                width: parent.width
+                                height: 176
+                                visible: island.currentPlayer !== null
+                                readonly property var cur: island.currentPlayer
+                                readonly property real progress: cur && cur.length > 0 ? Math.min(1, cur.position / cur.length) : 0
+                                readonly property bool playing: cur !== null && cur.playing
+                                readonly property string art: cur !== null && cur.art ? cur.art : ""
+                                readonly property string playerLabel: {
+                                    if (!cur || !cur.name)
+                                        return "Player"
+                                    const base = cur.name.split(".")[0]
+                                    return base.charAt(0).toUpperCase() + base.slice(1)
+                                }
+                                readonly property string glyph: {
+                                    const n = cur ? cur.name.toLowerCase() : ""
+                                    if (n.includes("chromium") || n.includes("chrome") || n.includes("brave"))
+                                        return "\uf268"
+                                    if (n.includes("firefox"))
+                                        return "\uf269"
+                                    if (n.includes("spotify"))
+                                        return "\uf1bc"
+                                    if (n.includes("mpv") || n.includes("vlc"))
+                                        return "\uf008"
+                                    return "\uf001"
+                                }
 
-                                                    property real dragValue: 0
-                                                    property bool dragging: false
-                                                    property real wavePhase: 0
-                                                    readonly property real shownProgress: dragging ? dragValue : progress
+                                ClippingRectangle {
+                                    anchors.fill: parent
+                                    radius: 14
+                                    color: Colors.alpha(Colors.fg, "06")
 
-                                                    function arcPoints(startDeg, endDeg, phase, amp) {
-                                                        const pts = []
-                                                        const cx = discArea.width / 2
-                                                        const cy = discArea.height / 2
-                                                        const baseR = discArea.ringRadius
-                                                        const step = 1.5
-                                                        for (let d = startDeg; d <= endDeg; d += step) {
-                                                            const rad = d * Math.PI / 180
-                                                            const r = baseR + Math.sin(rad * 22 + phase) * amp
-                                                            pts.push(Qt.point(cx + r * Math.cos(rad), cy + r * Math.sin(rad)))
-                                                        }
-                                                        return pts
-                                                    }
+                                    Image {
+                                        id: bgBlurSrc
+                                        anchors.fill: parent
+                                        source: musicCard.art
+                                        sourceSize: Qt.size(48, 48)
+                                        fillMode: Image.PreserveAspectCrop
+                                        visible: false
+                                        asynchronous: true
+                                    }
 
-                                                    NumberAnimation on wavePhase {
-                                                        from: 0
-                                                        to: Math.PI * 2
-                                                        duration: 1400
-                                                        loops: Animation.Infinite
-                                                        running: musicCard.playing && musicCard.visible
-                                                    }
+                                    MultiEffect {
+                                        anchors.fill: parent
+                                        visible: bgBlurSrc.status === Image.Ready
+                                        source: bgBlurSrc
+                                        blurEnabled: true
+                                        blur: 1.0
+                                        blurMax: 64
+                                        saturation: 0.25
+                                        autoPaddingEnabled: false
+                                    }
 
-                                                    ClippingRectangle {
-                                                        anchors.fill: parent
-                                                        radius: 14
-                                                        color: Colors.alpha(Colors.fg, "06")
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        visible: bgBlurSrc.status === Image.Ready
+                                        gradient: Gradient {
+                                            GradientStop {
+                                                position: 0.0
+                                                color: Colors.alpha(Colors.bg, "88")
+                                            }
+                                            GradientStop {
+                                                position: 1.0
+                                                color: Colors.alpha(Colors.bg, "d9")
+                                            }
+                                        }
+                                    }
+                                }
 
-                                                        Image {
-                                                            id: bgBlurSrc
-                                                            anchors.fill: parent
-                                                            source: musicCard.art
-                                                            sourceSize: Qt.size(48, 48)
-                                                            fillMode: Image.PreserveAspectCrop
-                                                            visible: false
-                                                            asynchronous: true
-                                                        }
+                                Column {
+                                    anchors.fill: parent
+                                    anchors.margins: 14
+                                    spacing: 10
 
-                                                        MultiEffect {
-                                                            anchors.fill: parent
-                                                            visible: bgBlurSrc.status === Image.Ready
-                                                            source: bgBlurSrc
-                                                            blurEnabled: true
-                                                            blur: 1.0
-                                                            blurMax: 64
-                                                            saturation: 0.25
-                                                            autoPaddingEnabled: false
-                                                        }
+                                    /* Top row: album art + track metadata + player badge */
+                                    Item {
+                                        width: parent.width
+                                        height: 64
 
-                                                        Rectangle {
-                                                            anchors.fill: parent
-                                                            visible: bgBlurSrc.status === Image.Ready
-                                                            color: Colors.alpha(Colors.bg, "55")
-                                                        }
-                                                    }
+                                        ClippingRectangle {
+                                            id: coverArt
+                                            width: 64
+                                            height: 64
+                                            radius: 12
+                                            color: Colors.alpha(Colors.accent, "1f")
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
 
-                                                    Item {
-                                                        id: discArea
-                                                        x: (parent.width - width) / 2
-                                                        y: 10
-                                                        width: 132
-                                                        height: 132
-                                                        readonly property real ringRadius: Math.min(width, height) / 2 - 9
+                                            Image {
+                                                id: discArt
+                                                anchors.fill: parent
+                                                source: musicCard.art
+                                                sourceSize: Qt.size(160, 160)
+                                                fillMode: Image.PreserveAspectCrop
+                                                asynchronous: true
+                                                visible: status === Image.Ready
+                                            }
 
-                                                        Shape {
-                                                            anchors.fill: parent
-                                                            preferredRendererType: Shape.CurveRenderer
+                                            Text {
+                                                anchors.centerIn: parent
+                                                visible: discArt.status !== Image.Ready
+                                                text: "\uf001"
+                                                font.family: "Maple Mono NF"
+                                                font.pixelSize: 22
+                                                color: Colors.alpha(Colors.accent, "cc")
+                                            }
 
-                                                            ShapePath {
-                                                                strokeColor: Colors.alpha(Colors.fg, "30")
-                                                                strokeWidth: 4
-                                                                fillColor: "transparent"
-                                                                capStyle: ShapePath.RoundCap
-                                                                startX: trackPoly.path.length > 0 ? trackPoly.path[0].x : 0
-                                                                startY: trackPoly.path.length > 0 ? trackPoly.path[0].y : 0
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                radius: 12
+                                                color: "transparent"
+                                                border.width: 1
+                                                border.color: Colors.alpha(Colors.fg, "22")
+                                            }
+                                        }
 
-                                                                PathPolyline {
-                                                                    id: trackPoly
-                                                                    path: musicCard.arcPoints(180, 360, 0, 0)
-                                                                }
-                                                            }
+                                        Column {
+                                            anchors.left: coverArt.right
+                                            anchors.leftMargin: 12
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 3
 
-                                                            ShapePath {
-                                                                strokeColor: Colors.accent
-                                                                strokeWidth: 4
-                                                                fillColor: "transparent"
-                                                                capStyle: ShapePath.RoundCap
-                                                                startX: progPoly.path.length > 0 ? progPoly.path[0].x : 0
-                                                                startY: progPoly.path.length > 0 ? progPoly.path[0].y : 0
+                                            Rectangle {
+                                                width: playerBadgeRow.implicitWidth + 14
+                                                height: 18
+                                                radius: 9
+                                                color: (island.players.length > 1 && glyphHover.containsMouse) ? Colors.alpha(Colors.accent, "33") : Colors.alpha(Colors.fg, "14")
+                                                border.width: 1
+                                                border.color: (island.players.length > 1 && glyphHover.containsMouse) ? Colors.alpha(Colors.accent, "55") : Colors.alpha(Colors.fg, "18")
 
-                                                                PathPolyline {
-                                                                    id: progPoly
-                                                                    path: musicCard.arcPoints(180, 180 + Math.max(0.1, 180 * musicCard.shownProgress), musicCard.wavePhase, musicCard.playing ? 1.8 : 0)
-                                                                }
-                                                            }
-                                                        }
+                                                Behavior on color { ColorAnimation { duration: 120 } }
 
-                                                        Item {
-                                                            id: discWrap
-                                                            anchors.centerIn: parent
-                                                            width: 94
-                                                            height: 94
+                                                Row {
+                                                    id: playerBadgeRow
+                                                    anchors.centerIn: parent
+                                                    spacing: 5
 
-                                                            NumberAnimation on rotation {
-                                                                from: 0
-                                                                to: 360
-                                                                duration: 12000
-                                                                loops: Animation.Infinite
-                                                                running: musicCard.playing && musicCard.visible
-                                                            }
-
-                                                            ClippingRectangle {
-                                                                id: discClip
-                                                                anchors.fill: parent
-                                                                radius: width / 2
-                                                                color: Colors.alpha(Colors.accent, "1f")
-
-                                                                Image {
-                                                                    id: discArt
-                                                                    anchors.fill: parent
-                                                                    source: musicCard.art
-                                                                    sourceSize: Qt.size(256, 256)
-                                                                    fillMode: Image.PreserveAspectCrop
-                                                                    asynchronous: true
-                                                                    visible: status === Image.Ready
-                                                                }
-
-                                                                Text {
-                                                                    anchors.centerIn: parent
-                                                                    visible: discArt.status !== Image.Ready
-                                                                    text: "\uf001"
-                                                                    font.family: "Maple Mono NF"
-                                                                    font.pixelSize: 30
-                                                                    color: Colors.alpha(Colors.accent, "cc")
-                                                                }
-                                                            }
-
-                                                            Rectangle {
-                                                                anchors.fill: parent
-                                                                radius: width / 2
-                                                                color: "transparent"
-                                                                border.width: 1
-                                                                border.color: Colors.alpha(Colors.accent, "59")
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            anchors.fill: parent
-                                                            enabled: musicCard.cur !== null && musicCard.cur.length > 0
-                                                            preventStealing: true
-
-                                                            function valueAt(mx, my) {
-                                                                let ang = Math.atan2(my - height / 2, mx - width / 2)
-                                                                if (ang < 0)
-                                                                    ang += 2 * Math.PI
-                                                                const startRad = Math.PI
-                                                                let rel = ang - startRad
-                                                                while (rel < 0)
-                                                                    rel += 2 * Math.PI
-                                                                if (rel <= Math.PI)
-                                                                    return rel / Math.PI
-                                                                return (rel - Math.PI < 2 * Math.PI - rel) ? 1 : 0
-                                                            }
-
-                                                            onPressed: (mouse) => {
-                                                                musicCard.dragValue = musicCard.progress
-                                                                musicCard.dragging = true
-                                                                musicCard.dragValue = valueAt(mouse.x, mouse.y)
-                                                            }
-                                                            onPositionChanged: (mouse) => {
-                                                                if (pressed)
-                                                                    musicCard.dragValue = valueAt(mouse.x, mouse.y)
-                                                            }
-                                                            onReleased: {
-                                                                if (musicCard.dragging && musicCard.cur && musicCard.cur.length > 0)
-                                                                    island.seek(musicCard.cur.name, musicCard.dragValue * musicCard.cur.length)
-                                                                musicCard.dragging = false
-                                                            }
-                                                        }
-                                                    }
-
-                                                    Column {
-                                                        id: metaCol
-                                                        y: discArea.y + discArea.height + 4
-                                                        x: 12
-                                                        width: parent.width - 24
-                                                        spacing: 1
-
-                                                        Text {
-                                                            width: parent.width
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            text: musicCard.cur ? musicCard.cur.title : ""
-                                                            color: Colors.fg
-                                                            font.pixelSize: 12
-                                                            font.weight: Font.Bold
-                                                            elide: Text.ElideRight
-                                                        }
-
-                                                        Text {
-                                                            width: parent.width
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            visible: musicCard.cur !== null && musicCard.cur.album.length > 0
-                                                            text: musicCard.cur ? musicCard.cur.album : ""
-                                                            color: Colors.fg
-                                                            opacity: 0.7
-                                                            font.pixelSize: 10
-                                                            elide: Text.ElideRight
-                                                        }
-
-                                                        Text {
-                                                            width: parent.width
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            text: musicCard.cur ? musicCard.cur.artist : ""
-                                                            color: Colors.fg
-                                                            opacity: 0.7
-                                                            font.pixelSize: 10
-                                                            elide: Text.ElideRight
-                                                        }
-                                                    }
-
-                                                    Row {
-                                                        id: ctlRow
-                                                        y: metaCol.y + metaCol.implicitHeight + 6
-                                                        x: (parent.width - width) / 2
-                                                        height: 34
-                                                        spacing: 12
-
-                                                        Text {
-                                                            id: playerGlyphBtn
-                                                            height: parent.height
-                                                            verticalAlignment: Text.AlignVCenter
-                                                            text: musicCard.glyph
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 14
-                                                            color: glyphHover.containsMouse ? Colors.accent : Colors.fg
-                                                            opacity: 0.85
-
-                                                            MouseArea {
-                                                                id: glyphHover
-                                                                anchors.fill: parent
-                                                                anchors.margins: -4
-                                                                hoverEnabled: true
-                                                                onClicked: island.nextPlayer()
-                                                            }
-                                                        }
-
-                                                        Text {
-                                                            id: prevBtn
-                                                            height: parent.height
-                                                            verticalAlignment: Text.AlignVCenter
-                                                            text: "\uf048"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 14
-                                                            color: prevHover.containsMouse ? Colors.accent : Colors.fg
-
-                                                            MouseArea {
-                                                                id: prevHover
-                                                                anchors.fill: parent
-                                                                anchors.margins: -4
-                                                                hoverEnabled: true
-                                                                onClicked: island.pc(["previous"], musicCard.cur ? musicCard.cur.name : "")
-                                                            }
-                                                        }
-
-                                                        Rectangle {
-                                                            id: playSquare
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            width: 38
-                                                            height: 38
-                                                            radius: musicCard.playing ? 10 : 19
-                                                            color: playHover.containsMouse ? Colors.alpha(Colors.accent, "d9") : Colors.accent
-
-                                                            Behavior on radius {
-                                                                NumberAnimation {
-                                                                    duration: 300
-                                                                    easing.type: Easing.OutBack
-                                                                }
-                                                            }
-
-                                                            Text {
-                                                                anchors.centerIn: parent
-                                                                text: musicCard.cur && musicCard.cur.playing ? "\uf04c" : "\uf04b"
-                                                                font.family: "Maple Mono NF"
-                                                                font.pixelSize: 15
-                                                                color: Colors.bg
-                                                            }
-
-                                                            MouseArea {
-                                                                id: playHover
-                                                                anchors.fill: parent
-                                                                hoverEnabled: true
-                                                                onClicked: island.pc(["play-pause"], musicCard.cur ? musicCard.cur.name : "")
-                                                            }
-                                                        }
-
-                                                        Text {
-                                                            id: nextBtn
-                                                            height: parent.height
-                                                            verticalAlignment: Text.AlignVCenter
-                                                            text: "\uf051"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 14
-                                                            color: nextHover.containsMouse ? Colors.accent : Colors.fg
-
-                                                            MouseArea {
-                                                                id: nextHover
-                                                                anchors.fill: parent
-                                                                anchors.margins: -4
-                                                                hoverEnabled: true
-                                                                onClicked: island.pc(["next"], musicCard.cur ? musicCard.cur.name : "")
-                                                            }
-                                                        }
-
-                                                        Text {
-                                                            id: modeBtn
-                                                            height: parent.height
-                                                            verticalAlignment: Text.AlignVCenter
-                                                            text: island.shuffleOn ? "\uf074" : "\uf079"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 14
-                                                            color: (island.shuffleOn || island.loopState > 0) ? Colors.accent : (modeHover.containsMouse ? Colors.accent : Colors.fg)
-
-                                                            MouseArea {
-                                                                id: modeHover
-                                                                anchors.fill: parent
-                                                                anchors.margins: -4
-                                                                hoverEnabled: true
-                                                                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                                                onClicked: (mouse) => {
-                                                                    const n = musicCard.cur ? musicCard.cur.name : ""
-                                                                    if (mouse.button === Qt.RightButton)
-                                                                        island.cycleLoop(n)
-                                                                    else
-                                                                        island.toggleShuffle(n)
-                                                                }
-                                                            }
-                                                        }
+                                                    Text {
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: musicCard.glyph
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 9
+                                                        color: Colors.accent
                                                     }
 
                                                     Text {
-                                                        id: timeRow
-                                                        y: ctlRow.y + ctlRow.height + 10
-                                                        width: parent.width
-                                                        horizontalAlignment: Text.AlignHCenter
-                                                        text: island.fmtTime(musicCard.cur ? musicCard.cur.position : 0) + " / " + island.fmtTime(musicCard.cur ? musicCard.cur.length : 0)
-                                                        color: Colors.fg
-                                                        opacity: 0.5
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: musicCard.playerLabel + (island.players.length > 1 ? (" (" + (island.playerIndex + 1) + "/" + island.players.length + ")") : "")
                                                         font.pixelSize: 9
-                                                    }
-
-                                                    Rectangle {
-                                                        anchors.fill: parent
-                                                        radius: 14
-                                                        color: "transparent"
-                                                        border.width: 1
-                                                        border.color: Colors.alpha(Colors.accent, "4d")
+                                                        font.weight: Font.DemiBold
+                                                        color: Colors.fg
+                                                        opacity: 0.9
                                                     }
                                                 }
+
+                                                MouseArea {
+                                                    id: glyphHover
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    enabled: island.players.length > 1
+                                                    cursorShape: island.players.length > 1 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                    onClicked: island.nextPlayer()
+                                                }
+                                            }
+
+                                            Text {
+                                                width: parent.width
+                                                text: musicCard.cur ? musicCard.cur.title : ""
+                                                color: Colors.fg
+                                                font.pixelSize: 13
+                                                font.weight: Font.Bold
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Text {
+                                                width: parent.width
+                                                text: {
+                                                    if (!musicCard.cur)
+                                                        return ""
+                                                    const a = musicCard.cur.artist || ""
+                                                    const al = musicCard.cur.album || ""
+                                                    return (a.length > 0 && al.length > 0) ? (a + " \u00b7 " + al) : (a.length > 0 ? a : al)
+                                                }
+                                                color: Colors.fg
+                                                opacity: 0.72
+                                                font.pixelSize: 11
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+                                    }
+
+                                    /* Middle row: unified horizontal seek slider with timestamps */
+                                    Item {
+                                        width: parent.width
+                                        height: 20
+
+                                        Text {
+                                            id: posText
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 34
+                                            text: island.fmtTime(musicCard.cur ? musicCard.cur.position : 0)
+                                            font.family: "Maple Mono NF"
+                                            font.pixelSize: 10
+                                            color: Colors.fg
+                                            opacity: 0.72
+                                        }
+
+                                        Slider {
+                                            anchors.left: posText.right
+                                            anchors.leftMargin: 8
+                                            anchors.right: lenText.left
+                                            anchors.rightMargin: 8
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            value: musicCard.progress
+                                            step: 0.03
+                                            onMoved: (v) => {
+                                                if (musicCard.cur && musicCard.cur.length > 0)
+                                                    island.seek(musicCard.cur.name, v * musicCard.cur.length)
+                                            }
+                                        }
+
+                                        Text {
+                                            id: lenText
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 34
+                                            horizontalAlignment: Text.AlignRight
+                                            text: island.fmtTime(musicCard.cur ? musicCard.cur.length : 0)
+                                            font.family: "Maple Mono NF"
+                                            font.pixelSize: 10
+                                            color: Colors.fg
+                                            opacity: 0.72
+                                        }
+                                    }
+
+                                    /* Bottom row: dedicated tactile transport controls */
+                                    Row {
+                                        id: ctlRow
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        height: 42
+                                        spacing: 10
+
+                                        Rectangle {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 32
+                                            height: 32
+                                            radius: 10
+                                            color: island.shuffleOn ? Colors.alpha(Colors.accent, "2e") : (shufBtnHover.containsMouse ? Colors.alpha(Colors.fg, "14") : "transparent")
+                                            border.width: 1
+                                            border.color: island.shuffleOn ? Colors.alpha(Colors.accent, "4d") : "transparent"
+
+                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "\uf074"
+                                                font.family: "Maple Mono NF"
+                                                font.pixelSize: 12
+                                                color: island.shuffleOn ? Colors.accent : (shufBtnHover.containsMouse ? Colors.fg : Colors.muted)
+                                            }
+
+                                            MouseArea {
+                                                id: shufBtnHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: island.toggleShuffle(musicCard.cur ? musicCard.cur.name : "")
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 34
+                                            height: 34
+                                            radius: 10
+                                            color: prevHover.containsMouse ? Colors.alpha(Colors.fg, "16") : "transparent"
+
+                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "\uf048"
+                                                font.family: "Maple Mono NF"
+                                                font.pixelSize: 14
+                                                color: prevHover.containsMouse ? Colors.accent : Colors.fg
+                                            }
+
+                                            MouseArea {
+                                                id: prevHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: island.pc(["previous"], musicCard.cur ? musicCard.cur.name : "")
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            id: playSquare
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 42
+                                            height: 42
+                                            radius: musicCard.playing ? 13 : 21
+                                            color: playHover.containsMouse ? Colors.alpha(Colors.accent, "d9") : Colors.accent
+
+                                            Behavior on radius {
+                                                NumberAnimation {
+                                                    duration: 240
+                                                    easing.type: Easing.OutBack
+                                                }
+                                            }
+
+                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                leftPadding: musicCard.playing ? 0 : 2
+                                                text: musicCard.cur && musicCard.cur.playing ? "\uf04c" : "\uf04b"
+                                                font.family: "Maple Mono NF"
+                                                font.pixelSize: 15
+                                                color: Colors.bg
+                                            }
+
+                                            MouseArea {
+                                                id: playHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: island.pc(["play-pause"], musicCard.cur ? musicCard.cur.name : "")
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 34
+                                            height: 34
+                                            radius: 10
+                                            color: nextHover.containsMouse ? Colors.alpha(Colors.fg, "16") : "transparent"
+
+                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "\uf051"
+                                                font.family: "Maple Mono NF"
+                                                font.pixelSize: 14
+                                                color: nextHover.containsMouse ? Colors.accent : Colors.fg
+                                            }
+
+                                            MouseArea {
+                                                id: nextHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: island.pc(["next"], musicCard.cur ? musicCard.cur.name : "")
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 32
+                                            height: 32
+                                            radius: 10
+                                            color: island.loopState > 0 ? Colors.alpha(Colors.accent, "2e") : (loopBtnHover.containsMouse ? Colors.alpha(Colors.fg, "14") : "transparent")
+                                            border.width: 1
+                                            border.color: island.loopState > 0 ? Colors.alpha(Colors.accent, "4d") : "transparent"
+
+                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "\uf079"
+                                                font.family: "Maple Mono NF"
+                                                font.pixelSize: 12
+                                                color: island.loopState > 0 ? Colors.accent : (loopBtnHover.containsMouse ? Colors.fg : Colors.muted)
+                                            }
+
+                                            Text {
+                                                visible: island.loopState === 1
+                                                anchors.right: parent.right
+                                                anchors.bottom: parent.bottom
+                                                anchors.rightMargin: 4
+                                                anchors.bottomMargin: 2
+                                                text: "1"
+                                                font.pixelSize: 8
+                                                font.weight: Font.Bold
+                                                color: Colors.accent
+                                            }
+
+                                            MouseArea {
+                                                id: loopBtnHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: island.cycleLoop(musicCard.cur ? musicCard.cur.name : "")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 14
+                                    color: "transparent"
+                                    border.width: 1
+                                    border.color: Colors.alpha(Colors.accent, "44")
+                                }
+                            }
 
                                                 Row {
                                                     id: playerPager
@@ -3303,16 +4624,39 @@ ShellRoot {
                                                     }
                                                 }
 
-                                                Text {
+                                                Rectangle {
                                                     visible: island.players.length === 0
-                                                    text: "No players"
-                                                    color: Colors.muted
-                                                    font.pixelSize: 11
+                                                    width: parent.width
+                                                    height: 76
+                                                    radius: 14
+                                                    color: Colors.alpha(Colors.fg, "06")
+                                                    border.width: 1
+                                                    border.color: Colors.alpha(Colors.fg, "12")
+
+                                                    Row {
+                                                        anchors.centerIn: parent
+                                                        spacing: 10
+
+                                                        Text {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: "\uf001"
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 16
+                                                            color: Colors.alpha(Colors.muted, "88")
+                                                        }
+
+                                                        Text {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: "Nothing playing"
+                                                            color: Colors.muted
+                                                            font.pixelSize: 11
+                                                        }
+                                                    }
                                                 }
                                                 Rectangle {
                                                     width: parent.width
                                                     height: 1
-                                                    color: Colors.alpha(Colors.fg, "22")
+                                                    color: Colors.alpha(Colors.fg, "14")
                                                 }
 
                                                 Text {
@@ -3320,11 +4664,12 @@ ShellRoot {
                                                     color: Colors.muted
                                                     font.pixelSize: 10
                                                     font.weight: Font.DemiBold
+                                                    font.letterSpacing: 1.2
                                                 }
 
                                                 Item {
                                                     width: parent.width
-                                                    height: 20
+                                                    height: 22
 
                                                     Text {
                                                         id: spkIcon
@@ -3332,13 +4677,15 @@ ShellRoot {
                                                         color: Wp.sinkMuted ? Colors.muted : Colors.accent
                                                         font.family: "Maple Mono NF"
                                                         font.pixelSize: 12
-                                                        width: 14
+                                                        width: 18
                                                         horizontalAlignment: Text.AlignHCenter
                                                         anchors.left: parent.left
                                                         anchors.verticalCenter: parent.verticalCenter
 
                                                         MouseArea {
                                                             anchors.fill: parent
+                                                            anchors.margins: -4
+                                                            cursorShape: Qt.PointingHandCursor
                                                             onClicked: Wp.toggleSinkMute()
                                                         }
                                                     }
@@ -3348,53 +4695,35 @@ ShellRoot {
                                                         text: Wp.sinkMuted ? "Muted" : Math.round(Wp.sinkVol * 100) + "%"
                                                         color: Wp.sinkMuted ? Colors.accent : Colors.fg
                                                         font.pixelSize: 11
+                                                        width: 38
+                                                        horizontalAlignment: Text.AlignRight
                                                         anchors.right: parent.right
                                                         anchors.verticalCenter: parent.verticalCenter
 
                                                         MouseArea {
                                                             anchors.fill: parent
+                                                            anchors.margins: -4
+                                                            cursorShape: Qt.PointingHandCursor
                                                             onClicked: Wp.toggleSinkMute()
                                                         }
                                                     }
 
-                                                    Rectangle {
+                                                    Slider {
                                                         id: track
                                                         anchors.left: spkIcon.right
                                                         anchors.leftMargin: 8
                                                         anchors.right: volPct.left
-                                                        anchors.rightMargin: 8
+                                                        anchors.rightMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
-                                                        height: 6
-                                                        radius: 3
-                                                        color: Colors.alpha(Colors.muted, "40")
-
-                                                        Rectangle {
-                                                            width: Math.round(parent.width * Wp.sinkVol)
-                                                            height: parent.height
-                                                            radius: 3
-                                                            color: Wp.sinkMuted ? Colors.muted : Colors.accent
-
-                                                            Behavior on width {
-                                                                NumberAnimation {
-                                                                    duration: 120
-                                                                }
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            anchors.fill: parent
-                                                            onPositionChanged: (mouse) => {
-                                                                if (pressed)
-                                                                    Wp.setSinkVolume(mouse.x / width)
-                                                            }
-                                                            onClicked: (mouse) => Wp.setSinkVolume(mouse.x / width)
-                                                        }
+                                                        value: Wp.sinkVol
+                                                        muted: Wp.sinkMuted
+                                                        onMoved: (v) => Wp.setSinkVolume(v)
                                                     }
                                                 }
 
                                                 Item {
                                                     width: parent.width
-                                                    height: 20
+                                                    height: 22
 
                                                     Text {
                                                         id: micIcon
@@ -3402,13 +4731,15 @@ ShellRoot {
                                                         color: Wp.sourceMuted ? Colors.muted : Colors.accent
                                                         font.family: "Maple Mono NF"
                                                         font.pixelSize: 12
-                                                        width: 14
+                                                        width: 18
                                                         horizontalAlignment: Text.AlignHCenter
                                                         anchors.left: parent.left
                                                         anchors.verticalCenter: parent.verticalCenter
 
                                                         MouseArea {
                                                             anchors.fill: parent
+                                                            anchors.margins: -4
+                                                            cursorShape: Qt.PointingHandCursor
                                                             onClicked: Wp.toggleSourceMute()
                                                         }
                                                     }
@@ -3418,86 +4749,77 @@ ShellRoot {
                                                         text: Wp.sourceMuted ? "Muted" : Math.round(Wp.sourceVol * 100) + "%"
                                                         color: Wp.sourceMuted ? Colors.accent : Colors.fg
                                                         font.pixelSize: 11
+                                                        width: 38
+                                                        horizontalAlignment: Text.AlignRight
                                                         anchors.right: parent.right
                                                         anchors.verticalCenter: parent.verticalCenter
 
                                                         MouseArea {
                                                             anchors.fill: parent
+                                                            anchors.margins: -4
+                                                            cursorShape: Qt.PointingHandCursor
                                                             onClicked: Wp.toggleSourceMute()
                                                         }
                                                     }
 
-                                                    Rectangle {
+                                                    Slider {
                                                         id: micTrack
                                                         anchors.left: micIcon.right
                                                         anchors.leftMargin: 8
                                                         anchors.right: micPct.left
-                                                        anchors.rightMargin: 8
+                                                        anchors.rightMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
-                                                        height: 6
-                                                        radius: 3
-                                                        color: Colors.alpha(Colors.muted, "40")
-
-                                                        Rectangle {
-                                                            width: Math.round(parent.width * Wp.sourceVol)
-                                                            height: parent.height
-                                                            radius: 3
-                                                            color: Wp.sourceMuted ? Colors.muted : Colors.accent
-
-                                                            Behavior on width {
-                                                                NumberAnimation {
-                                                                    duration: 120
-                                                                }
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            anchors.fill: parent
-                                                            onPositionChanged: (mouse) => {
-                                                                if (pressed)
-                                                                    Wp.setSourceVolume(mouse.x / width)
-                                                            }
-                                                            onClicked: (mouse) => Wp.setSourceVolume(mouse.x / width)
-                                                        }
+                                                        value: Wp.sourceVol
+                                                        muted: Wp.sourceMuted
+                                                        onMoved: (v) => Wp.setSourceVolume(v)
                                                     }
                                                 }
 
                                                 Rectangle {
                                                     id: outDrop
                                                     width: parent.width
-                                                    height: 28
-                                                    radius: 8
+                                                    height: 30
+                                                    radius: 9
                                                     color: outDropHover.containsMouse || island.outOpen ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
+                                                    border.width: 1
+                                                    border.color: island.outOpen ? Colors.alpha(Colors.accent, "3d") : Colors.alpha(Colors.fg, "12")
 
-                                                    Row {
-                                                        anchors.left: parent.left
-                                                        anchors.leftMargin: 8
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        spacing: 8
-
-                                                        Text {
-                                                            text: "OUT"
-                                                            color: Colors.accent
-                                                            font.pixelSize: 10
-                                                            font.weight: Font.DemiBold
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                        }
-
-                                                        Text {
-                                                            text: (Wp.sinks.find(s => s.def) ?? {
-                                                                name: "\u2014"
-                                                            }).name
-                                                            color: Colors.fg
-                                                            font.pixelSize: 11
-                                                            elide: Text.ElideRight
-                                                            width: 280
-                                                            anchors.verticalCenter: parent.verticalCenter
+                                                    Behavior on color {
+                                                        ColorAnimation {
+                                                            duration: 120
                                                         }
                                                     }
 
                                                     Text {
-                                                        anchors.right: parent.right
+                                                        id: outBadge
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: 28
+                                                        text: "OUT"
+                                                        color: Colors.accent
+                                                        font.pixelSize: 10
+                                                        font.weight: Font.DemiBold
+                                                    }
+
+                                                    Text {
+                                                        anchors.left: outBadge.right
+                                                        anchors.leftMargin: 6
+                                                        anchors.right: outChevron.left
                                                         anchors.rightMargin: 8
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: (Wp.sinks.find(s => s.def) ?? {
+                                                            name: "\u2014"
+                                                        }).name
+                                                        color: Colors.fg
+                                                        font.pixelSize: 11
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Text {
+                                                        id: outChevron
+                                                        anchors.right: parent.right
+                                                        anchors.rightMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: island.outOpen ? "\u25b4" : "\u25be"
                                                         color: Colors.muted
@@ -3508,6 +4830,7 @@ ShellRoot {
                                                         id: outDropHover
                                                         anchors.fill: parent
                                                         hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
                                                         onClicked: {
                                                             island.outOpen = !island.outOpen
                                                             island.inOpen = false
@@ -3585,39 +4908,48 @@ ShellRoot {
                                                 Rectangle {
                                                     id: inDrop
                                                     width: parent.width
-                                                    height: 28
-                                                    radius: 8
+                                                    height: 30
+                                                    radius: 9
                                                     color: inDropHover.containsMouse || island.inOpen ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
+                                                    border.width: 1
+                                                    border.color: island.inOpen ? Colors.alpha(Colors.accent, "3d") : Colors.alpha(Colors.fg, "12")
 
-                                                    Row {
-                                                        anchors.left: parent.left
-                                                        anchors.leftMargin: 8
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        spacing: 8
-
-                                                        Text {
-                                                            text: "IN"
-                                                            color: Colors.accent
-                                                            font.pixelSize: 10
-                                                            font.weight: Font.DemiBold
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                        }
-
-                                                        Text {
-                                                            text: (Wp.sources.find(s => s.def) ?? {
-                                                                name: "\u2014"
-                                                            }).name
-                                                            color: Colors.fg
-                                                            font.pixelSize: 11
-                                                            elide: Text.ElideRight
-                                                            width: 280
-                                                            anchors.verticalCenter: parent.verticalCenter
+                                                    Behavior on color {
+                                                        ColorAnimation {
+                                                            duration: 120
                                                         }
                                                     }
 
                                                     Text {
-                                                        anchors.right: parent.right
+                                                        id: inBadge
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: 28
+                                                        text: "IN"
+                                                        color: Colors.accent
+                                                        font.pixelSize: 10
+                                                        font.weight: Font.DemiBold
+                                                    }
+
+                                                    Text {
+                                                        anchors.left: inBadge.right
+                                                        anchors.leftMargin: 6
+                                                        anchors.right: inChevron.left
                                                         anchors.rightMargin: 8
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: (Wp.sources.find(s => s.def) ?? {
+                                                            name: "\u2014"
+                                                        }).name
+                                                        color: Colors.fg
+                                                        font.pixelSize: 11
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Text {
+                                                        id: inChevron
+                                                        anchors.right: parent.right
+                                                        anchors.rightMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: island.inOpen ? "\u25b4" : "\u25be"
                                                         color: Colors.muted
@@ -3628,6 +4960,7 @@ ShellRoot {
                                                         id: inDropHover
                                                         anchors.fill: parent
                                                         hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
                                                         onClicked: {
                                                             island.inOpen = !island.inOpen
                                                             island.outOpen = false
@@ -3666,7 +4999,7 @@ ShellRoot {
                                                             color: inHover.containsMouse ? Colors.alpha(Colors.fg, "12") : "transparent"
 
                                                             Rectangle {
-                                                                id: dot
+                                                                id: inDot
                                                                 x: 8
                                                                 width: 6
                                                                 height: 6
@@ -3678,7 +5011,7 @@ ShellRoot {
                                                             }
 
                                                             Text {
-                                                                anchors.left: dot.right
+                                                                anchors.left: inDot.right
                                                                 anchors.leftMargin: 8
                                                                 anchors.right: parent.right
                                                                 anchors.rightMargin: 6
@@ -3702,25 +5035,158 @@ ShellRoot {
                                                     }
                                                 }
 
+                                                Rectangle {
+                                                    id: appsDrop
+                                                    visible: Wp.sinkInputs.length > 0
+                                                    width: parent.width
+                                                    height: 30
+                                                    radius: 9
+                                                    color: appsDropHover.containsMouse || island.appsOpen ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
+                                                    border.width: 1
+                                                    border.color: island.appsOpen ? Colors.alpha(Colors.accent, "3d") : Colors.alpha(Colors.fg, "12")
+
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                    Text {
+                                                        id: appsBadge
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: 34
+                                                        text: "APPS"
+                                                        color: Colors.accent
+                                                        font.pixelSize: 10
+                                                        font.weight: Font.DemiBold
+                                                    }
+
+                                                    Text {
+                                                        anchors.left: appsBadge.right
+                                                        anchors.leftMargin: 6
+                                                        anchors.right: appsChevron.left
+                                                        anchors.rightMargin: 8
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: Wp.sinkInputs.length === 1 ? Wp.sinkInputs[0].name : (Wp.sinkInputs.length + " active apps")
+                                                        color: Colors.fg
+                                                        font.pixelSize: 11
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Text {
+                                                        id: appsChevron
+                                                        anchors.right: parent.right
+                                                        anchors.rightMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: island.appsOpen ? "\u25b4" : "\u25be"
+                                                        color: Colors.muted
+                                                        font.pixelSize: 11
+                                                    }
+
+                                                    MouseArea {
+                                                        id: appsDropHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: {
+                                                            island.appsOpen = !island.appsOpen
+                                                            island.outOpen = false
+                                                            island.inOpen = false
+                                                        }
+                                                    }
+                                                }
+
+                                                Column {
+                                                    visible: island.appsOpen && Wp.sinkInputs.length > 0
+                                                    width: parent.width
+                                                    height: visible ? implicitHeight : 0
+                                                    opacity: visible ? 1 : 0
+                                                    spacing: 6
+                                                    clip: true
+
+                                                    Behavior on height { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                                                    Behavior on opacity { NumberAnimation { duration: 140 } }
+
+                                                    Repeater {
+                                                        model: Wp.sinkInputs
+
+                                                        delegate: Item {
+                                                            required property var modelData
+                                                            width: parent.width
+                                                            height: 36
+
+                                                            Text {
+                                                                id: appMuteIcon
+                                                                anchors.left: parent.left
+                                                                anchors.leftMargin: 4
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                width: 16
+                                                                horizontalAlignment: Text.AlignHCenter
+                                                                text: modelData.muted ? "\uf026" : "\uf028"
+                                                                font.family: "Maple Mono NF"
+                                                                font.pixelSize: 11
+                                                                color: modelData.muted ? Colors.muted : Colors.accent
+
+                                                                MouseArea {
+                                                                    anchors.fill: parent
+                                                                    anchors.margins: -4
+                                                                    cursorShape: Qt.PointingHandCursor
+                                                                    onClicked: Wp.toggleSinkInputMute(modelData.id)
+                                                                }
+                                                            }
+
+                                                            Column {
+                                                                anchors.left: appMuteIcon.right
+                                                                anchors.leftMargin: 8
+                                                                anchors.right: appPctText.left
+                                                                anchors.rightMargin: 8
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                spacing: 1
+
+                                                                Text {
+                                                                    width: parent.width
+                                                                    text: modelData.name
+                                                                    color: modelData.muted ? Colors.muted : Colors.fg
+                                                                    font.pixelSize: 10
+                                                                    elide: Text.ElideRight
+                                                                }
+
+                                                                Slider {
+                                                                    width: parent.width
+                                                                    value: modelData.vol
+                                                                    muted: modelData.muted
+                                                                    onMoved: (v) => Wp.setSinkInputVolume(modelData.id, v)
+                                                                }
+                                                            }
+
+                                                            Text {
+                                                                id: appPctText
+                                                                anchors.right: parent.right
+                                                                anchors.rightMargin: 4
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                width: 34
+                                                                horizontalAlignment: Text.AlignRight
+                                                                text: modelData.muted ? "Muted" : Math.round(modelData.vol * 100) + "%"
+                                                                color: modelData.muted ? Colors.accent : Colors.muted
+                                                                font.pixelSize: 10
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
                         }
 
                         Column {
                             id: settingsTab
                             width: parent.width
-                            spacing: 9
+                            spacing: 10
                             visible: island.tab === "settings"
 
-                                                Rectangle {
-                                                    width: parent.width
-                                                    height: 1
-                                                    color: Colors.alpha(Colors.fg, "22")
-                                                }
-
                                                 Text {
-                                                    text: "CONNECTIONS"
+                                                    visible: island.connView === ""
+                                                    text: "CONTROLS"
                                                     color: Colors.muted
                                                     font.pixelSize: 10
                                                     font.weight: Font.DemiBold
+                                                    font.letterSpacing: 1.2
                                                 }
 
                                                 Row {
@@ -3731,28 +5197,37 @@ ShellRoot {
                                                     Rectangle {
                                                         width: (parent.width - 8) / 2
                                                         height: 56
-                                                        radius: 16
-                                                        color: shell.wifiOn ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0a")
+                                                        radius: 14
+                                                        color: shell.wifiOn ? (wifiTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (wifiTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
                                                         border.width: 1
-                                                        border.color: shell.wifiOn ? "transparent" : Colors.alpha(Colors.fg, "12")
+                                                        border.color: shell.wifiOn ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
 
                                                         Text {
                                                             id: wifiIcon
                                                             x: 12
+                                                            width: 22
+                                                            horizontalAlignment: Text.AlignHCenter
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             text: "\uf1eb"
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 18
+                                                            font.pixelSize: 17
                                                             color: shell.wifiOn ? Colors.accent : Colors.muted
                                                         }
 
                                                         Column {
                                                             anchors.left: wifiIcon.right
                                                             anchors.leftMargin: 10
+                                                            anchors.right: parent.right
+                                                            anchors.rightMargin: 12
                                                             anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 1
+                                                            spacing: 2
 
                                                             Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
                                                                 text: "Wi-Fi"
                                                                 font.pixelSize: 11
                                                                 font.weight: Font.DemiBold
@@ -3760,14 +5235,19 @@ ShellRoot {
                                                             }
 
                                                             Text {
-                                                                text: shell.wifiOn ? "On" : "Off"
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
+                                                                text: shell.wifiOn ? (shell.wifiSsid.length > 0 ? shell.wifiSsid : "On") : "Off"
                                                                 font.pixelSize: 10
                                                                 color: Colors.muted
                                                             }
                                                         }
 
                                                         MouseArea {
+                                                            id: wifiTileHover
                                                             anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
                                                             onClicked: island.connView = "wifi"
                                                         }
                                                     }
@@ -3775,28 +5255,37 @@ ShellRoot {
                                                     Rectangle {
                                                         width: (parent.width - 8) / 2
                                                         height: 56
-                                                        radius: 16
-                                                        color: shell.btOn ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0a")
+                                                        radius: 14
+                                                        color: shell.btOn ? (btTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (btTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
                                                         border.width: 1
-                                                        border.color: shell.btOn ? "transparent" : Colors.alpha(Colors.fg, "12")
+                                                        border.color: shell.btOn ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
 
                                                         Text {
                                                             id: btIcon
                                                             x: 12
+                                                            width: 22
+                                                            horizontalAlignment: Text.AlignHCenter
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             text: "\uf293"
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 18
+                                                            font.pixelSize: 17
                                                             color: shell.btOn ? Colors.accent : Colors.muted
                                                         }
 
                                                         Column {
                                                             anchors.left: btIcon.right
                                                             anchors.leftMargin: 10
+                                                            anchors.right: parent.right
+                                                            anchors.rightMargin: 12
                                                             anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 1
+                                                            spacing: 2
 
                                                             Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
                                                                 text: "Bluetooth"
                                                                 font.pixelSize: 11
                                                                 font.weight: Font.DemiBold
@@ -3804,14 +5293,28 @@ ShellRoot {
                                                             }
 
                                                             Text {
-                                                                text: shell.btOn ? "On" : "Off"
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
+                                                                text: {
+                                                                    if (!shell.btOn)
+                                                                        return "Off"
+                                                                    const conns = shell.btDevices.filter(d => d.connected)
+                                                                    if (conns.length === 1)
+                                                                        return conns[0].name
+                                                                    if (conns.length > 1)
+                                                                        return conns.length + " connected"
+                                                                    return "On"
+                                                                }
                                                                 font.pixelSize: 10
                                                                 color: Colors.muted
                                                             }
                                                         }
 
                                                         MouseArea {
+                                                            id: btTileHover
                                                             anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
                                                             onClicked: island.connView = "bt"
                                                         }
                                                     }
@@ -3826,28 +5329,37 @@ ShellRoot {
                                                     Rectangle {
                                                         width: (parent.width - 8) / 2
                                                         height: 56
-                                                        radius: 16
-                                                        color: shell.nightLight ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0a")
+                                                        radius: 14
+                                                        color: shell.nightLight ? (nlTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (nlTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
                                                         border.width: 1
-                                                        border.color: shell.nightLight ? "transparent" : Colors.alpha(Colors.fg, "12")
+                                                        border.color: shell.nightLight ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
 
                                                         Text {
                                                             id: nlIcon
                                                             x: 12
+                                                            width: 22
+                                                            horizontalAlignment: Text.AlignHCenter
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             text: "\uf186"
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 18
+                                                            font.pixelSize: 17
                                                             color: shell.nightLight ? Colors.accent : Colors.muted
                                                         }
 
                                                         Column {
                                                             anchors.left: nlIcon.right
                                                             anchors.leftMargin: 10
+                                                            anchors.right: parent.right
+                                                            anchors.rightMargin: 12
                                                             anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 1
+                                                            spacing: 2
 
                                                             Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
                                                                 text: "Night Light"
                                                                 font.pixelSize: 11
                                                                 font.weight: Font.DemiBold
@@ -3855,6 +5367,8 @@ ShellRoot {
                                                             }
 
                                                             Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
                                                                 text: shell.nightLight ? "On" : "Off"
                                                                 font.pixelSize: 10
                                                                 color: Colors.muted
@@ -3862,7 +5376,10 @@ ShellRoot {
                                                         }
 
                                                         MouseArea {
+                                                            id: nlTileHover
                                                             anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
                                                             onClicked: nightLightToggle.running = true
                                                         }
                                                     }
@@ -3870,28 +5387,37 @@ ShellRoot {
                                                     Rectangle {
                                                         width: (parent.width - 8) / 2
                                                         height: 56
-                                                        radius: 16
-                                                        color: shell.dnd ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0a")
+                                                        radius: 14
+                                                        color: shell.dnd ? (dndTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (dndTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
                                                         border.width: 1
-                                                        border.color: shell.dnd ? "transparent" : Colors.alpha(Colors.fg, "12")
+                                                        border.color: shell.dnd ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
 
                                                         Text {
                                                             id: dndIcon
                                                             x: 12
+                                                            width: 22
+                                                            horizontalAlignment: Text.AlignHCenter
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             text: "\uf1f6"
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 18
+                                                            font.pixelSize: 17
                                                             color: shell.dnd ? Colors.accent : Colors.muted
                                                         }
 
                                                         Column {
                                                             anchors.left: dndIcon.right
                                                             anchors.leftMargin: 10
+                                                            anchors.right: parent.right
+                                                            anchors.rightMargin: 12
                                                             anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 1
+                                                            spacing: 2
 
                                                             Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
                                                                 text: "Do Not Disturb"
                                                                 font.pixelSize: 11
                                                                 font.weight: Font.DemiBold
@@ -3899,6 +5425,8 @@ ShellRoot {
                                                             }
 
                                                             Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
                                                                 text: shell.dnd ? "On" : "Off"
                                                                 font.pixelSize: 10
                                                                 color: Colors.muted
@@ -3906,7 +5434,10 @@ ShellRoot {
                                                         }
 
                                                         MouseArea {
+                                                            id: dndTileHover
                                                             anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
                                                             onClicked: shell.setDnd(!shell.dnd)
                                                         }
                                                     }
@@ -3919,28 +5450,37 @@ ShellRoot {
                                                     Rectangle {
                                                         width: (parent.width - 8) / 2
                                                         height: 56
-                                                        radius: 16
-                                                        color: shell.caffeine ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0a")
+                                                        radius: 14
+                                                        color: shell.caffeine ? (caffTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (caffTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
                                                         border.width: 1
-                                                        border.color: shell.caffeine ? "transparent" : Colors.alpha(Colors.fg, "12")
+                                                        border.color: shell.caffeine ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
 
                                                         Text {
                                                             id: caffeineIcon
                                                             x: 12
+                                                            width: 22
+                                                            horizontalAlignment: Text.AlignHCenter
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             text: "\uf0f4"
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 18
+                                                            font.pixelSize: 17
                                                             color: shell.caffeine ? Colors.accent : Colors.muted
                                                         }
 
                                                         Column {
                                                             anchors.left: caffeineIcon.right
                                                             anchors.leftMargin: 10
+                                                            anchors.right: parent.right
+                                                            anchors.rightMargin: 12
                                                             anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 1
+                                                            spacing: 2
 
                                                             Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
                                                                 text: "Caffeine"
                                                                 font.pixelSize: 11
                                                                 font.weight: Font.DemiBold
@@ -3948,6 +5488,8 @@ ShellRoot {
                                                             }
 
                                                             Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
                                                                 text: shell.caffeine ? "On" : "Off"
                                                                 font.pixelSize: 10
                                                                 color: Colors.muted
@@ -3955,7 +5497,10 @@ ShellRoot {
                                                         }
 
                                                         MouseArea {
+                                                            id: caffTileHover
                                                             anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
                                                             onClicked: caffeineToggle.running = true
                                                         }
                                                     }
@@ -3963,28 +5508,37 @@ ShellRoot {
                                                     Rectangle {
                                                         width: (parent.width - 8) / 2
                                                         height: 56
-                                                        radius: 16
-                                                        color: shell.recording ? Colors.alpha(Colors.accent2, "2e") : Colors.alpha(Colors.fg, "0a")
+                                                        radius: 14
+                                                        color: shell.recording ? (recTileHover.containsMouse ? Colors.alpha(Colors.accent2, "38") : Colors.alpha(Colors.accent2, "28")) : (recTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
                                                         border.width: 1
-                                                        border.color: shell.recording ? "transparent" : Colors.alpha(Colors.fg, "12")
+                                                        border.color: shell.recording ? Colors.alpha(Colors.accent2, "4d") : Colors.alpha(Colors.fg, "12")
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
 
                                                         Text {
                                                             id: recIcon
                                                             x: 12
+                                                            width: 22
+                                                            horizontalAlignment: Text.AlignHCenter
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             text: "\uf03d"
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 18
+                                                            font.pixelSize: 17
                                                             color: shell.recording ? Colors.accent2 : Colors.muted
                                                         }
 
                                                         Column {
                                                             anchors.left: recIcon.right
                                                             anchors.leftMargin: 10
+                                                            anchors.right: parent.right
+                                                            anchors.rightMargin: 12
                                                             anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 1
+                                                            spacing: 2
 
                                                             Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
                                                                 text: "Screen Recording"
                                                                 font.pixelSize: 11
                                                                 font.weight: Font.DemiBold
@@ -3992,49 +5546,1232 @@ ShellRoot {
                                                             }
 
                                                             Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
                                                                 text: shell.recording ? "Recording \u00b7 " + shell.fmtDuration(shell.recordSecs) : "Idle"
+                                                                font.pixelSize: 10
+                                                                color: shell.recording ? Colors.accent2 : Colors.muted
+                                                            }
+                                                        }
+
+                                                        MouseArea {
+                                                            id: recTileHover
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: island.connView = "recording"
+                                                        }
+                                                    }
+                                                }
+                                                Row {
+                                                    width: parent.width
+                                                    spacing: 8
+                                                    visible: island.connView === ""
+
+                                                    Rectangle {
+                                                        width: (parent.width - 8) / 2
+                                                        height: 56
+                                                        radius: 14
+                                                        color: shell.timerRemaining > 0 ? (timerTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (timerTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
+                                                        border.width: 1
+                                                        border.color: shell.timerRemaining > 0 ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
+
+                                                        Text {
+                                                            id: timerTileIcon
+                                                            x: 12
+                                                            width: 22
+                                                            horizontalAlignment: Text.AlignHCenter
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: "\uf252"
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 17
+                                                            color: shell.timerRemaining > 0 ? Colors.accent : Colors.muted
+                                                        }
+
+                                                        Column {
+                                                            anchors.left: timerTileIcon.right
+                                                            anchors.leftMargin: 10
+                                                            anchors.right: parent.right
+                                                            anchors.rightMargin: 12
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            spacing: 2
+
+                                                            Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
+                                                                text: "Timer"
+                                                                font.pixelSize: 11
+                                                                font.weight: Font.DemiBold
+                                                                color: shell.timerRemaining > 0 ? Colors.fg : Colors.muted
+                                                            }
+
+                                                            Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
+                                                                text: shell.timerRemaining > 0 ? (shell.fmtDuration(shell.timerRemaining) + (shell.timerRunning ? "" : " · Paused")) : "Idle"
+                                                                font.pixelSize: 10
+                                                                color: shell.timerRemaining > 0 ? Colors.accent : Colors.muted
+                                                            }
+                                                        }
+
+                                                        MouseArea {
+                                                            id: timerTileHover
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: island.connView = "timer"
+                                                        }
+                                                    }
+
+                                                    Rectangle {
+                                                        width: (parent.width - 8) / 2
+                                                        height: 56
+                                                        radius: 14
+                                                        color: capTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
+                                                        border.width: 1
+                                                        border.color: Colors.alpha(Colors.fg, "12")
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                        Text {
+                                                            id: capTileIcon
+                                                            x: 12
+                                                            width: 22
+                                                            horizontalAlignment: Text.AlignHCenter
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: "\uf030"
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 17
+                                                            color: capTileHover.containsMouse ? Colors.accent : Colors.muted
+                                                        }
+
+                                                        Column {
+                                                            anchors.left: capTileIcon.right
+                                                            anchors.leftMargin: 10
+                                                            anchors.right: parent.right
+                                                            anchors.rightMargin: 12
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            spacing: 2
+
+                                                            Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
+                                                                text: "Capture"
+                                                                font.pixelSize: 11
+                                                                font.weight: Font.DemiBold
+                                                                color: Colors.fg
+                                                            }
+
+                                                            Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
+                                                                text: "Shot · Picker"
                                                                 font.pixelSize: 10
                                                                 color: Colors.muted
                                                             }
                                                         }
 
                                                         MouseArea {
+                                                            id: capTileHover
                                                             anchors.fill: parent
-                                                            onClicked: island.connView = "recording"
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: island.connView = "capture"
                                                         }
                                                     }
                                                 }
+
+                                                Row {
+                                                    width: parent.width
+                                                    spacing: 8
+                                                    visible: island.connView === ""
+
+                                                    Rectangle {
+                                                        width: (parent.width - 8) / 2
+                                                        height: 56
+                                                        radius: 14
+                                                        color: appTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
+                                                        border.width: 1
+                                                        border.color: Colors.alpha(Colors.fg, "12")
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                        Text {
+                                                            id: appTileIcon
+                                                            x: 12
+                                                            width: 22
+                                                            horizontalAlignment: Text.AlignHCenter
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: "\uf53f"
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 17
+                                                            color: appTileHover.containsMouse ? Colors.accent : Colors.muted
+                                                        }
+
+                                                        Column {
+                                                            anchors.left: appTileIcon.right
+                                                            anchors.leftMargin: 10
+                                                            anchors.right: parent.right
+                                                            anchors.rightMargin: 12
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            spacing: 2
+
+                                                            Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
+                                                                text: "Appearance"
+                                                                font.pixelSize: 11
+                                                                font.weight: Font.DemiBold
+                                                                color: Colors.fg
+                                                            }
+
+                                                            Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
+                                                                text: (shell.riceMode === "light" ? "Light" : "Dark") + " \u00b7 " + (shell.walCycleEnabled && shell.walCycleMins > 0 ? (shell.walCycleMins >= 60 ? (Math.round(shell.walCycleMins / 60) + "h") : (shell.walCycleMins + "m")) : "Static")
+                                                                font.pixelSize: 10
+                                                                color: Colors.muted
+                                                            }
+                                                        }
+
+                                                        MouseArea {
+                                                            id: appTileHover
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: {
+                                                                walCycleStatusProc.running = true
+                                                                if (shell.wallpapers.length === 0)
+                                                                    wallpapersProc.running = true
+                                                                island.connView = "appearance"
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Rectangle {
+                                                        width: (parent.width - 8) / 2
+                                                        height: 56
+                                                        radius: 14
+                                                        color: noteTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
+                                                        border.width: 1
+                                                        border.color: Colors.alpha(Colors.fg, "12")
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                        Text {
+                                                            id: noteTileIcon
+                                                            x: 12
+                                                            width: 22
+                                                            horizontalAlignment: Text.AlignHCenter
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: "\uf249"
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 17
+                                                            color: noteTileHover.containsMouse ? Colors.accent : Colors.muted
+                                                        }
+
+                                                        Column {
+                                                            anchors.left: noteTileIcon.right
+                                                            anchors.leftMargin: 10
+                                                            anchors.right: parent.right
+                                                            anchors.rightMargin: 12
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            spacing: 2
+
+                                                            Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
+                                                                text: "Scratchpad"
+                                                                font.pixelSize: 11
+                                                                font.weight: Font.DemiBold
+                                                                color: Colors.fg
+                                                            }
+
+                                                            Text {
+                                                                width: parent.width
+                                                                elide: Text.ElideRight
+                                                                text: shell.scratchNote.trim().length > 0 ? shell.scratchNote.trim().split("\n")[0] : "Quick note"
+                                                                font.pixelSize: 10
+                                                                color: Colors.muted
+                                                            }
+                                                        }
+
+                                                        MouseArea {
+                                                            id: noteTileHover
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: island.connView = "notes"
+                                                        }
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    visible: island.connView === ""
+                                                    width: parent.width
+                                                    height: 40
+                                                    radius: 12
+                                                    color: dispTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
+                                                    border.width: 1
+                                                    border.color: Colors.alpha(Colors.fg, "12")
+
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                    Text {
+                                                        id: dispTileIcon
+                                                        x: 12
+                                                        width: 22
+                                                        horizontalAlignment: Text.AlignHCenter
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "\uf108"
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 14
+                                                        color: dispTileHover.containsMouse ? Colors.accent : Colors.muted
+                                                    }
+
+                                                    Text {
+                                                        anchors.left: dispTileIcon.right
+                                                        anchors.leftMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "Displays"
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.DemiBold
+                                                        color: Colors.fg
+                                                    }
+
+                                                    Text {
+                                                        anchors.right: parent.right
+                                                        anchors.rightMargin: 12
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: Quickshell.screens.length + (Quickshell.screens.length === 1 ? " monitor  \uf054" : " monitors  \uf054")
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 10
+                                                        color: Colors.muted
+                                                    }
+
+                                                    MouseArea {
+                                                        id: dispTileHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: {
+                                                            displaysProc.running = false
+                                                            displaysProc.running = true
+                                                            island.connView = "displays"
+                                                        }
+                                                    }
+                                                }
+
+                                                /* Appearance subview */
+                                                Rectangle {
+                                                    visible: island.connView === "appearance"
+                                                    width: parent.width
+                                                    height: 32
+                                                    radius: 9
+                                                    color: appearBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                    Text {
+                                                        id: appearBack
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 8
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "\uf060"
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 12
+                                                        color: appearBackHover.containsMouse ? Colors.accent : Colors.muted
+                                                    }
+
+                                                    Text {
+                                                        anchors.left: appearBack.right
+                                                        anchors.leftMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "Appearance"
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.DemiBold
+                                                        color: Colors.fg
+                                                    }
+
+                                                    MouseArea {
+                                                        id: appearBackHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: island.connView = ""
+                                                    }
+                                                }
+
+                                                Row {
+                                                    visible: island.connView === "appearance"
+                                                    width: parent.width
+                                                    spacing: 8
+
+                                                    Repeater {
+                                                        model: [
+                                                            { id: "dark", label: "Dark", icon: "\uf186" },
+                                                            { id: "light", label: "Light", icon: "\uf185" }
+                                                        ]
+
+                                                        delegate: Rectangle {
+                                                            required property var modelData
+                                                            readonly property bool active: shell.riceMode === modelData.id
+                                                            width: (settingsTab.width - 8) / 2
+                                                            height: 34
+                                                            radius: 10
+                                                            color: active ? Colors.alpha(Colors.accent, "2c") : (modeBtnHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
+                                                            border.width: 1
+                                                            border.color: active ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "12")
+
+                                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                            Row {
+                                                                anchors.centerIn: parent
+                                                                spacing: 7
+
+                                                                Text {
+                                                                    anchors.verticalCenter: parent.verticalCenter
+                                                                    text: modelData.icon
+                                                                    font.family: "Maple Mono NF"
+                                                                    font.pixelSize: 12
+                                                                    color: active ? Colors.accent : Colors.muted
+                                                                }
+
+                                                                Text {
+                                                                    anchors.verticalCenter: parent.verticalCenter
+                                                                    text: modelData.label
+                                                                    font.pixelSize: 11
+                                                                    font.weight: Font.DemiBold
+                                                                    color: active ? Colors.fg : Colors.muted
+                                                                }
+                                                            }
+
+                                                            MouseArea {
+                                                                id: modeBtnHover
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: shell.setRiceMode(modelData.id)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
                                                 Item {
+                                                    visible: island.connView === "appearance"
+                                                    width: parent.width
+                                                    height: 20
+
+                                                    Text {
+                                                        anchors.left: parent.left
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "WALLPAPER CLOCK"
+                                                        color: Colors.muted
+                                                        font.pixelSize: 9
+                                                        font.weight: Font.DemiBold
+                                                        font.letterSpacing: 1.2
+                                                    }
+
+                                                    Rectangle {
+                                                        anchors.right: parent.right
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: shufLbl.implicitWidth + 14
+                                                        height: 20
+                                                        radius: 8
+                                                        color: shufHover.containsMouse ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0a")
+                                                        border.width: 1
+                                                        border.color: shufHover.containsMouse ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "14")
+
+                                                        Text {
+                                                            id: shufLbl
+                                                            anchors.centerIn: parent
+                                                            text: "\uf074  Shuffle"
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 9
+                                                            color: shufHover.containsMouse ? Colors.accent : Colors.fg
+                                                        }
+
+                                                        MouseArea {
+                                                            id: shufHover
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: Quickshell.execDetached(["vitrina-walcycle", "next"])
+                                                        }
+                                                    }
+                                                }
+
+                                                Row {
+                                                    visible: island.connView === "appearance"
+                                                    width: parent.width
+                                                    spacing: 6
+
+                                                    Repeater {
+                                                        model: [
+                                                            { label: "Off", mins: 0 },
+                                                            { label: "5m", mins: 5 },
+                                                            { label: "15m", mins: 15 },
+                                                            { label: "30m", mins: 30 },
+                                                            { label: "1h", mins: 60 },
+                                                            { label: "2h", mins: 120 }
+                                                        ]
+
+                                                        delegate: Rectangle {
+                                                            required property var modelData
+                                                            readonly property bool selected: (modelData.mins === 0 && (!shell.walCycleEnabled || shell.walCycleMins === 0)) || (shell.walCycleEnabled && shell.walCycleMins === modelData.mins)
+                                                            width: (settingsTab.width - 30) / 6
+                                                            height: 28
+                                                            radius: 8
+                                                            color: selected ? Colors.alpha(Colors.accent, "2e") : (cycHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
+                                                            border.width: 1
+                                                            border.color: selected ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "12")
+
+                                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                            Text {
+                                                                anchors.centerIn: parent
+                                                                text: modelData.label
+                                                                font.pixelSize: 10
+                                                                font.weight: selected ? Font.DemiBold : Font.Normal
+                                                                color: selected ? Colors.accent : Colors.muted
+                                                            }
+
+                                                            MouseArea {
+                                                                id: cycHover
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: shell.setWalCycle(modelData.mins)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                Text {
+                                                    visible: island.connView === "appearance"
+                                                    text: "WALLPAPERS"
+                                                    color: Colors.muted
+                                                    font.pixelSize: 9
+                                                    font.weight: Font.DemiBold
+                                                    font.letterSpacing: 1.2
+                                                }
+
+                                                Item {
+                                                    id: wallViewport
+                                                    visible: island.connView === "appearance"
+                                                    width: parent.width
+                                                    height: 186
+                                                    readonly property bool scrollable: wallFlick.contentHeight > wallFlick.height
+                                                    readonly property real maxScrollY: Math.max(0, wallFlick.contentHeight - wallFlick.height)
+
+                                                    Flickable {
+                                                        id: wallFlick
+                                                        anchors.fill: parent
+                                                        contentHeight: wallGrid.implicitHeight
+                                                        contentWidth: width
+                                                        clip: true
+                                                        boundsBehavior: Flickable.StopAtBounds
+                                                        interactive: wallViewport.scrollable
+
+                                                        WheelHandler {
+                                                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                                            onWheel: (event) => {
+                                                                if (!wallViewport.scrollable)
+                                                                    return
+                                                                const d = event.pixelDelta.y !== 0 ? event.pixelDelta.y * 1.6 : (event.angleDelta.y / 120) * 100
+                                                                wallFlick.contentY = Math.max(0, Math.min(wallViewport.maxScrollY, wallFlick.contentY - d))
+                                                                event.accepted = true
+                                                            }
+                                                        }
+
+                                                        Grid {
+                                                            id: wallGrid
+                                                            width: wallFlick.width - (wallViewport.scrollable ? 10 : 0)
+                                                            columns: 3
+                                                            spacing: 6
+
+                                                            Repeater {
+                                                                model: island.connView === "appearance" ? shell.wallpapers : []
+
+                                                                delegate: ClippingRectangle {
+                                                                    required property string modelData
+                                                                    width: (wallGrid.width - 12) / 3
+                                                                    height: 62
+                                                                    radius: 9
+                                                                    color: Colors.alpha(Colors.fg, "0a")
+
+                                                                    Image {
+                                                                        anchors.fill: parent
+                                                                        source: "file://" + modelData
+                                                                        sourceSize: Qt.size(160, 100)
+                                                                        fillMode: Image.PreserveAspectCrop
+                                                                        asynchronous: true
+                                                                    }
+
+                                                                    Rectangle {
+                                                                        anchors.fill: parent
+                                                                        radius: 9
+                                                                        color: "transparent"
+                                                                        border.width: wallThumbHover.containsMouse ? 2 : 1
+                                                                        border.color: wallThumbHover.containsMouse ? Colors.accent : Colors.alpha(Colors.fg, "18")
+                                                                    }
+
+                                                                    MouseArea {
+                                                                        id: wallThumbHover
+                                                                        anchors.fill: parent
+                                                                        hoverEnabled: true
+                                                                        cursorShape: Qt.PointingHandCursor
+                                                                        onClicked: shell.applyWallpaper(modelData)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Rectangle {
+                                                        id: wallScrollTrack
+                                                        visible: wallViewport.scrollable
+                                                        anchors.top: parent.top
+                                                        anchors.bottom: parent.bottom
+                                                        anchors.right: parent.right
+                                                        width: 4
+                                                        radius: 2
+                                                        color: Colors.alpha(Colors.fg, "0e")
+
+                                                        readonly property real thumbH: Math.max(24, (wallFlick.height / Math.max(1, wallFlick.contentHeight)) * height)
+                                                        readonly property real scrollRatio: wallViewport.maxScrollY > 0 ? Math.max(0, Math.min(1, wallFlick.contentY / wallViewport.maxScrollY)) : 0
+
+                                                        Rectangle {
+                                                            width: parent.width
+                                                            height: wallScrollTrack.thumbH
+                                                            y: wallScrollTrack.scrollRatio * (wallScrollTrack.height - height)
+                                                            radius: 2
+                                                            color: (wallScrollMouse.containsMouse || wallScrollMouse.pressed) ? Colors.alpha(Colors.accent, "aa") : Colors.alpha(Colors.fg, "3d")
+
+                                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                                        }
+
+                                                        MouseArea {
+                                                            id: wallScrollMouse
+                                                            anchors.fill: parent
+                                                            anchors.leftMargin: -4
+                                                            anchors.rightMargin: -2
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+
+                                                            function jumpTo(my) {
+                                                                const range = Math.max(1, wallScrollTrack.height - wallScrollTrack.thumbH)
+                                                                const ratio = Math.max(0, Math.min(1, (my - wallScrollTrack.thumbH / 2) / range))
+                                                                wallFlick.contentY = ratio * wallViewport.maxScrollY
+                                                            }
+
+                                                            onPressed: (mouse) => jumpTo(mouse.y)
+                                                            onPositionChanged: (mouse) => {
+                                                                if (pressed)
+                                                                    jumpTo(mouse.y)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                /* Scratchpad subview */
+                                                Rectangle {
+                                                    visible: island.connView === "notes"
+                                                    width: parent.width
+                                                    height: 32
+                                                    radius: 9
+                                                    color: notesBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                    MouseArea {
+                                                        id: notesBackHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: island.connView = ""
+                                                    }
+
+                                                    Text {
+                                                        id: notesBack
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 8
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "\uf060"
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 12
+                                                        color: notesBackHover.containsMouse ? Colors.accent : Colors.muted
+                                                    }
+
+                                                    Text {
+                                                        anchors.left: notesBack.right
+                                                        anchors.leftMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "Scratchpad"
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.DemiBold
+                                                        color: Colors.fg
+                                                    }
+
+                                                    Rectangle {
+                                                        visible: shell.scratchNote.length > 0
+                                                        anchors.right: parent.right
+                                                        anchors.rightMargin: 4
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        z: 1
+                                                        width: noteClrLbl.implicitWidth + 14
+                                                        height: 20
+                                                        radius: 8
+                                                        color: noteClrHover.containsMouse ? Colors.alpha(Colors.accent2, "2e") : Colors.alpha(Colors.fg, "0a")
+
+                                                        Text {
+                                                            id: noteClrLbl
+                                                            anchors.centerIn: parent
+                                                            text: "Clear"
+                                                            font.pixelSize: 10
+                                                            color: noteClrHover.containsMouse ? Colors.accent2 : Colors.muted
+                                                        }
+
+                                                        MouseArea {
+                                                            id: noteClrHover
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: {
+                                                                scratchEdit.text = ""
+                                                                shell.updateScratchNote("")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    visible: island.connView === "notes"
+                                                    width: parent.width
+                                                    height: 220
+                                                    radius: 12
+                                                    color: Colors.alpha(Colors.fg, "08")
+                                                    border.width: 1
+                                                    border.color: scratchEdit.activeFocus ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "14")
+
+                                                    Flickable {
+                                                        id: scratchFlick
+                                                        anchors.fill: parent
+                                                        anchors.margins: 10
+                                                        contentWidth: width
+                                                        contentHeight: Math.max(height, scratchEdit.implicitHeight)
+                                                        clip: true
+                                                        boundsBehavior: Flickable.StopAtBounds
+
+                                                        Text {
+                                                            visible: scratchEdit.text.length === 0
+                                                            text: "Jot something down\u2026"
+                                                            color: Colors.muted
+                                                            font.pixelSize: 11
+                                                        }
+
+                                                        TextEdit {
+                                                            id: scratchEdit
+                                                            width: scratchFlick.width
+                                                            height: Math.max(scratchFlick.height, implicitHeight)
+                                                            text: shell.scratchNote
+                                                            color: Colors.fg
+                                                            selectionColor: Colors.accent
+                                                            selectedTextColor: Colors.bg
+                                                            font.pixelSize: 11
+                                                            wrapMode: TextEdit.Wrap
+                                                            selectByMouse: true
+                                                            onTextChanged: shell.updateScratchNote(text)
+                                                        }
+                                                    }
+                                                }
+
+                                                /* Displays subview */
+                                                Rectangle {
+                                                    visible: island.connView === "displays"
+                                                    width: parent.width
+                                                    height: 32
+                                                    radius: 9
+                                                    color: dispBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                    Text {
+                                                        id: dispBack
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 8
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "\uf060"
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 12
+                                                        color: dispBackHover.containsMouse ? Colors.accent : Colors.muted
+                                                    }
+
+                                                    Text {
+                                                        anchors.left: dispBack.right
+                                                        anchors.leftMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "Displays"
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.DemiBold
+                                                        color: Colors.fg
+                                                    }
+
+                                                    MouseArea {
+                                                        id: dispBackHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: island.connView = ""
+                                                    }
+                                                }
+
+                                                Column {
+                                                    visible: island.connView === "displays"
+                                                    width: parent.width
+                                                    spacing: 8
+
+                                                    Repeater {
+                                                        model: shell.displaysList
+
+                                                        delegate: Rectangle {
+                                                            required property var modelData
+                                                            width: parent.width
+                                                            height: 54
+                                                            radius: 12
+                                                            color: Colors.alpha(Colors.fg, "08")
+                                                            border.width: 1
+                                                            border.color: modelData.isMain ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+
+                                                            Column {
+                                                                anchors.left: parent.left
+                                                                anchors.leftMargin: 12
+                                                                anchors.right: parent.right
+                                                                anchors.rightMargin: 12
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                spacing: 3
+
+                                                                Row {
+                                                                    width: parent.width
+                                                                    spacing: 8
+
+                                                                    Text {
+                                                                        anchors.verticalCenter: parent.verticalCenter
+                                                                        text: modelData.name
+                                                                        font.pixelSize: 11
+                                                                        font.weight: Font.DemiBold
+                                                                        color: modelData.isMain ? Colors.accent : Colors.fg
+                                                                    }
+
+                                                                    Rectangle {
+                                                                        visible: modelData.isMain
+                                                                        width: primLbl.implicitWidth + 10
+                                                                        height: 15
+                                                                        radius: 7.5
+                                                                        color: Colors.alpha(Colors.accent, "24")
+                                                                        anchors.verticalCenter: parent.verticalCenter
+
+                                                                        Text {
+                                                                            id: primLbl
+                                                                            anchors.centerIn: parent
+                                                                            text: "Primary"
+                                                                            font.pixelSize: 9
+                                                                            font.weight: Font.DemiBold
+                                                                            color: Colors.accent
+                                                                        }
+                                                                    }
+
+                                                                    Text {
+                                                                        anchors.verticalCenter: parent.verticalCenter
+                                                                        text: modelData.model
+                                                                        font.pixelSize: 10
+                                                                        color: Colors.muted
+                                                                        elide: Text.ElideRight
+                                                                    }
+                                                                }
+
+                                                                Text {
+                                                                    width: parent.width
+                                                                    text: modelData.res + (modelData.scale.length > 0 ? "  \u00b7  " + modelData.scale : "") + (modelData.transform.length > 0 ? "  \u00b7  " + modelData.transform + "\u00b0" : "")
+                                                                    font.family: "Maple Mono NF"
+                                                                    font.pixelSize: 10
+                                                                    color: Colors.muted
+                                                                    elide: Text.ElideRight
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                /* Display-aware brightness slider: only shown when a
+                                                   backlight or DDC/CI display is actually present */
+                                                Column {
+                                                    visible: island.connView === "" && shell.brightAvailable
+                                                    width: parent.width
+                                                    spacing: 6
+
+                                                    Text {
+                                                        text: "DISPLAY"
+                                                        color: Colors.muted
+                                                        font.pixelSize: 10
+                                                        font.weight: Font.DemiBold
+                                                        font.letterSpacing: 1.2
+                                                    }
+
+                                                    Item {
+                                                        width: parent.width
+                                                        height: 22
+
+                                                        Text {
+                                                            id: brightIcon
+                                                            text: "\uf185"
+                                                            color: Colors.accent
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 13
+                                                            width: 18
+                                                            horizontalAlignment: Text.AlignHCenter
+                                                            anchors.left: parent.left
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                        }
+
+                                                        Text {
+                                                            id: brightPct
+                                                            text: Math.round(shell.brightVal * 100) + "%"
+                                                            color: Colors.fg
+                                                            font.pixelSize: 11
+                                                            width: 38
+                                                            horizontalAlignment: Text.AlignRight
+                                                            anchors.right: parent.right
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                        }
+
+                                                        Slider {
+                                                            id: brightTrack
+                                                            anchors.left: brightIcon.right
+                                                            anchors.leftMargin: 8
+                                                            anchors.right: brightPct.left
+                                                            anchors.rightMargin: 10
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            value: shell.brightVal
+                                                            onMoved: (v) => shell.setBrightness(v)
+                                                        }
+                                                    }
+                                                }
+
+                                                /* Timer subview */
+                                                Rectangle {
+                                                    visible: island.connView === "timer"
+                                                    width: parent.width
+                                                    height: 32
+                                                    radius: 9
+                                                    color: timerBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                    Text {
+                                                        id: timerBack
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 8
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "\uf060"
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 12
+                                                        color: timerBackHover.containsMouse ? Colors.accent : Colors.muted
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                    }
+
+                                                    Text {
+                                                        anchors.left: timerBack.right
+                                                        anchors.leftMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "Timer"
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.DemiBold
+                                                        color: Colors.fg
+                                                    }
+
+                                                    MouseArea {
+                                                        id: timerBackHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: island.connView = ""
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    visible: island.connView === "timer"
+                                                    width: parent.width
+                                                    height: 70
+                                                    radius: 12
+                                                    color: Colors.alpha(Colors.fg, "08")
+                                                    border.width: 1
+                                                    border.color: shell.timerRemaining > 0 ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+
+                                                    Text {
+                                                        anchors.centerIn: parent
+                                                        text: shell.timerRemaining > 0 ? shell.fmtDuration(shell.timerRemaining) : "00:00"
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 24
+                                                        font.weight: Font.Bold
+                                                        color: shell.timerRemaining > 0 ? (shell.timerRunning ? Colors.accent : Colors.fg) : Colors.muted
+                                                    }
+                                                }
+
+                                                Row {
+                                                    visible: island.connView === "timer"
+                                                    width: parent.width
+                                                    spacing: 8
+
+                                                    Repeater {
+                                                        model: [
+                                                            { label: "5m", secs: 300, name: "5m Timer" },
+                                                            { label: "15m", secs: 900, name: "15m Timer" },
+                                                            { label: "25m", secs: 1500, name: "Pomodoro" },
+                                                            { label: "45m", secs: 2700, name: "45m Focus" }
+                                                        ]
+
+                                                        delegate: Rectangle {
+                                                            required property var modelData
+                                                            width: (parent.width - 24) / 4
+                                                            height: 34
+                                                            radius: 10
+                                                            color: presetHover.containsMouse ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0a")
+                                                            border.width: 1
+                                                            border.color: presetHover.containsMouse ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "14")
+
+                                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                            Text {
+                                                                anchors.centerIn: parent
+                                                                text: modelData.label
+                                                                font.pixelSize: 11
+                                                                font.weight: Font.DemiBold
+                                                                color: presetHover.containsMouse ? Colors.accent : Colors.fg
+                                                            }
+
+                                                            MouseArea {
+                                                                id: presetHover
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: shell.startTimer(modelData.secs, modelData.name)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                Row {
+                                                    visible: island.connView === "timer" && shell.timerRemaining > 0
+                                                    width: parent.width
+                                                    spacing: 8
+
+                                                    Rectangle {
+                                                        width: (parent.width - 8) / 2
+                                                        height: 36
+                                                        radius: 10
+                                                        color: Colors.alpha(Colors.accent, "28")
+                                                        border.width: 1
+                                                        border.color: Colors.alpha(Colors.accent, "4d")
+
+                                                        Text {
+                                                            anchors.centerIn: parent
+                                                            text: shell.timerRunning ? "\uf04c  Pause" : "\uf04b  Resume"
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 11
+                                                            color: Colors.accent
+                                                        }
+
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: shell.toggleTimerPause()
+                                                        }
+                                                    }
+
+                                                    Rectangle {
+                                                        width: (parent.width - 8) / 2
+                                                        height: 36
+                                                        radius: 10
+                                                        color: Colors.alpha(Colors.fg, "0a")
+                                                        border.width: 1
+                                                        border.color: Colors.alpha(Colors.fg, "18")
+
+                                                        Text {
+                                                            anchors.centerIn: parent
+                                                            text: "\uf00d  Cancel"
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 11
+                                                            color: Colors.muted
+                                                        }
+
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: shell.cancelTimer()
+                                                        }
+                                                    }
+                                                }
+
+                                                /* Capture subview */
+                                                Rectangle {
+                                                    visible: island.connView === "capture"
+                                                    width: parent.width
+                                                    height: 32
+                                                    radius: 9
+                                                    color: capBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                    Text {
+                                                        id: capBack
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 8
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "\uf060"
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 12
+                                                        color: capBackHover.containsMouse ? Colors.accent : Colors.muted
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                    }
+
+                                                    Text {
+                                                        anchors.left: capBack.right
+                                                        anchors.leftMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "Capture"
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.DemiBold
+                                                        color: Colors.fg
+                                                    }
+
+                                                    MouseArea {
+                                                        id: capBackHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: island.connView = ""
+                                                    }
+                                                }
+
+                                                Grid {
+                                                    visible: island.connView === "capture"
+                                                    width: parent.width
+                                                    columns: 2
+                                                    spacing: 8
+
+                                                    Repeater {
+                                                        model: [
+                                                            { icon: "\uf125", label: "Region", sub: "Select area", kind: "region" },
+                                                            { icon: "\uf108", label: "Screen", sub: "Full display", kind: "screen" },
+                                                            { icon: "\uf2d0", label: "Window", sub: "Active window", kind: "window" },
+                                                            { icon: "\uf1fb", label: "Color Picker", sub: "Copy hex code", kind: "color" }
+                                                        ]
+
+                                                        delegate: Rectangle {
+                                                            required property var modelData
+                                                            width: (settingsTab.width - 8) / 2
+                                                            height: 54
+                                                            radius: 14
+                                                            color: capActHover.containsMouse ? Colors.alpha(Colors.accent, "28") : Colors.alpha(Colors.fg, "08")
+                                                            border.width: 1
+                                                            border.color: capActHover.containsMouse ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+
+                                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                                            Behavior on border.color { ColorAnimation { duration: 120 } }
+
+                                                            Text {
+                                                                id: capActIcon
+                                                                x: 12
+                                                                width: 22
+                                                                horizontalAlignment: Text.AlignHCenter
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                text: modelData.icon
+                                                                font.family: "Maple Mono NF"
+                                                                font.pixelSize: 16
+                                                                color: capActHover.containsMouse ? Colors.accent : Colors.muted
+                                                            }
+
+                                                            Column {
+                                                                anchors.left: capActIcon.right
+                                                                anchors.leftMargin: 10
+                                                                anchors.right: parent.right
+                                                                anchors.rightMargin: 10
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                spacing: 2
+
+                                                                Text {
+                                                                    width: parent.width
+                                                                    elide: Text.ElideRight
+                                                                    text: modelData.label
+                                                                    font.pixelSize: 11
+                                                                    font.weight: Font.DemiBold
+                                                                    color: Colors.fg
+                                                                }
+
+                                                                Text {
+                                                                    width: parent.width
+                                                                    elide: Text.ElideRight
+                                                                    text: modelData.sub
+                                                                    font.pixelSize: 10
+                                                                    color: Colors.muted
+                                                                }
+                                                            }
+
+                                                            MouseArea {
+                                                                id: capActHover
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: shell.captureScreen(modelData.kind)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                Rectangle {
                                                     visible: island.connView === "recording"
                                                     width: parent.width
-                                                    height: 22
+                                                    height: 32
+                                                    radius: 9
+                                                    color: recBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
 
                                                     Text {
                                                         id: recBack
                                                         anchors.left: parent.left
+                                                        anchors.leftMargin: 8
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf060"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 12
                                                         color: recBackHover.containsMouse ? Colors.accent : Colors.muted
 
-                                                        MouseArea {
-                                                            id: recBackHover
-                                                            anchors.fill: parent
-                                                            anchors.margins: -8
-                                                            hoverEnabled: true
-                                                            onClicked: island.connView = ""
-                                                        }
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
                                                     }
 
                                                     Text {
                                                         anchors.left: recBack.right
-                                                        anchors.leftMargin: 12
+                                                        anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Screen Recording"
                                                         font.pixelSize: 11
                                                         font.weight: Font.DemiBold
                                                         color: Colors.fg
+                                                    }
+
+                                                    MouseArea {
+                                                        id: recBackHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: island.connView = ""
                                                     }
                                                 }
                                                 Rectangle {
@@ -4153,35 +6890,42 @@ ShellRoot {
                                                         onClicked: shell.record(shell.recording ? "stop" : "start")
                                                     }
                                                 }
-                                                Item {
+                                                Rectangle {
                                                     visible: island.connView === "wifi"
                                                     width: parent.width
-                                                    height: 22
+                                                    height: 32
+                                                    radius: 9
+                                                    color: wifiBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
 
-                                                    Text {
-                                                        id: wifiBack
-                                                        anchors.left: parent.left
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: "\uf060"
-                                                        font.family: "Maple Mono NF"
-                                                        font.pixelSize: 11
-                                                        color: wifiBackHover.containsMouse ? Colors.accent : Colors.muted
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
 
-                                                        MouseArea {
-                                                            id: wifiBackHover
-                                                            anchors.fill: parent
-                                                            anchors.margins: -8
-                                                            hoverEnabled: true
-                                                            onClicked: {
-                                                                island.pendingSsid = ""
-                                                                island.connView = ""
-                                                            }
+                                                    MouseArea {
+                                                        id: wifiBackHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: {
+                                                            island.pendingSsid = ""
+                                                            island.connView = ""
                                                         }
                                                     }
 
                                                     Text {
+                                                        id: wifiBack
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 8
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "\uf060"
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 12
+                                                        color: wifiBackHover.containsMouse ? Colors.accent : Colors.muted
+
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                    }
+
+                                                    Text {
                                                         anchors.left: wifiBack.right
-                                                        anchors.leftMargin: 12
+                                                        anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Wi-Fi"
                                                         font.pixelSize: 11
@@ -4189,27 +6933,43 @@ ShellRoot {
                                                         color: Colors.fg
                                                     }
 
-                                                    Text {
+                                                    Rectangle {
                                                         anchors.right: parent.right
+                                                        anchors.rightMargin: 4
                                                         anchors.verticalCenter: parent.verticalCenter
-                                                        text: shell.wifiOn ? "On" : "Off"
-                                                        font.pixelSize: 10
-                                                        color: shell.wifiOn ? Colors.accent : Colors.muted
+                                                        z: 1
+                                                        width: wifiToggleLbl.implicitWidth + 16
+                                                        height: 22
+                                                        radius: 11
+                                                        color: shell.wifiOn ? Colors.alpha(Colors.accent, "28") : Colors.alpha(Colors.fg, "0c")
+                                                        border.width: 1
+                                                        border.color: shell.wifiOn ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "18")
+
+                                                        Text {
+                                                            id: wifiToggleLbl
+                                                            anchors.centerIn: parent
+                                                            text: shell.wifiOn ? "On" : "Off"
+                                                            font.pixelSize: 10
+                                                            font.weight: Font.DemiBold
+                                                            color: shell.wifiOn ? Colors.accent : Colors.muted
+                                                        }
 
                                                         MouseArea {
                                                             anchors.fill: parent
+                                                            cursorShape: Qt.PointingHandCursor
                                                             onClicked: shell.toggleWifiRadio()
                                                         }
                                                     }
                                                 }
 
-                                                Text {
-                                                    visible: island.connView === "wifi" && shell.wifiOn && shell.wifiNets.length > 0
-                                                    text: "WIFI NETWORKS"
-                                                    color: Colors.muted
-                                                    font.pixelSize: 9
-                                                    font.weight: Font.DemiBold
-                                                }
+                                            Text {
+                                                visible: island.connView === "wifi" && shell.wifiOn && shell.wifiNets.length > 0
+                                                text: "WIFI NETWORKS"
+                                                color: Colors.muted
+                                                font.pixelSize: 9
+                                                font.weight: Font.DemiBold
+                                                font.letterSpacing: 1.2
+                                            }
 
                                                 Column {
                                                     width: parent.width
@@ -4321,6 +7081,17 @@ ShellRoot {
                                                         }
                                                     }
 
+                                                    Text {
+                                                        anchors.left: pwInput.left
+                                                        anchors.verticalCenter: pwInput.verticalCenter
+                                                        visible: pwInput.text.length === 0
+                                                        text: "Password for " + island.pendingSsid
+                                                        font.pixelSize: 11
+                                                        color: Colors.muted
+                                                        elide: Text.ElideRight
+                                                        width: pwInput.width
+                                                    }
+
                                                     TextInput {
                                                         id: pwInput
                                                         anchors.left: pwBack.right
@@ -4366,32 +7137,39 @@ ShellRoot {
                                                     }
                                                 }
 
-                                                Item {
+                                                Rectangle {
                                                     visible: island.connView === "bt"
                                                     width: parent.width
-                                                    height: 22
+                                                    height: 32
+                                                    radius: 9
+                                                    color: btBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                    MouseArea {
+                                                        id: btBackHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: island.connView = ""
+                                                    }
 
                                                     Text {
                                                         id: btBack
                                                         anchors.left: parent.left
+                                                        anchors.leftMargin: 8
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf060"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 12
                                                         color: btBackHover.containsMouse ? Colors.accent : Colors.muted
 
-                                                        MouseArea {
-                                                            id: btBackHover
-                                                            anchors.fill: parent
-                                                            anchors.margins: -8
-                                                            hoverEnabled: true
-                                                            onClicked: island.connView = ""
-                                                        }
+                                                        Behavior on color { ColorAnimation { duration: 120 } }
                                                     }
 
                                                     Text {
                                                         anchors.left: btBack.right
-                                                        anchors.leftMargin: 8
+                                                        anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Bluetooth"
                                                         font.pixelSize: 11
@@ -4399,15 +7177,30 @@ ShellRoot {
                                                         color: Colors.fg
                                                     }
 
-                                                    Text {
+                                                    Rectangle {
                                                         anchors.right: parent.right
+                                                        anchors.rightMargin: 4
                                                         anchors.verticalCenter: parent.verticalCenter
-                                                        text: shell.btOn ? "On" : "Off"
-                                                        font.pixelSize: 10
-                                                        color: shell.btOn ? Colors.accent : Colors.muted
+                                                        z: 1
+                                                        width: btToggleLbl.implicitWidth + 16
+                                                        height: 22
+                                                        radius: 11
+                                                        color: shell.btOn ? Colors.alpha(Colors.accent, "28") : Colors.alpha(Colors.fg, "0c")
+                                                        border.width: 1
+                                                        border.color: shell.btOn ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "18")
+
+                                                        Text {
+                                                            id: btToggleLbl
+                                                            anchors.centerIn: parent
+                                                            text: shell.btOn ? "On" : "Off"
+                                                            font.pixelSize: 10
+                                                            font.weight: Font.DemiBold
+                                                            color: shell.btOn ? Colors.accent : Colors.muted
+                                                        }
 
                                                         MouseArea {
                                                             anchors.fill: parent
+                                                            cursorShape: Qt.PointingHandCursor
                                                             onClicked: shell.toggleBtPower()
                                                         }
                                                     }
@@ -4419,6 +7212,7 @@ ShellRoot {
                                                     color: Colors.muted
                                                     font.pixelSize: 9
                                                     font.weight: Font.DemiBold
+                                                    font.letterSpacing: 1.2
                                                 }
 
                                                 Column {
@@ -4464,7 +7258,7 @@ ShellRoot {
                                                                 anchors.right: parent.right
                                                                 anchors.rightMargin: 6
                                                                 anchors.verticalCenter: parent.verticalCenter
-                                                                text: modelData.connected ? "connected" : ""
+                                                                text: modelData.connected ? (modelData.battery >= 0 ? ("connected \u00b7 " + modelData.battery + "%") : "connected") : ""
                                                                 font.pixelSize: 9
                                                                 color: Colors.accent
                                                             }
@@ -4475,6 +7269,55 @@ ShellRoot {
                                                                 hoverEnabled: true
                                                                 onClicked: shell.btToggleDevice(modelData.mac, modelData.connected)
                                                             }
+                                                        }
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    width: parent.width
+                                                    height: 1
+                                                    color: Colors.alpha(Colors.fg, "12")
+                                                }
+
+                                                Rectangle {
+                                                    width: parent.width
+                                                    height: 26
+                                                    radius: 8
+                                                    color: statsHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                    Row {
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 6
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        spacing: 8
+
+                                                        Text {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: "\uf201"
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 11
+                                                            color: statsHover.containsMouse ? Colors.accent : Colors.muted
+                                                        }
+
+                                                        Text {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: "CPU " + shell.sysCpu + "%  \u00b7  RAM " + shell.sysRam + "%" + (shell.sysTemp !== "-" ? ("  \u00b7  " + shell.sysTemp + "\u00b0C") : "")
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 10
+                                                            color: statsHover.containsMouse ? Colors.fg : Colors.muted
+                                                        }
+                                                    }
+
+                                                    MouseArea {
+                                                        id: statsHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: {
+                                                            island.closeOverlays()
+                                                            Quickshell.execDetached(["kitty", "-e", "sh", "-c", "command -v btop >/dev/null 2>&1 && exec btop || exec top"])
                                                         }
                                                     }
                                                 }
@@ -4512,17 +7355,18 @@ ShellRoot {
                 Column {
                     id: rightCol
                     width: 312
-                    spacing: 9
+                    spacing: 10
 
                     Item {
                         width: parent.width
-                        height: 14
+                        height: 18
 
                         Text {
                             text: "NOTIFICATIONS"
                             color: Colors.muted
                             font.pixelSize: 10
                             font.weight: Font.DemiBold
+                            font.letterSpacing: 1.2
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -4530,208 +7374,467 @@ ShellRoot {
                         Row {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: 10
+                            spacing: 8
 
-                            Text {
-                                text: ns.trackedNotifications.values.length
-                                color: Colors.accent
-                                font.pixelSize: 10
-                                font.weight: Font.DemiBold
+                            Rectangle {
+                                visible: ns.trackedNotifications.values.length > 0
+                                width: Math.max(18, notifCountText.implicitWidth + 10)
+                                height: 16
+                                radius: 8
+                                color: Colors.alpha(Colors.accent, "24")
+                                anchors.verticalCenter: parent.verticalCenter
+
+                                Text {
+                                    id: notifCountText
+                                    anchors.centerIn: parent
+                                    text: ns.trackedNotifications.values.length
+                                    color: Colors.accent
+                                    font.pixelSize: 10
+                                    font.weight: Font.DemiBold
+                                }
                             }
 
                             Text {
+                                visible: ns.trackedNotifications.values.length > 0
                                 text: "Clear"
-                                color: Colors.muted
+                                color: clearHover.containsMouse ? Colors.fg : Colors.muted
                                 font.pixelSize: 10
+                                font.weight: Font.Medium
+                                anchors.verticalCenter: parent.verticalCenter
+
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: 120
+                                    }
+                                }
 
                                 MouseArea {
+                                    id: clearHover
                                     anchors.fill: parent
+                                    anchors.margins: -4
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
                                     onClicked: island.clearAll()
                                 }
                             }
                         }
                     }
 
-                    Flickable {
-                        id: notifFlick
+                    Item {
+                        id: notifViewport
                         width: parent.width
-                        height: Math.min(notifCol.implicitHeight, island.panelMaxH - cols.y - 22 - 14 - 9)
-                        contentHeight: notifCol.implicitHeight
-                        contentWidth: width
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        interactive: contentHeight > height
+                        height: Math.min(Math.max(notifCol.implicitHeight, 120), island.panelMaxH - cols.y - 16 - 18 - 10)
+                        readonly property bool scrollable: notifFlick.contentHeight > notifFlick.height
+                        readonly property real maxScrollY: Math.max(0, notifFlick.contentHeight - notifFlick.height)
+                        property real scrollTargetY: 0
 
-                        Column {
-                            id: notifCol
-                            width: notifFlick.width
-                            spacing: 9
+                        NumberAnimation {
+                            id: notifScrollAnim
+                            target: notifFlick
+                            property: "contentY"
+                            duration: 110
+                            easing.type: Easing.OutCubic
+                        }
 
-                            Repeater {
-                                id: notifRepeater
-                                model: ns.trackedNotifications
+                        Flickable {
+                            id: notifFlick
+                            anchors.fill: parent
+                            contentHeight: notifCol.implicitHeight
+                            contentWidth: width
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            interactive: notifViewport.scrollable
+                            flickDeceleration: 2400
+                            maximumFlickVelocity: 3200
 
-                                delegate: Rectangle {
-                                    id: ncard
-                                    required property var modelData
-                                    readonly property var notif: modelData
-                                    readonly property var extraActions: notif ? notif.actions.filter(a => a.identifier !== "default") : []
-                                    property bool vanishing: false
-                                    property int vanishDelay: 0
-                                    width: notifCol.width
-                                    height: cardCol.implicitHeight + 14
-                                    radius: 10
-                                    color: Colors.alpha(Colors.fg, "0a")
-                                    border.width: 1
-                                    border.color: notif && notif.urgency === 2 ? Colors.alpha(Colors.accent2, "66") : Colors.alpha(Colors.fg, "14")
-                                    clip: true
+                            onContentHeightChanged: {
+                                const maxY = Math.max(0, contentHeight - height)
+                                if (contentY > maxY) {
+                                    notifScrollAnim.stop()
+                                    contentY = maxY
+                                    notifViewport.scrollTargetY = maxY
+                                }
+                            }
 
-                                    function vanish(delay) {
-                                        vanishDelay = delay || 0
-                                        if (vanishing)
-                                            return
-                                        vanishing = true
-                                        vanishSeq.start()
+                            onDragStarted: notifScrollAnim.stop()
+
+                            WheelHandler {
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                onWheel: (event) => {
+                                    if (!notifViewport.scrollable)
+                                        return
+                                    const maxY = notifViewport.maxScrollY
+                                    if (event.pixelDelta.y !== 0) {
+                                        notifScrollAnim.stop()
+                                        const nextY = Math.max(0, Math.min(maxY, notifFlick.contentY - event.pixelDelta.y * 1.6))
+                                        notifFlick.contentY = nextY
+                                        notifViewport.scrollTargetY = nextY
+                                    } else if (event.angleDelta.y !== 0) {
+                                        const baseY = notifScrollAnim.running ? notifViewport.scrollTargetY : notifFlick.contentY
+                                        const step = (event.angleDelta.y / 120) * 110
+                                        const nextY = Math.max(0, Math.min(maxY, baseY - step))
+                                        notifViewport.scrollTargetY = nextY
+                                        notifScrollAnim.stop()
+                                        notifScrollAnim.from = notifFlick.contentY
+                                        notifScrollAnim.to = nextY
+                                        notifScrollAnim.start()
                                     }
+                                    event.accepted = true
+                                }
+                            }
 
-                                    SequentialAnimation {
-                                        id: vanishSeq
-                                        PauseAnimation {
-                                            duration: ncard.vanishDelay
+                            Column {
+                                id: notifCol
+                                width: notifFlick.width - (notifViewport.scrollable ? 10 : 0)
+                                spacing: 8
+
+                                Repeater {
+                                    id: notifRepeater
+                                    model: island.notifDisplayItems
+
+                                    delegate: Item {
+                                        id: ncardWrap
+                                        required property var modelData
+                                        readonly property var notif: modelData.notif
+                                        readonly property bool stacked: modelData.isGroupHead
+                                        readonly property bool expandedHead: modelData.isExpandedHead
+                                        readonly property int stackCount: modelData.stackCount
+                                        readonly property string groupKey: modelData.groupKey
+                                        readonly property var groupItems: modelData.groupItems
+                                        width: notifCol.width
+                                        height: ncard.height + (stacked ? 5 : 0)
+
+                                        function vanish(delay) {
+                                            ncard.vanish(delay)
                                         }
 
-                                        ParallelAnimation {
-                                            NumberAnimation {
-                                                target: ncard
-                                                property: "x"
-                                                to: ncard.width * 0.45
-                                                duration: 200
-                                                easing.type: Easing.OutCubic
+                                        /* subtle stacked-card peek underneath collapsed app groups */
+                                        Rectangle {
+                                            visible: ncardWrap.stacked && !ncard.vanishing
+                                            x: 8
+                                            y: ncard.height - 4
+                                            width: parent.width - 16
+                                            height: 8
+                                            radius: 6
+                                            color: Colors.alpha(Colors.fg, "06")
+                                            border.width: 1
+                                            border.color: Colors.alpha(Colors.fg, "10")
+                                        }
+
+                                        Rectangle {
+                                            id: ncard
+                                            readonly property var notif: ncardWrap.notif
+                                            readonly property var extraActions: notif ? notif.actions.filter(a => a.identifier !== "default") : []
+                                            property bool vanishing: false
+                                            property int vanishDelay: 0
+                                            width: parent.width
+                                            height: cardCol.implicitHeight + 18
+                                            radius: 12
+                                            color: ncardHover.containsMouse ? Colors.alpha(Colors.fg, "10") : Colors.alpha(Colors.fg, "08")
+                                            border.width: 1
+                                            border.color: notif && notif.urgency === 2 ? Colors.alpha(Colors.accent2, "77") : (ncardHover.containsMouse ? Colors.alpha(Colors.fg, "1f") : Colors.alpha(Colors.fg, "12"))
+                                            clip: true
+
+                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                            Behavior on border.color { ColorAnimation { duration: 120 } }
+
+                                            function vanish(delay) {
+                                                vanishDelay = delay || 0
+                                                if (vanishing)
+                                                    return
+                                                vanishing = true
+                                                vanishSeq.start()
                                             }
 
-                                            NumberAnimation {
-                                                target: ncard
-                                                property: "opacity"
-                                                to: 0
-                                                duration: 200
-                                                easing.type: Easing.OutCubic
+                                            SequentialAnimation {
+                                                id: vanishSeq
+                                                PauseAnimation { duration: ncard.vanishDelay }
+
+                                                ParallelAnimation {
+                                                    NumberAnimation { target: ncard; property: "x"; to: ncard.width * 0.45; duration: 200; easing.type: Easing.OutCubic }
+                                                    NumberAnimation { target: ncard; property: "opacity"; to: 0; duration: 200; easing.type: Easing.OutCubic }
+                                                }
+
+                                                NumberAnimation { target: ncard; property: "height"; to: 0; duration: 140; easing.type: Easing.OutCubic }
+
+                                                ScriptAction {
+                                                    script: {
+                                                        if (ncardWrap.stacked) {
+                                                            for (let i = 0; i < ncardWrap.groupItems.length; i++)
+                                                                ncardWrap.groupItems[i].dismiss()
+                                                        } else if (ncard.notif) {
+                                                            ncard.notif.dismiss()
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        }
 
-                                        NumberAnimation {
-                                            target: ncard
-                                            property: "height"
-                                            to: 0
-                                            duration: 140
-                                            easing.type: Easing.OutCubic
-                                        }
-
-                                        ScriptAction {
-                                            script: ncard.notif.dismiss()
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                        onClicked: (mouse) => {
-                                            if (!notif)
-                                                return
-                                            if (mouse.button === Qt.RightButton) {
-                                                ncard.vanish(0)
-                                                return
+                                            MouseArea {
+                                                id: ncardHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                                onClicked: (mouse) => {
+                                                    if (!ncard.notif)
+                                                        return
+                                                    if (mouse.button === Qt.RightButton) {
+                                                        ncard.vanish(0)
+                                                        return
+                                                    }
+                                                    if (ncardWrap.stacked) {
+                                                        island.toggleGroupExpanded(ncardWrap.groupKey)
+                                                        return
+                                                    }
+                                                    shell.handleNotificationClick(ncard.notif)
+                                                }
                                             }
-                                            shell.handleNotificationClick(notif)
-                                        }
-                                    }
 
-                                    Column {
-                                        id: cardCol
-                                        x: 8
-                                        y: 7
-                                        width: parent.width - 16
-                                        spacing: 3
+                                            Column {
+                                                id: cardCol
+                                                readonly property string resolvedIcon: shell.resolveNotifIcon(ncard.notif)
+                                                x: 10
+                                                y: 9
+                                                width: parent.width - 20
+                                                spacing: 3
 
-                                        Text {
-                                            text: notif ? notif.appName : ""
-                                            color: Colors.accent
-                                            font.pixelSize: 10
-                                            font.weight: Font.DemiBold
-                                            elide: Text.ElideRight
-                                            width: parent.width
-                                        }
+                                                Item {
+                                                    width: parent.width
+                                                    height: 16
 
-                                        Text {
-                                            text: notif ? notif.summary : ""
-                                            color: Colors.fg
-                                            font.pixelSize: 11
-                                            wrapMode: Text.Wrap
-                                            width: parent.width
-                                        }
+                                                    Row {
+                                                        anchors.left: parent.left
+                                                        anchors.right: cardRightMeta.left
+                                                        anchors.rightMargin: 6
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        spacing: 5
 
-                                        Text {
-                                            visible: notif && notif.body.length > 0
-                                            text: notif ? notif.body : ""
-                                            color: Colors.muted
-                                            font.pixelSize: 10
-                                            wrapMode: Text.Wrap
-                                            width: parent.width
-                                        }
+                                                        IconImage {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: 13
+                                                            height: 13
+                                                            implicitSize: 13
+                                                            visible: cardCol.resolvedIcon.length > 0
+                                                            source: cardCol.resolvedIcon
+                                                        }
 
-                                        Row {
-                                            visible: ncard.extraActions.length > 0
-                                            width: parent.width
-                                            spacing: 6
-
-                                            Repeater {
-                                                model: ncard.extraActions
-
-                                                delegate: Rectangle {
-                                                    required property var modelData
-                                                    width: actionLabel.implicitWidth + 16
-                                                    height: 21
-                                                    radius: 6
-                                                    color: actionHover.containsMouse ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "10")
-                                                    border.width: 1
-                                                    border.color: Colors.alpha(Colors.fg, "1f")
-
-                                                    Text {
-                                                        id: actionLabel
-                                                        anchors.centerIn: parent
-                                                        text: modelData.text
-                                                        color: actionHover.containsMouse ? Colors.accent : Colors.fg
-                                                        font.pixelSize: 10
+                                                        Text {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: parent.width - (cardCol.resolvedIcon.length > 0 ? 18 : 0)
+                                                            text: ncard.notif ? ncard.notif.appName : ""
+                                                            color: ncard.notif && ncard.notif.urgency === 2 ? Colors.accent2 : Colors.accent
+                                                            font.pixelSize: 10
+                                                            font.weight: Font.DemiBold
+                                                            elide: Text.ElideRight
+                                                        }
                                                     }
 
-                                                    MouseArea {
-                                                        id: actionHover
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        onClicked: modelData.invoke()
+                                                    Row {
+                                                        id: cardRightMeta
+                                                        anchors.right: parent.right
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        spacing: 6
+
+                                                        Rectangle {
+                                                            visible: ncardWrap.stacked || ncardWrap.expandedHead
+                                                            width: stackBadgeText.implicitWidth + 10
+                                                            height: 15
+                                                            radius: 7.5
+                                                            color: stackBadgeHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "22")
+                                                            anchors.verticalCenter: parent.verticalCenter
+
+                                                            Text {
+                                                                id: stackBadgeText
+                                                                anchors.centerIn: parent
+                                                                text: ncardWrap.stacked ? ("+" + (ncardWrap.stackCount - 1) + " more") : "Collapse"
+                                                                font.pixelSize: 9
+                                                                font.weight: Font.DemiBold
+                                                                color: Colors.accent
+                                                            }
+
+                                                            MouseArea {
+                                                                id: stackBadgeHover
+                                                                anchors.fill: parent
+                                                                anchors.margins: -3
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: island.toggleGroupExpanded(ncardWrap.groupKey)
+                                                            }
+                                                        }
+
+                                                        Text {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: ncard.notif && shell.isAppMuted(ncard.notif.appName) ? "\uf1f6" : "\uf0f3"
+                                                            font.family: "Maple Mono NF"
+                                                            font.pixelSize: 9
+                                                            color: (ncard.notif && shell.isAppMuted(ncard.notif.appName)) ? Colors.accent2 : (muteAppHover.containsMouse ? Colors.fg : Colors.alpha(Colors.muted, "99"))
+
+                                                            MouseArea {
+                                                                id: muteAppHover
+                                                                anchors.fill: parent
+                                                                anchors.margins: -4
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: {
+                                                                    if (ncard.notif)
+                                                                        shell.toggleAppMute(ncard.notif.appName)
+                                                                }
+                                                            }
+                                                        }
+
+                                                        Text {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: ncard.notif ? shell.fmtAge(ncard.notif.id, shell.nowTick) : ""
+                                                            color: Colors.muted
+                                                            font.pixelSize: 9
+                                                            opacity: 0.8
+                                                        }
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: ncard.notif ? ncard.notif.summary : ""
+                                                    color: Colors.fg
+                                                    font.pixelSize: 11
+                                                    font.weight: Font.Medium
+                                                    wrapMode: Text.Wrap
+                                                    width: parent.width
+                                                }
+
+                                                Text {
+                                                    visible: ncard.notif && ncard.notif.body.length > 0
+                                                    text: ncard.notif ? ncard.notif.body : ""
+                                                    color: Colors.muted
+                                                    font.pixelSize: 10
+                                                    lineHeight: 1.18
+                                                    wrapMode: Text.Wrap
+                                                    width: parent.width
+                                                }
+
+                                                Row {
+                                                    visible: ncard.extraActions.length > 0 && !ncardWrap.stacked
+                                                    width: parent.width
+                                                    topPadding: 3
+                                                    spacing: 6
+
+                                                    Repeater {
+                                                        model: ncard.extraActions
+
+                                                        delegate: Rectangle {
+                                                            required property var modelData
+                                                            width: actionLabel.implicitWidth + 16
+                                                            height: 22
+                                                            radius: 7
+                                                            color: actionHover.containsMouse ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0f")
+                                                            border.width: 1
+                                                            border.color: actionHover.containsMouse ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "1c")
+
+                                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                            Text {
+                                                                id: actionLabel
+                                                                anchors.centerIn: parent
+                                                                text: modelData.text
+                                                                color: actionHover.containsMouse ? Colors.accent : Colors.fg
+                                                                font.pixelSize: 10
+                                                            }
+
+                                                            MouseArea {
+                                                                id: actionHover
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: modelData.invoke()
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            Text {
-                                visible: ns.trackedNotifications.values.length === 0
-                                text: "No notifications"
-                                color: Colors.muted
-                                font.pixelSize: 11
+                                Item {
+                                    visible: ns.trackedNotifications.values.length === 0
+                                    width: notifCol.width
+                                    height: 112
+
+                                    Column {
+                                        anchors.centerIn: parent
+                                        spacing: 6
+
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: "\uf1f6"
+                                            font.family: "Maple Mono NF"
+                                            font.pixelSize: 18
+                                            color: Colors.alpha(Colors.muted, "77")
+                                        }
+
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: "No notifications"
+                                            color: Colors.muted
+                                            font.pixelSize: 11
+                                        }
+                                    }
+                                }
                             }
                         }
 
+                        /* Scrollbar lives outside Flickable so it stays pinned to
+                           the viewport instead of scrolling away with contentItem */
                         Rectangle {
-                            visible: notifFlick.contentHeight > notifFlick.height
-                            x: notifFlick.width - 4
-                            y: notifFlick.visibleArea.yPosition * notifFlick.height
-                            width: 3
-                            height: Math.max(20, notifFlick.visibleArea.heightRatio * notifFlick.height)
-                            radius: 1.5
-                            color: Colors.alpha(Colors.fg, "33")
+                            id: notifScrollTrack
+                            visible: notifViewport.scrollable
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.right: parent.right
+                            width: 4
+                            radius: 2
+                            color: Colors.alpha(Colors.fg, "0e")
+
+                            readonly property real thumbH: Math.max(24, (notifFlick.height / Math.max(1, notifFlick.contentHeight)) * height)
+                            readonly property real scrollRatio: notifViewport.maxScrollY > 0 ? Math.max(0, Math.min(1, notifFlick.contentY / notifViewport.maxScrollY)) : 0
+
+                            Rectangle {
+                                id: notifScrollThumb
+                                width: parent.width
+                                height: notifScrollTrack.thumbH
+                                y: notifScrollTrack.scrollRatio * (notifScrollTrack.height - height)
+                                radius: 2
+                                color: (notifScrollMouse.containsMouse || notifScrollMouse.pressed) ? Colors.alpha(Colors.accent, "aa") : Colors.alpha(Colors.fg, "3d")
+
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: 120
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: notifScrollMouse
+                                anchors.fill: parent
+                                anchors.leftMargin: -4
+                                anchors.rightMargin: -2
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+
+                                function jumpTo(my) {
+                                    const trackRange = Math.max(1, notifScrollTrack.height - notifScrollTrack.thumbH)
+                                    const ratio = Math.max(0, Math.min(1, (my - notifScrollTrack.thumbH / 2) / trackRange))
+                                    notifScrollAnim.stop()
+                                    const nextY = ratio * notifViewport.maxScrollY
+                                    notifFlick.contentY = nextY
+                                    notifViewport.scrollTargetY = nextY
+                                }
+
+                                onPressed: (mouse) => jumpTo(mouse.y)
+                                onPositionChanged: (mouse) => {
+                                    if (pressed)
+                                        jumpTo(mouse.y)
+                                }
+                            }
                         }
                     }
                 }
@@ -4753,6 +7856,16 @@ ShellRoot {
                 anchors.fill: parent
             }
 
+            WheelHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: (event) => {
+                    if (event.angleDelta.y === 0)
+                        return
+                    shell.stepWorkspace(event.angleDelta.y < 0)
+                    event.accepted = true
+                }
+            }
+
             Row {
                 id: wsRow
                 x: 10
@@ -4764,15 +7877,106 @@ ShellRoot {
 
                     delegate: Rectangle {
                         required property var modelData
-                        width: 10
-                        height: 10
-                        radius: 5
+                        width: modelData.active ? 18 : 8
+                        height: 8
+                        radius: 4
                         anchors.verticalCenter: parent.verticalCenter
-                        color: modelData.active ? Colors.accent : "transparent"
-                        border.width: 1
-                        border.color: modelData.active ? Colors.accent : Colors.alpha(Colors.muted, "99")
-                    }
+                        color: modelData.active ? Colors.accent : (modelData.urgent ? Colors.accent2 : (wsDotHover.containsMouse ? Colors.alpha(Colors.fg, "55") : Colors.alpha(Colors.muted, "44")))
+                        border.width: (modelData.active || modelData.urgent) ? 0 : 1
+                        border.color: Colors.alpha(Colors.muted, "88")
+
+                        Behavior on width {
+                            NumberAnimation {
+                                duration: 180
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: 150
+                            }
+                        }
+
+                        SequentialAnimation on opacity {
+                            running: modelData.urgent && !modelData.active
+                            loops: Animation.Infinite
+                            NumberAnimation { to: 0.35; duration: 600; easing.type: Easing.InOutSine }
+                            NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
+                        }
+
+            MouseArea {
+                id: wsDotHover
+                anchors.fill: parent
+                anchors.margins: -4
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: shell.focusWorkspace(modelData.idx)
+            }
+        }
+    }
+}
+}
+
+        Rectangle {
+            id: appPill
+            anchors.left: wsPill.right
+            anchors.leftMargin: 6
+            y: 2
+            visible: shell.activeAppName.length > 0
+            width: Math.min(appPillRow.implicitWidth + 18, 196)
+            height: 26
+            radius: 13
+            color: appPillHover.containsMouse ? Colors.alpha(Colors.bg, "f0") : Colors.bg
+            border.width: 1
+            border.color: appPillHover.containsMouse ? Colors.alpha(Colors.accent, "66") : Colors.alpha(Colors.accent, "3d")
+            clip: true
+
+            Behavior on width {
+                NumberAnimation {
+                    duration: 180
+                    easing.type: Easing.OutCubic
                 }
+            }
+
+            Behavior on border.color {
+                ColorAnimation {
+                    duration: 120
+                }
+            }
+
+            Row {
+                id: appPillRow
+                x: 9
+                height: parent.height
+                spacing: 6
+
+                IconImage {
+                    visible: shell.activeAppIcon.length > 0
+                    width: 14
+                    height: 14
+                    implicitSize: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    source: shell.activeAppIcon
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, 152)
+                    text: shell.activeAppName
+                    color: Colors.fg
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+            }
+
+            MouseArea {
+                id: appPillHover
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: shell.openLauncher("windows")
             }
         }
 
@@ -4809,6 +8013,26 @@ ShellRoot {
                 }
             }
 
+            HoverHandler {
+                id: trayMenuHover
+                enabled: trayOpen
+                onHoveredChanged: {
+                    if (hovered)
+                        trayLeaveTimer.stop()
+                    else if (trayOpen)
+                        trayLeaveTimer.restart()
+                }
+            }
+
+            Timer {
+                id: trayLeaveTimer
+                interval: 350
+                onTriggered: {
+                    if (!trayMenuHover.hovered && trayOpen)
+                        trayClose()
+                }
+            }
+
             MouseArea {
                 anchors.fill: parent
                 enabled: trayOpen
@@ -4827,12 +8051,19 @@ ShellRoot {
                 rightPadding: 2
                 bottomPadding: 2
                 visible: !trayOpen
+
+                Behavior on color {
+                    ColorAnimation {
+                        duration: 120
+                    }
+                }
             }
 
             MouseArea {
                 id: trayHover
                 anchors.fill: parent
                 hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
                 enabled: !trayOpen
                 onClicked: {
                     island.expanded = false
@@ -4859,39 +8090,47 @@ ShellRoot {
                     }
                 }
 
-                Item {
+                Rectangle {
                     visible: island.trayMenuHandle !== null
                     width: parent.width
-                    height: 22
+                    height: 30
+                    radius: 8
+                    color: trayMenuBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+
+                    Behavior on color { ColorAnimation { duration: 120 } }
 
                     Text {
                         id: trayMenuBack
                         anchors.left: parent.left
+                        anchors.leftMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         text: "\uf060"
                         font.family: "Maple Mono NF"
                         font.pixelSize: 11
                         color: trayMenuBackHover.containsMouse ? Colors.accent : Colors.muted
 
-                        MouseArea {
-                            id: trayMenuBackHover
-                            anchors.fill: parent
-                            anchors.margins: -6
-                            hoverEnabled: true
-                            onClicked: island.trayMenuBack()
-                        }
+                        Behavior on color { ColorAnimation { duration: 120 } }
                     }
 
                     Text {
                         anchors.left: trayMenuBack.right
                         anchors.leftMargin: 10
                         anchors.right: parent.right
+                        anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         text: island.trayMenuTitle
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
                         color: Colors.fg
                         elide: Text.ElideRight
+                    }
+
+                    MouseArea {
+                        id: trayMenuBackHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: island.trayMenuBack()
                     }
                 }
 
@@ -4962,6 +8201,10 @@ ShellRoot {
 
                 Text {
                     visible: island.trayMenuHandle === null && SystemTray.items.values.length === 0
+                    width: parent.width
+                    height: 26
+                    leftPadding: 8
+                    verticalAlignment: Text.AlignVCenter
                     text: "No tray items"
                     font.pixelSize: 11
                     color: Colors.muted
@@ -5024,10 +8267,11 @@ ShellRoot {
 
         Rectangle {
                         id: powerPill
+                        property string confirmLabel: ""
                         anchors.right: parent.right
                         anchors.rightMargin: 8
                         y: 2
-                        width: powerOpen ? 150 : 26
+                        width: powerOpen ? (confirmLabel.length > 0 ? 184 : 150) : 26
                         height: powerOpen ? (powerCol.implicitHeight + 12) : 26
                         radius: powerOpen ? 14 : 13
                         color: Colors.bg
@@ -5035,10 +8279,41 @@ ShellRoot {
                         border.color: Colors.alpha(Colors.accent, "3d")
                         clip: true
 
+                        Timer {
+                            id: powerConfirmTimer
+                            interval: 3000
+                            onTriggered: powerPill.confirmLabel = ""
+                        }
+
+                        HoverHandler {
+                            id: powerMenuHover
+                            enabled: powerOpen
+                            onHoveredChanged: {
+                                if (hovered)
+                                    powerLeaveTimer.stop()
+                                else if (powerOpen)
+                                    powerLeaveTimer.restart()
+                            }
+                        }
+
+                        Timer {
+                            id: powerLeaveTimer
+                            interval: 350
+                            onTriggered: {
+                                if (!powerMenuHover.hovered && powerOpen) {
+                                    powerPill.confirmLabel = ""
+                                    powerOpen = false
+                                }
+                            }
+                        }
+
                         MouseArea {
                             anchors.fill: parent
                             enabled: powerOpen
-                            onClicked: powerOpen = false
+                            onClicked: {
+                                powerPill.confirmLabel = ""
+                                powerOpen = false
+                            }
                         }
 
             Behavior on width {
@@ -5072,12 +8347,19 @@ ShellRoot {
                 verticalAlignment: Text.AlignVCenter
                 rightPadding: 4
                 visible: !powerOpen
+
+                Behavior on color {
+                    ColorAnimation {
+                        duration: 120
+                    }
+                }
             }
 
             MouseArea {
                 id: powerHover
                 anchors.fill: parent
                 hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
                 enabled: !powerOpen
                 onClicked: {
                     island.expanded = false
@@ -5104,44 +8386,68 @@ ShellRoot {
 
                 Repeater {
                     model: [
-                        { icon: "\uf023", label: "Lock", cmd: ["hyprlock", "--grace", "0"] },
-                        { icon: "\uf2f5", label: "Logout", cmd: ["niri", "msg", "action", "quit", "--skip-confirmation"] },
-                        { icon: "\uf186", label: "Suspend", cmd: ["vitrina-lock-suspend"] },
-                        { icon: "\uf021", label: "Reboot", cmd: ["systemctl", "reboot"] },
-                        { icon: "\uf011", label: "Shutdown", cmd: ["systemctl", "poweroff"] }
+                        { icon: "\uf023", label: "Lock", confirm: false, cmd: ["hyprlock", "--grace", "0"] },
+                        { icon: "\uf2f5", label: "Logout", confirm: true, cmd: ["niri", "msg", "action", "quit", "--skip-confirmation"] },
+                        { icon: "\uf186", label: "Suspend", confirm: false, cmd: ["vitrina-lock-suspend"] },
+                        { icon: "\uf021", label: "Reboot", confirm: true, cmd: ["systemctl", "reboot"] },
+                        { icon: "\uf011", label: "Shutdown", confirm: true, cmd: ["systemctl", "poweroff"] }
                     ]
 
                     delegate: Rectangle {
                         required property var modelData
+                        readonly property bool armed: powerPill.confirmLabel === modelData.label
                         width: parent.width
-                        height: 26
+                        height: 28
                         radius: 7
-                        color: pRowHover.containsMouse ? Colors.alpha(Colors.fg, "12") : "transparent"
+                        color: armed ? Colors.alpha(Colors.accent2, "2e") : (pRowHover.containsMouse ? Colors.alpha(Colors.fg, "12") : "transparent")
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: 120
+                            }
+                        }
 
                         Text {
                             id: pIcon
                             x: 6
+                            width: 16
+                            horizontalAlignment: Text.AlignHCenter
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.icon
                             font.family: "Maple Mono NF"
                             font.pixelSize: 11
-                            color: Colors.accent
+                            color: armed ? Colors.accent2 : Colors.accent
                         }
 
                         Text {
                             anchors.left: pIcon.right
                             anchors.leftMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.label
+                            text: armed ? ("Confirm " + modelData.label + "?") : modelData.label
                             font.pixelSize: 11
-                            color: pRowHover.containsMouse ? Colors.fg : Colors.muted
+                            font.weight: armed ? Font.DemiBold : Font.Normal
+                            color: armed ? Colors.accent2 : (pRowHover.containsMouse ? Colors.fg : Colors.muted)
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: 120
+                                }
+                            }
                         }
 
                         MouseArea {
                             id: pRowHover
                             anchors.fill: parent
                             hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: {
+                                if (modelData.confirm && powerPill.confirmLabel !== modelData.label) {
+                                    powerPill.confirmLabel = modelData.label
+                                    powerConfirmTimer.restart()
+                                    return
+                                }
+                                powerPill.confirmLabel = ""
+                                powerConfirmTimer.stop()
                                 powerOpen = false
                                 shell.runPower(modelData.cmd)
                             }
@@ -5230,13 +8536,26 @@ ShellRoot {
 
                         delegate: Rectangle {
                             required property var modelData
-                            width: 10
-                            height: 10
-                            radius: 5
+                            width: modelData.active ? 18 : 8
+                            height: 8
+                            radius: 4
                             anchors.verticalCenter: parent.verticalCenter
-                            color: modelData.active ? Colors.accent : "transparent"
-                            border.width: 1
-                            border.color: modelData.active ? Colors.accent : Colors.alpha(Colors.muted, "99")
+                            color: modelData.active ? Colors.accent : Colors.alpha(Colors.muted, "44")
+                            border.width: modelData.active ? 0 : 1
+                            border.color: Colors.alpha(Colors.muted, "88")
+
+                            Behavior on width {
+                                NumberAnimation {
+                                    duration: 180
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: 150
+                                }
+                            }
                         }
                     }
                 }
@@ -5273,8 +8592,8 @@ ShellRoot {
             Rectangle {
                 id: osdPill
                 anchors.centerIn: parent
-                width: 232
-                height: 62
+                width: shell.osdKind === "toggle" ? Math.max(180, osdToggleRow.implicitWidth + 44) : 232
+                height: shell.osdKind === "toggle" ? 50 : 62
                 radius: 20
                 color: Colors.bg
                 border.width: 1
@@ -5297,11 +8616,39 @@ ShellRoot {
                 }
 
                 Row {
+                    id: osdToggleRow
+                    visible: shell.osdKind === "toggle"
                     anchors.centerIn: parent
                     spacing: 12
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: 22
+                        horizontalAlignment: Text.AlignHCenter
+                        text: shell.osdIcon
+                        font.family: "Maple Mono NF"
+                        font.pixelSize: 18
+                        color: shell.osdMuted ? Colors.muted : Colors.accent
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: shell.osdLabel
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        color: shell.osdMuted ? Colors.muted : Colors.fg
+                    }
+                }
+
+                Row {
+                    visible: shell.osdKind !== "toggle"
+                    anchors.centerIn: parent
+                    spacing: 12
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 24
+                        horizontalAlignment: Text.AlignHCenter
                         text: shell.osdKind === "bright" ? "\uf185" : (shell.osdMuted ? "\uf026" : (shell.osdValue > 0.5 ? "\uf028" : "\uf027"))
                         font.family: "Maple Mono NF"
                         font.pixelSize: 20
@@ -5374,7 +8721,7 @@ ShellRoot {
             Rectangle {
                 id: hotkeyDim
                 anchors.fill: parent
-                color: "transparent"
+                color: Colors.alpha(Colors.bg, "55")
                 opacity: shell.hotkeysVisible ? 1 : 0
                 visible: opacity > 0.01
                 focus: shell.hotkeysVisible
@@ -5406,11 +8753,19 @@ ShellRoot {
                     id: hotkeyCard
                     anchors.centerIn: parent
                     width: Math.min(modelData.width - 80, Math.max(hotkeyRow.implicitWidth, hotkeyHeader.implicitWidth) + 48)
-                    height: Math.min(modelData.height - 120, hotkeyContent.implicitHeight + 48)
+                    height: Math.min(modelData.height - 120, hotkeyContent.implicitHeight + 44)
                     radius: 22
                     color: Colors.bg
                     border.width: 1
                     border.color: Colors.alpha(Colors.accent, "3d")
+                    scale: shell.hotkeysVisible ? 1 : 0.96
+
+                    Behavior on scale {
+                        NumberAnimation {
+                            duration: 160
+                            easing.type: Easing.OutCubic
+                        }
+                    }
 
                     property string tab: "apps"
                     readonly property var tabs: [
@@ -5428,7 +8783,7 @@ ShellRoot {
                     Column {
                         id: hotkeyContent
                         x: 24
-                        y: 20
+                        y: 22
                         width: parent.width - 48
                         spacing: 16
 
@@ -5439,9 +8794,9 @@ ShellRoot {
                             Text {
                                 text: "HOTKEYS"
                                 font.family: "Maple Mono NF"
-                                font.pixelSize: 15
+                                font.pixelSize: 14
                                 font.weight: Font.Bold
-                                font.letterSpacing: 3
+                                font.letterSpacing: 2.5
                                 color: Colors.accent
                                 anchors.verticalCenter: parent.verticalCenter
                             }
@@ -5449,21 +8804,23 @@ ShellRoot {
                             Rectangle {
                                 id: hkTabBar
                                 width: hkTabRow.implicitWidth + 6
-                                height: 26
-                                radius: 9
+                                height: 28
+                                radius: 10
                                 color: Colors.alpha(Colors.fg, "08")
                                 border.width: 1
-                                border.color: Colors.alpha(Colors.fg, "1f")
+                                border.color: Colors.alpha(Colors.fg, "14")
                                 anchors.verticalCenter: parent.verticalCenter
 
                                 Rectangle {
                                     id: hkTabPill
-                                    height: 20
+                                    height: 22
                                     radius: 7
                                     y: 3
                                     width: hkTabRepeater.itemAt(hotkeyCard.tabIndex) ? hkTabRepeater.itemAt(hotkeyCard.tabIndex).width : 0
                                     x: hkTabRepeater.itemAt(hotkeyCard.tabIndex) ? hkTabRepeater.itemAt(hotkeyCard.tabIndex).x + 3 : 0
                                     color: Colors.alpha(Colors.accent, "2e")
+                                    border.width: 1
+                                    border.color: Colors.alpha(Colors.accent, "3d")
                                     Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                                     Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                                 }
@@ -5481,10 +8838,13 @@ ShellRoot {
                                             required property var modelData
                                             required property int index
                                             width: tabLabel.implicitWidth + 24
-                                            height: 20
+                                            height: 22
 
                                             MouseArea {
+                                                id: hkTabHover
                                                 anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
                                                 onClicked: hotkeyCard.tab = modelData.id
                                             }
 
@@ -5494,9 +8854,15 @@ ShellRoot {
                                                 text: modelData.label
                                                 font.pixelSize: 10
                                                 font.weight: Font.DemiBold
-                                                font.letterSpacing: 2
+                                                font.letterSpacing: 1.5
                                                 font.capitalization: Font.AllUppercase
-                                                color: hotkeyCard.tab === modelData.id ? Colors.accent : Colors.muted
+                                                color: hotkeyCard.tab === modelData.id ? Colors.accent : (hkTabHover.containsMouse ? Colors.fg : Colors.muted)
+
+                                                Behavior on color {
+                                                    ColorAnimation {
+                                                        duration: 120
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -5513,29 +8879,20 @@ ShellRoot {
 
                                 Column {
                                     required property var modelData
-                                    spacing: 12
-
-                                    Text {
-                                        text: modelData.name
-                                        font.pixelSize: 10
-                                        font.weight: Font.DemiBold
-                                        font.letterSpacing: 2
-                                        font.capitalization: Font.AllUppercase
-                                        color: Colors.muted
-                                    }
+                                    spacing: 10
 
                                     Repeater {
                                         model: modelData.items
 
                                         Row {
                                             required property var modelData
-                                            spacing: 10
+                                            spacing: 12
 
                                             Rectangle {
                                                 radius: 7
-                                                color: Colors.alpha(Colors.fg, "14")
+                                                color: Colors.alpha(Colors.fg, "10")
                                                 border.width: 1
-                                                border.color: Colors.alpha(Colors.fg, "26")
+                                                border.color: Colors.alpha(Colors.fg, "22")
                                                 width: keyText.implicitWidth + 18
                                                 height: 24
                                                 anchors.verticalCenter: parent.verticalCenter
@@ -5553,7 +8910,7 @@ ShellRoot {
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 text: modelData.label
-                                                font.pixelSize: 13
+                                                font.pixelSize: 12
                                                 color: Colors.fg
                                                 opacity: 0.85
                                             }
@@ -5561,6 +8918,13 @@ ShellRoot {
                                     }
                                 }
                             }
+                        }
+
+                        Text {
+                            text: "Tab to switch  \u00b7  Esc to close"
+                            font.pixelSize: 10
+                            color: Colors.muted
+                            opacity: 0.8
                         }
                     }
                 }
@@ -5659,9 +9023,9 @@ ShellRoot {
                        while the panel animates, so it is masked rather than
                        reflowed into a scrambled pile during the close */
                     anchors.horizontalCenter: parent.horizontalCenter
-                    y: 34
-                    width: launcherPanel.openWidth - 26
-                    height: launcherPanel.openHeight - 46
+                    y: 0
+                    width: launcherPanel.openWidth
+                    height: launcherPanel.openHeight
                     host: shell
                 }
             }

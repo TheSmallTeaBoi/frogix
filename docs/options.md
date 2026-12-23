@@ -3467,6 +3467,140 @@ false
 
 
 
+## frogix.updateNotifier.enable
+
+
+
+periodically check upstream frogix for new commits and surface unread
+CHANGELOG.md entries after a rebuild (desktop notifications, terminal
+shell hook, and the frogix-update-check / frogix-changelog commands)
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
+## frogix.updateNotifier.branch
+
+
+
+branch on repoUrl to watch for new commits
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"main"
+```
+
+
+
+
+## frogix.updateNotifier.desktopNotifications
+
+
+
+send a desktop notification via notify-send when a new upstream commit is detected
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+
+## frogix.updateNotifier.interval
+
+
+
+systemd OnCalendar schedule for checking upstream updates
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"daily"
+```
+
+
+
+
+## frogix.updateNotifier.repoUrl
+
+
+
+git remote URL polled with git ls-remote for upstream updates
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"https://github.com/thesmallteaboi/frogix.git"
+```
+
+
+
+
+## frogix.updateNotifier.shellHook
+
+
+
+print pending update and unread changelog reminders when opening a new interactive shell
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+
 ## frogix.user
 
 

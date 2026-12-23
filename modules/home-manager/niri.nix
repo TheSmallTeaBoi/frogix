@@ -30,6 +30,25 @@ let
     '';
   };
 
+  # route media keys to a currently Playing player first; when nothing is
+  # playing, fall back to playerctl's default (playerctld's most recently
+  # active player, or the first available player).
+  media-ctl = pkgs.writeShellApplication {
+    name = "media-ctl";
+    runtimeInputs = with pkgs; [
+      playerctl
+      gawk
+    ];
+    text = ''
+      playing="$(playerctl -a metadata --format '{{status}}|{{playerInstance}}' 2>/dev/null | awk -F'|' '$1 == "Playing" && !found { print $2; found = 1 }' || true)"
+      if [ -n "$playing" ]; then
+        exec playerctl -p "$playing" "$@"
+      else
+        exec playerctl "$@"
+      fi
+    '';
+  };
+
   # the player is a nixos-side choice (frogix.packages.musicPlayer), so read it
   # through nixosConfig; standalone home-manager eval (the docs pass) has no
   # nixosConfig, and a host without the music pack has no player to wire up.
@@ -76,6 +95,10 @@ in
     # symlinked in there, so the lock screen follows the wallpaper. the PAM
     # service comes from modules/system/services.nix.
     home.packages = [ pkgs.hyprlock ];
+
+    # track the most recently active MPRIS player so media keys resume the
+    # player that was last playing rather than the first one on D-Bus.
+    services.playerctld.enable = lib.mkDefault true;
 
     # pywal renders the hyprlock config (it is a wal template, symlinked in
     # pywal.nix). when pywal is off there is nothing to symlink, so land a
@@ -476,7 +499,7 @@ in
 
           "XF86AudioPlay" = {
             spawn._args = [
-              "playerctl"
+              (lib.getExe media-ctl)
               "play-pause"
             ];
           };
@@ -550,13 +573,13 @@ in
           };
           "XF86AudioNext" = {
             spawn._args = [
-              "playerctl"
+              (lib.getExe media-ctl)
               "next"
             ];
           };
           "XF86AudioPrev" = {
             spawn._args = [
-              "playerctl"
+              (lib.getExe media-ctl)
               "previous"
             ];
           };

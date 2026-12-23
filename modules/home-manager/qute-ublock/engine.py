@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -191,22 +192,25 @@ class UBlockCoordinator(QObject):
         self._disabled_hosts: set[str] = set()
         self._disabled_pages: set[str] = set()
         self._load_disabled()
+        self._lock = threading.Lock()
         self._active_panel: Optional[panel.UBlockPanel] = None
         self._stats_blocked: dict[str, int] = {}
         self._stats_redirected: dict[str, int] = {}
         self._stats_popups: dict[str, int] = {}
         self._blocked_elements: dict[str, list[str]] = {}
-        self._pending_collapse_hosts: set[str] = set()
+        self._pending_collapse_urls: dict[str, list[str]] = {}
         self._hooked_tabs: set[int] = set()
         self._hooked_windows: set[int] = set()
         self._tab_last_host: dict[int, str] = {}
+        self._tab_last_url: dict[int, str] = {}
+        self._tab_last_plan_sig: dict[int, tuple] = {}
+        self._tab_popunder_on: set[int] = set()
         self._tab_opener: dict[int, str] = {}
         self._tab_window: dict[int, int] = {}
         self._tab_subframes: dict[int, set[str]] = {}
+        self._tab_subframe_scripts: dict[int, set[str]] = {}
 
         self._bridge = _CosmeticBridge(self, parent=self)
-        self._channel = QWebChannel(self)
-        self._channel.registerObject("ubo", self._bridge)
 
         self._resource_count = 0
         self._hook_braveadblock()
@@ -218,9 +222,9 @@ class UBlockCoordinator(QObject):
         self._win_timer.timeout.connect(self._hook_all_windows)
         self._win_timer.start()
 
-        # Flush blocked iframe/img collapse notifications from IO thread -> GUI
+        # Flush newly blocked iframe/img collapse deltas from IO thread -> GUI
         self._collapse_timer = QTimer(self)
-        self._collapse_timer.setInterval(120)
+        self._collapse_timer.setInterval(500)
         self._collapse_timer.timeout.connect(self._flush_collapses)
         self._collapse_timer.start()
 
@@ -322,15 +326,16 @@ class UBlockCoordinator(QObject):
 
             # Check $denyallow third-party rules (e.g. *$script,3p,denyallow=...,domain=bunkr.cr)
             # which adblock-rust 0.6.0 drops and which defeat rotating DGA ad loaders.
-            if coord._extra.is_denyallow_blocked(req_str, fp_str, rtype):
-                coord._stats_blocked[host] = coord._stats_blocked.get(host, 0) + 1
-                if rtype in ("sub_frame", "image", "object"):
-                    buf = coord._blocked_elements.setdefault(host, [])
-                    if req_str not in buf:
-                        buf.append(req_str)
-                        if len(buf) > 120:
-                            del buf[:-120]
-                        coord._pending_collapse_hosts.add(host)
+            if coord._extra.is_denyallow_blocked(req_str, fp_str, rtype, fp_host=host):
+                with coord._lock:
+                    coord._stats_blocked[host] = coord._stats_blocked.get(host, 0) + 1
+                    if rtype in ("sub_frame", "image", "object"):
+                        buf = coord._blocked_elements.setdefault(host, [])
+                        if req_str not in buf:
+                            buf.append(req_str)
+                            if len(buf) > 120:
+                                del buf[:-120]
+                            coord._pending_collapse_urls.setdefault(host, []).append(req_str)
                 info.block()
                 return
 
@@ -345,19 +350,21 @@ class UBlockCoordinator(QObject):
             if res.redirect:
                 try:
                     info.redirect(QUrl(res.redirect), ignore_unsupported=True)
-                    coord._stats_redirected[host] = coord._stats_redirected.get(host, 0) + 1
+                    with coord._lock:
+                        coord._stats_redirected[host] = coord._stats_redirected.get(host, 0) + 1
                     return
                 except Exception:
                     pass
 
-            coord._stats_blocked[host] = coord._stats_blocked.get(host, 0) + 1
-            if rtype in ("sub_frame", "image", "object"):
-                buf = coord._blocked_elements.setdefault(host, [])
-                if req_str not in buf:
-                    buf.append(req_str)
-                    if len(buf) > 120:
-                        del buf[:-120]
-                    coord._pending_collapse_hosts.add(host)
+            with coord._lock:
+                coord._stats_blocked[host] = coord._stats_blocked.get(host, 0) + 1
+                if rtype in ("sub_frame", "image", "object"):
+                    buf = coord._blocked_elements.setdefault(host, [])
+                    if req_str not in buf:
+                        buf.append(req_str)
+                        if len(buf) > 120:
+                            del buf[:-120]
+                        coord._pending_collapse_urls.setdefault(host, []).append(req_str)
             info.block()
 
         blocker.filter_request = _wrapped_filter_request
@@ -526,7 +533,8 @@ class UBlockCoordinator(QObject):
             return []
 
         eng = self._engine()
-        blocked_cache = set(self._blocked_elements.get(fp_host, ()))
+        with self._lock:
+            blocked_cache = set(self._blocked_elements.get(fp_host, ()))
         # Also check qutebrowser's hostblock component if active
         hb = None
         try:
@@ -545,7 +553,7 @@ class UBlockCoordinator(QObject):
             if url in blocked_cache:
                 out.append(url)
                 continue
-            if self._extra.is_denyallow_blocked(url, frame_url, rtype):
+            if self._extra.is_denyallow_blocked(url, frame_url, rtype, fp_host=fp_host):
                 out.append(url)
                 continue
             if eng is not None:
@@ -593,11 +601,16 @@ class UBlockCoordinator(QObject):
 
         self._hooked_tabs.add(tid)
         self._tab_window[tid] = win_id
-        # Attach our isolated-world QWebChannel for domSurveyor RPC
+        # Attach a dedicated per-page QWebChannel (parented to page so it is
+        # destroyed cleanly with the tab; sharing one QWebChannel across all
+        # QWebEnginePages causes cross-tab transport contention & freezes).
         try:
+            channel = QWebChannel(page)
+            channel.registerObject("ubo", self._bridge)
             page.setWebChannel(
-                self._channel, QWebEngineScript.ScriptWorldId.ApplicationWorld
+                channel, QWebEngineScript.ScriptWorldId.ApplicationWorld
             )
+            page._qute_ubo_channel = channel
         except Exception:
             pass
 
@@ -636,15 +649,20 @@ class UBlockCoordinator(QObject):
     def _cleanup_tab(self, tid: int) -> None:
         self._hooked_tabs.discard(tid)
         self._tab_last_host.pop(tid, None)
+        self._tab_last_url.pop(tid, None)
+        self._tab_last_plan_sig.pop(tid, None)
+        self._tab_popunder_on.discard(tid)
         self._tab_opener.pop(tid, None)
         self._tab_window.pop(tid, None)
         self._tab_subframes.pop(tid, None)
+        self._tab_subframe_scripts.pop(tid, None)
 
     def _flush_collapses(self) -> None:
-        if not self._pending_collapse_hosts:
-            return
-        hosts = list(self._pending_collapse_hosts)
-        self._pending_collapse_hosts.clear()
+        with self._lock:
+            if not self._pending_collapse_urls:
+                return
+            pending = self._pending_collapse_urls
+            self._pending_collapse_urls = {}
         for win_id in list(objreg.window_registry):
             try:
                 tb = objreg.get("tabbed-browser", scope="window", window=win_id)
@@ -652,12 +670,15 @@ class UBlockCoordinator(QObject):
                 continue
             for tab in tb.widgets():
                 h = tab.url().host().lower()
-                if h in hosts:
-                    self._push_collapses_to_tab(tab)
+                urls = pending.get(h)
+                if urls:
+                    self._push_collapses_to_tab(tab, urls)
 
-    def _push_collapses_to_tab(self, tab) -> None:
-        host = tab.url().host().lower()
-        urls = self._blocked_elements.get(host)
+    def _push_collapses_to_tab(self, tab, urls: list[str] | None = None) -> None:
+        if urls is None:
+            host = tab.url().host().lower()
+            with self._lock:
+                urls = list(self._blocked_elements.get(host, ()))
         if not urls:
             return
         js = f"window.__quteUboCollapse && window.__quteUboCollapse({json.dumps(urls)});"
@@ -740,8 +761,10 @@ class UBlockCoordinator(QObject):
                 self._prepare_subframe(tab, url)
             return
 
-        # Reset subframe list on new main-frame navigation
-        self._tab_subframes.pop(id(tab), None)
+        # Reset subframe list & remove stale subframe scripts on new main-frame nav
+        tid = id(tab)
+        self._tab_subframes.pop(tid, None)
+        self._clear_subframe_scripts(tab)
 
         # Check if this tab was spawned via createWindow() as a popup.
         # Keep opener_url until load_finished so multi-hop 302 redirectors
@@ -762,10 +785,40 @@ class UBlockCoordinator(QObject):
 
         self._prepare_tab(tab, url, push_live=False)
 
+    def _clear_subframe_scripts(self, tab) -> None:
+        tid = id(tab)
+        names = self._tab_subframe_scripts.pop(tid, None)
+        if not names:
+            return
+        widget = getattr(tab, "_widget", None)
+        if widget is None:
+            return
+        try:
+            page = widget.page()
+        except RuntimeError:
+            return
+        if page is None:
+            return
+        scripts = page.scripts()
+        for name in names:
+            for existing in scripts.find(name):
+                scripts.remove(existing)
+
     def _prepare_subframe(self, tab, subframe_url: str) -> None:
         """Install host-guarded scriptlets and cosmetic CSS for cross-origin subframes."""
         plan = self._build_plan(subframe_url)
         if plan is None or (not plan.scriptlets_js and not plan.css):
+            return
+        tid = id(tab)
+        sub_scripts = self._tab_subframe_scripts.setdefault(tid, set())
+        sc_name = f"_qute_ubo_sub_{plan.host}"
+        css_name = f"_qute_ubo_subcss_{plan.host}"
+        if (not plan.scriptlets_js or sc_name in sub_scripts) and (
+            not plan.css or css_name in sub_scripts
+        ):
+            return
+        # Cap subframe scripts per tab so ad-heavy pages cannot bloat page.scripts()
+        if len(sub_scripts) >= 32:
             return
         widget = getattr(tab, "_widget", None)
         if widget is None:
@@ -780,16 +833,17 @@ class UBlockCoordinator(QObject):
             f"location.hostname === {json.dumps(plan.host)} || "
             f"location.hostname.endsWith({json.dumps('.' + plan.host)})"
         )
-        if plan.scriptlets_js:
+        if plan.scriptlets_js and sc_name not in sub_scripts:
             guarded = f"if ({host_guard}) {{\n{plan.scriptlets_js}\n}}"
             self._replace_page_script(
                 page,
-                f"_qute_ubo_sub_{plan.host}",
+                sc_name,
                 guarded,
                 QWebEngineScript.ScriptWorldId.MainWorld,
                 subframes=True,
             )
-        if plan.css:
+            sub_scripts.add(sc_name)
+        if plan.css and css_name not in sub_scripts:
             css_json = json.dumps(plan.css)
             sub_css_js = (
                 f"if ({host_guard}) {{ (function(){{\n"
@@ -806,11 +860,12 @@ class UBlockCoordinator(QObject):
             )
             self._replace_page_script(
                 page,
-                f"_qute_ubo_subcss_{plan.host}",
+                css_name,
                 sub_css_js,
                 QWebEngineScript.ScriptWorldId.ApplicationWorld,
                 subframes=True,
             )
+            sub_scripts.add(css_name)
 
     def _on_url_changed(self, tab, qurl: QUrl) -> None:
         url = qurl.toString()
@@ -834,6 +889,9 @@ class UBlockCoordinator(QObject):
         except ValueError:
             return
         tid = id(tab)
+        # Skip if _on_navigation_request already prepared this exact URL
+        if self._tab_last_url.get(tid) == url:
+            return
         prev = self._tab_last_host.get(tid)
         # Re-apply on cross-host redirect or SPA navigation
         self._prepare_tab(tab, url, push_live=(prev is not None))
@@ -873,23 +931,39 @@ class UBlockCoordinator(QObject):
 
         plan = self._build_plan(url)
         tid = id(tab)
+        self._tab_last_url[tid] = url
         if plan is None:
-            self._tab_last_host.pop(tid, None)
-            self._replace_page_script(
-                page, _SCRIPT_NAME_SCRIPTLETS, "", QWebEngineScript.ScriptWorldId.MainWorld
-            )
-            self._replace_page_script(
-                page, _SCRIPT_NAME_POPUNDER, "", QWebEngineScript.ScriptWorldId.MainWorld
-            )
-            self._replace_page_script(
-                page,
-                _SCRIPT_NAME_COSMETIC,
-                "",
-                QWebEngineScript.ScriptWorldId.ApplicationWorld,
-            )
+            if self._tab_last_plan_sig.pop(tid, None) is not None or tid in self._tab_popunder_on:
+                self._tab_last_host.pop(tid, None)
+                self._tab_popunder_on.discard(tid)
+                self._replace_page_script(
+                    page, _SCRIPT_NAME_SCRIPTLETS, "", QWebEngineScript.ScriptWorldId.MainWorld
+                )
+                self._replace_page_script(
+                    page, _SCRIPT_NAME_POPUNDER, "", QWebEngineScript.ScriptWorldId.MainWorld
+                )
+                self._replace_page_script(
+                    page,
+                    _SCRIPT_NAME_COSMETIC,
+                    "",
+                    QWebEngineScript.ScriptWorldId.ApplicationWorld,
+                )
+            return
+
+        plan_sig = (
+            plan.host,
+            plan.generichide,
+            plan.css,
+            plan.scriptlets_js,
+            len(plan.procedural),
+        )
+        # Skip redundant page.scripts() IPC & live JS re-injection on SPA
+        # pushState / hash changes where the active rules did not change.
+        if self._tab_last_plan_sig.get(tid) == plan_sig:
             return
 
         self._tab_last_host[tid] = plan.host
+        self._tab_last_plan_sig[tid] = plan_sig
 
         # 1. Scriptlets in MainWorld at DocumentCreation (main frame only so
         #    subframes run their own host-guarded scriptlets cleanly)
@@ -902,22 +976,26 @@ class UBlockCoordinator(QObject):
         )
 
         # 1b. Detached third-party `<a target="_blank">.click()` popunder guard
-        #     (runs in main frame AND every cross-origin subframe with zero race)
-        self._replace_page_script(
-            page,
-            _SCRIPT_NAME_POPUNDER,
-            _POPUNDER_GUARD_JS,
-            QWebEngineScript.ScriptWorldId.MainWorld,
-            subframes=True,
-        )
+        #     (installed once per tab; identical for all enabled pages)
+        if tid not in self._tab_popunder_on:
+            self._replace_page_script(
+                page,
+                _SCRIPT_NAME_POPUNDER,
+                _POPUNDER_GUARD_JS,
+                QWebEngineScript.ScriptWorldId.MainWorld,
+                subframes=True,
+            )
+            self._tab_popunder_on.add(tid)
 
         # 2. Cosmetic CSS + surveyor + procedural in ApplicationWorld at DocumentCreation
+        with self._lock:
+            blocked_snapshot = list(self._blocked_elements.get(plan.host, ()))
         payload = {
             "enabled": True,
             "generichide": plan.generichide,
             "css": plan.css,
             "procedural": plan.procedural,
-            "blocked": self._blocked_elements.get(plan.host, []),
+            "blocked": blocked_snapshot,
         }
         payload_json = json.dumps(payload, separators=(",", ":"))
         cosmetic_js = self._runtime_template.replace("__INIT_JSON__", payload_json, 1)
@@ -1053,6 +1131,8 @@ class UBlockCoordinator(QObject):
             self._resource_count = resources.register_resources(eng)
         self._extra = extra_filters.ExtraFilterIndex.load(self._extra_cache_path)
         self._plan_cache.clear()
+        self._tab_last_url.clear()
+        self._tab_last_plan_sig.clear()
         for win_id in list(objreg.window_registry):
             try:
                 tb = objreg.get("tabbed-browser", scope="window", window=win_id)

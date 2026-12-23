@@ -9,7 +9,9 @@
 
   const STATE = window.__quteUboState || (window.__quteUboState = {
     sheet: null,
+    genericSheet: null,
     styleEl: null,
+    genericStyleEl: null,
     baseCss: '',
     genericRules: new Set(),
     seenClasses: new Set(),
@@ -45,15 +47,22 @@
     try {
       if (typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in document) {
         const s = new CSSStyleSheet();
-        document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];
+        const gs = new CSSStyleSheet();
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, s, gs];
         STATE.sheet = s;
+        STATE.genericSheet = gs;
         return;
       }
     } catch (_) {}
     const el = document.createElement('style');
     el.setAttribute('data-qute-ubo', '1');
-    (document.head || document.documentElement).appendChild(el);
+    const gel = document.createElement('style');
+    gel.setAttribute('data-qute-ubo-g', '1');
+    const parent = document.head || document.documentElement;
+    parent.appendChild(el);
+    parent.appendChild(gel);
     STATE.styleEl = el;
+    STATE.genericStyleEl = gel;
   }
 
   function renderCss() {
@@ -61,17 +70,41 @@
     if (!STATE.enabled) {
       if (STATE.sheet) STATE.sheet.replaceSync('');
       else if (STATE.styleEl) STATE.styleEl.textContent = '';
+      if (STATE.genericSheet) STATE.genericSheet.replaceSync('');
+      else if (STATE.genericStyleEl) STATE.genericStyleEl.textContent = '';
       return;
     }
-    let css = '[data-qute-ubo-c] { display: none !important; }\n' + STATE.baseCss;
-    if (STATE.genericRules.size > 0) {
-      const sels = Array.from(STATE.genericRules).join(',\n');
-      css += '\n' + sels + ' { display: none !important; }\n';
-    }
+    const base = '[data-qute-ubo-c] { display: none !important; }\n' + STATE.baseCss;
     if (STATE.sheet) {
-      try { STATE.sheet.replaceSync(css); } catch (_) {}
+      try { STATE.sheet.replaceSync(base); } catch (_) {}
     } else if (STATE.styleEl) {
-      STATE.styleEl.textContent = css;
+      STATE.styleEl.textContent = base;
+    }
+    if (STATE.genericRules.size > 0) {
+      const gcss = Array.from(STATE.genericRules).join(',\n') + ' { display: none !important; }\n';
+      if (STATE.genericSheet) {
+        try { STATE.genericSheet.replaceSync(gcss); } catch (_) {}
+      } else if (STATE.genericStyleEl) {
+        STATE.genericStyleEl.textContent = gcss;
+      }
+    }
+  }
+
+  function appendGenericSelectors(newSelectors) {
+    if (!STATE.enabled || !newSelectors.length) return;
+    ensureSheet();
+    if (STATE.genericSheet) {
+      for (let i = 0; i < newSelectors.length; i++) {
+        try {
+          STATE.genericSheet.insertRule(
+            newSelectors[i] + ' { display: none !important; }',
+            STATE.genericSheet.cssRules.length
+          );
+        } catch (_) {}
+      }
+    } else if (STATE.genericStyleEl) {
+      STATE.genericStyleEl.textContent +=
+        '\n' + newSelectors.join(',\n') + ' { display: none !important; }\n';
     }
   }
 
@@ -128,20 +161,24 @@
   // -------------------------------------------------------------------------
   const rIC = window.requestIdleCallback || ((fn) => setTimeout(() => fn({ timeRemaining: () => 8 }), 50));
 
+  const MAX_SEEN_CLASSES = 4000;
+  const MAX_SEEN_IDS = 1500;
+
   function collectNodeTokens(node) {
     if (!node || node.nodeType !== 1) return;
     const id = node.id;
-    if (id && !STATE.seenIds.has(id)) {
+    if (id && STATE.seenIds.size < MAX_SEEN_IDS && !STATE.seenIds.has(id)) {
       STATE.seenIds.add(id);
       STATE.pendingIds.push(id);
     }
     const cl = node.classList;
-    if (cl && cl.length) {
+    if (cl && cl.length && STATE.seenClasses.size < MAX_SEEN_CLASSES) {
       for (let i = 0; i < cl.length; i++) {
         const c = cl[i];
         if (c && !STATE.seenClasses.has(c)) {
           STATE.seenClasses.add(c);
           STATE.pendingClasses.push(c);
+          if (STATE.seenClasses.size >= MAX_SEEN_CLASSES) break;
         }
       }
     }
@@ -155,15 +192,15 @@
     const ids = STATE.pendingIds.splice(0, 500);
     callPython('queryGeneric', [classes, ids, location.href], (matched) => {
       if (!Array.isArray(matched) || !matched.length) return;
-      let added = false;
+      const added = [];
       for (let i = 0; i < matched.length; i++) {
         const s = matched[i];
         if (s && !STATE.genericRules.has(s)) {
           STATE.genericRules.add(s);
-          added = true;
+          added.push(s);
         }
       }
-      if (added) renderCss();
+      if (added.length) appendGenericSelectors(added);
     });
     if (STATE.pendingClasses.length || STATE.pendingIds.length) {
       scheduleSurvey();
@@ -173,33 +210,41 @@
   function scheduleSurvey() {
     if (STATE.surveyTimer !== null) return;
     STATE.surveyTimer = setTimeout(() => {
-      rIC(flushSurvey, { timeout: 500 });
-    }, 200);
+      rIC(flushSurvey, { timeout: 1000 });
+    }, 400);
   }
 
   function startSurveyor() {
     if (STATE.surveyObserver) return;
     const initialScan = () => {
       const all = document.getElementsByTagName('*');
-      const limit = Math.min(all.length, 6000);
+      const limit = Math.min(all.length, 4000);
       for (let i = 0; i < limit; i++) collectNodeTokens(all[i]);
       flushSurvey();
       const root = document.documentElement;
       if (!root) return;
       const obs = new MutationObserver((muts) => {
-        for (let i = 0; i < muts.length; i++) {
+        if (
+          STATE.seenClasses.size >= MAX_SEEN_CLASSES &&
+          STATE.seenIds.size >= MAX_SEEN_IDS
+        ) {
+          stopSurveyor();
+          return;
+        }
+        let budget = 250;
+        for (let i = 0; i < muts.length && budget > 0; i++) {
           const m = muts[i];
-          if (m.type === 'attributes') {
-            collectNodeTokens(m.target);
-          } else if (m.addedNodes && m.addedNodes.length) {
-            for (let j = 0; j < m.addedNodes.length; j++) {
+          if (m.addedNodes && m.addedNodes.length) {
+            for (let j = 0; j < m.addedNodes.length && budget > 0; j++) {
               const n = m.addedNodes[j];
               if (n.nodeType !== 1) continue;
               collectNodeTokens(n);
-              if (n.firstElementChild) {
+              budget--;
+              if (n.firstElementChild && budget > 0) {
                 const kids = n.getElementsByTagName('*');
-                const kLim = Math.min(kids.length, 500);
+                const kLim = Math.min(kids.length, budget);
                 for (let k = 0; k < kLim; k++) collectNodeTokens(kids[k]);
+                budget -= kLim;
               }
             }
           }
@@ -208,11 +253,11 @@
           scheduleSurvey();
         }
       });
+      // Observe childList only (not attributes: class/id), because reactive
+      // SPAs mutate class names on every hover/animation frame.
       obs.observe(root, {
         childList: true,
         subtree: true,
-        attributes: true,
-        attributeFilter: ['class', 'id'],
       });
       STATE.surveyObserver = obs;
     };
@@ -257,6 +302,7 @@
       const ops = rawRules[i];
       if (!Array.isArray(ops) || ops.length < 2 || ops[0][0] !== 'base') continue;
       const base = ops[0][1];
+      if (!base || base === '*' || base === 'html *') continue;
       const steps = [];
       let action = 'hide';
       let styleStr = '';
@@ -334,8 +380,8 @@
   function scheduleProcedural() {
     if (STATE.procTimer !== null) return;
     STATE.procTimer = setTimeout(() => {
-      rIC(runProceduralSweep, { timeout: 400 });
-    }, 150);
+      rIC(runProceduralSweep, { timeout: 600 });
+    }, 350);
   }
 
   function startProcedural() {
@@ -406,7 +452,7 @@
   function flushCollapsible() {
     STATE.collapseTimer = null;
     if (!STATE.enabled || !STATE.collapseQueue.length) return;
-    const batch = STATE.collapseQueue.splice(0, 100);
+    const batch = STATE.collapseQueue.splice(0, 50);
     const items = [];
     const seen = new Set();
     for (let i = 0; i < batch.length; i++) {
@@ -429,7 +475,7 @@
 
   function scheduleCollapse() {
     if (STATE.collapseTimer !== null) return;
-    STATE.collapseTimer = setTimeout(flushCollapsible, 40);
+    STATE.collapseTimer = setTimeout(flushCollapsible, 150);
   }
 
   function startCollapser() {
@@ -468,13 +514,12 @@
           for (let j = 0; j < added.length; j++) {
             const n = added[j];
             if (n.nodeType !== 1) continue;
+            // Only proactively check newly inserted iframes; blocked imgs /
+            // media fire the capture-phase 'error' listener above.
             if (n.localName === 'iframe') {
               srcObs.observe(n, { attributes: true, attributeFilter: ['src'] });
               queueCollapsible(n, false);
-            } else if (n.localName in TAG_TO_TYPE) {
-              queueCollapsible(n, false);
-            }
-            if (n.firstElementChild) {
+            } else if (n.firstElementChild) {
               const kids = n.getElementsByTagName('iframe');
               for (let k = 0; k < kids.length; k++) {
                 srcObs.observe(kids[k], { attributes: true, attributeFilter: ['src'] });
