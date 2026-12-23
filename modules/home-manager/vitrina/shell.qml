@@ -5705,7 +5705,7 @@ ShellRoot {
                                                             width: 22
                                                             horizontalAlignment: Text.AlignHCenter
                                                             anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\uf53f"
+                                                            text: "\ue22b"
                                                             font.family: "Maple Mono NF"
                                                             font.pixelSize: 17
                                                             color: appTileHover.containsMouse ? Colors.accent : Colors.muted
