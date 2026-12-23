@@ -4,6 +4,12 @@ User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first. Each entry starts with a `## YYYY-MM-DD — <title>`
 heading; `frogix-changelog` uses those headings to track what you have read.
 
+## 2026-12-23 — Vitrina Appearance tile icon fix
+
+- Fixed the Appearance tile icon in Vitrina's control center, replacing the
+  missing `U+F53F` glyph with `U+E22B` (`nf-fae-palette_color`) supported by
+  `Maple Mono NF`.
+
 ## 2026-12-23 — Active media player tracking
 
 - Vitrina's hover mini-player, top-bar art, and middle-click now follow the
