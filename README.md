@@ -6,9 +6,6 @@ A modular NixOS flake: shared modules in `modules/`, machines in `hosts/`, every
 configured through the `frogix.*` option tree. One line turns the whole suite on, every
 piece can be tuned or switched off individually.
 
-> [!NOTE]
-> The pictures below are way out of date.
-
 #### Features
 
 - NixOS 26.11 (unstable) on flakes
@@ -18,9 +15,10 @@ piece can be tuned or switched off individually.
 - Steam/gaming stack, music production stack, RomM game library
 - Declarative secrets via sops-nix
 
+![dynamic pywal themes](images/themes.gif)
 ![desktop](images/image1.png)
-![desktop again](images/image2.png)
-![neovim](images/image3.png)
+![qutebrowser and modules](images/image2.png)
+![doom emacs](images/image3.png)
 
 #### Quick start
 
