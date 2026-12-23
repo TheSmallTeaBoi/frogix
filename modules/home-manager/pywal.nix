@@ -658,136 +658,98 @@ in
         #css
         ''
           /* ═══════════════════════════════════════════════════════════════
-             vitrina-material — a discord theme
-             material shapes (flat cards, soft washes, one radius scale)
-             + vitrina identity (pywal surfaces, color1 accent, ALLCAPS
-             accent usernames, Cantarell, nerd glyphs via fallback).
+             vitrina-midnight — pywal-colored Discord theme
              layout scaffolding: refact0r/midnight (design-token mapping).
+             - variables on both :root and body so midnight's own body defaults
+               and @container style() queries actually pick them up.
+             - zero [class*="..."] wildcard selectors (expensive on Discord's
+               virtualized DOM) and --animations: off to avoid hover reflows.
+             - text/surface ramps derived from {foreground}/{background} via
+               color-mix so dark and light modes both stay readable.
              ═══════════════════════════════════════════════════════════════ */
           @import url('https://refact0r.github.io/midnight-discord/build/midnight.css');
 
           :root {
               --colors: on;
+              --panel-backdrop-filter: none;
 
-              /* proportional face; code + nerd glyphs keep the mono */
-              --font: 'Cantarell';
-              --code-font: 'Maple Mono NF';
+              /* text hierarchy: guaranteed contrast against {background} in both modes */
+              --text-0: {background}; /* text on accent buttons/badges */
+              --text-1: {foreground}; /* bright / active text */
+              --text-2: {foreground}; /* headings and important text */
+              --text-3: color-mix(in srgb, {foreground} 90%, {background}); /* body text */
+              --text-4: color-mix(in srgb, {foreground} 65%, {background}); /* icons & inactive channels */
+              --text-5: color-mix(in srgb, {foreground} 48%, {background}); /* muted & timestamps */
+              --text-link: var(--accent-1);
 
-              /* text */
-              --text-0: {background};
-              --text-1: {foreground};
-              --text-2: {foreground};
-              --text-3: {foreground};
-              --text-4: {foreground};
-              --text-5: {foreground};
-              --text-link: var(--vt-accent);
-
-              /* surfaces — one base, two raised steps, all opaque */
-              --bg-1: {background};
-              --bg-2: color-mix(in srgb, {color8} 10%, {background});
-              --bg-3: color-mix(in srgb, {color8} 18%, {background});
+              /* surfaces: midnight's elevation scale (bg-4 lowest -> bg-1 highest) */
               --bg-4: {background};
-              --hover: {color8}1a;
-              --active: {color8}33;
-              --active-2: {color8}4d;
-              --message-hover: {color8}14;
+              --bg-3: color-mix(in srgb, {foreground} 4%, {background});
+              --bg-2: color-mix(in srgb, {foreground} 8%, {background});
+              --bg-1: color-mix(in srgb, {foreground} 13%, {background});
+              --hover: color-mix(in srgb, {foreground} 7%, transparent);
+              --active: color-mix(in srgb, {foreground} 13%, transparent);
+              --active-2: color-mix(in srgb, {foreground} 20%, transparent);
+              --message-hover: color-mix(in srgb, {foreground} 4%, transparent);
 
-              /* one accent: color1, like every other vitrina surface */
-              --vt-accent: {color1};
-              --vt-accent-wash: {color1}26;
-              --vt-accent-soft: {color1}45;
-              --accent-1: {color1};
+              /* accent: color1, slightly lifted toward fg for readable links/text */
+              --accent-1: color-mix(in srgb, {color1} 85%, {foreground});
               --accent-2: {color1};
               --accent-3: {color1};
-              --accent-4: {color2};
-              --accent-5: {color2};
+              --accent-4: color-mix(in srgb, {color1} 85%, {foreground});
+              --accent-5: color-mix(in srgb, {color1} 75%, {background});
               --accent-new: {color1};
-              --mention: linear-gradient(to right, {color1}26 40%, transparent);
-              --mention-hover: linear-gradient(to right, {color1}1a 40%, transparent);
-              --reply: linear-gradient(to right, {color1}26 40%, transparent);
-              --reply-hover: linear-gradient(to right, {color1}1a 40%, transparent);
+              --mention: linear-gradient(to right, {color1}24 40%, transparent);
+              --mention-hover: linear-gradient(to right, {color1}36 40%, transparent);
+              --reply: linear-gradient(to right, color-mix(in srgb, {foreground} 10%, transparent) 40%, transparent);
+              --reply-hover: linear-gradient(to right, color-mix(in srgb, {foreground} 16%, transparent) 40%, transparent);
 
               /* status */
-              --online: {color6};
+              --online: {color2};
               --dnd: {color1};
-              --idle: {color5};
-              --streaming: {color3};
-              --offline: {color7};
+              --idle: {color3};
+              --streaming: {color5};
+              --offline: var(--text-4);
 
-              /* borders: hairlines, like the island */
-              --border-light: var(--hover);
-              --border: var(--active);
-              --border-hover: var(--active);
-              --button-border: {color8}1a;
+              /* hairline borders */
+              --border-light: color-mix(in srgb, {foreground} 8%, transparent);
+              --border: color-mix(in srgb, {foreground} 14%, transparent);
+              --border-hover: color-mix(in srgb, {color1} 45%, transparent);
+              --button-border: color-mix(in srgb, {foreground} 10%, transparent);
 
-              /* semantic ramps stay semantic */
-              --red-1: {color9};   --red-2: {color1};   --red-3: {color1};   --red-4: {color1};   --red-5: {color1};
+              /* semantic ramps */
+              --red-1: {color9};    --red-2: {color1};   --red-3: {color1};   --red-4: {color1};   --red-5: {color1};
               --green-1: {color10}; --green-2: {color2}; --green-3: {color2}; --green-4: {color2}; --green-5: {color2};
-              --blue-1: {color12};  --blue-2: {color1};  --blue-3: {color1};  --blue-4: {color1};  --blue-5: {color1};
+              --blue-1: {color12};  --blue-2: {color4};  --blue-3: {color4};  --blue-4: {color4};  --blue-5: {color4};
               --yellow-1: {color11}; --yellow-2: {color3}; --yellow-3: {color3}; --yellow-4: {color3}; --yellow-5: {color3};
               --purple-1: {color13}; --purple-2: {color5}; --purple-3: {color5}; --purple-4: {color5}; --purple-5: {color5};
+          }
 
-              /* ── material: one radius scale, flat elevation, tighter gaps ── */
-              --radius-sm: 8px;
-              --radius-md: 12px;
-              --radius-lg: 16px;
+          /* midnight declares layout/animation/font tokens on body, so override them here */
+          body {
+              --font: 'Cantarell';
+              --code-font: 'Maple Mono NF';
+              --animations: off;
+              --panel-blur: off;
+              --border-hover-transition: 0s;
               --gap: 10px;
               --border-thickness: 1px;
               --divider-thickness: 3px;
+              --radius-sm: 8px;
+              --radius-md: 12px;
+              --radius-lg: 16px;
               --elevation-low: none;
               --elevation-medium: none;
               --elevation-high: none;
-              --panel-backdrop-filter: none;
           }
 
-          /* ── panels as flat cards: hairline border, no shadows ── */
-          [class*="guilds_"],
-          [class*="sidebarList_"],
-          [class*="panels_"],
-          [class*="chatContent_"],
-          [class*="membersWrap_"],
-          [class*="subtitleContainer_"],
-          [class*="searchResultsWrap_"],
-          [class*="peopleColumn_"],
-          [class*="nowPlayingColumn_"] {
-              border: var(--border-thickness) solid var(--border) !important;
-          }
-
-          /* the app canvas behind the cards */
-          [class*="bg_"] {
-              background: var(--bg-1) !important;
-          }
-
-          /* ── material states: soft accent washes, never solid fills ── */
-          [class*="modeSelected"],
-          [class*="modeSelected"]:hover {
-              background: var(--vt-accent-wash) !important;
-          }
-
-          [class*="modeConnected"],
-          [class*="modeUnread"] {
-              background: var(--active) !important;
-          }
-
-          /* mention pill: wash, not solid */
-          [class*="mentioned"] {
-              background: var(--vt-accent-wash) !important;
-          }
-          [class*="mentioned"]:before {
-              background: var(--vt-accent) !important;
-          }
-
-          /* ── embeds + code: quiet flat cards ── */
-          [class*="embedFull"] {
-              background: var(--bg-2) !important;
-              border: 1px solid var(--border) !important;
-              border-radius: var(--radius-sm) !important;
-          }
-
-          .markup code,
-          [class*="markup"] code {
-              background: var(--bg-3) !important;
-              border-radius: 6px !important;
+          /* ── compact mode: Cantarell is slightly wider than gg sans, so
+             "12:15 AM" wraps inside Discord's fixed timestamp gutter ── */
+          [class*="compact_"] [class*="timestamp_"] {
+              white-space: nowrap;
+              font-size: 0.625rem;
+              letter-spacing: -0.02em;
+              font-variant-numeric: tabular-nums;
           }
 
           /* ── scrollbars: 4px, rounded, quiet ── */
@@ -803,102 +765,54 @@ in
               background: transparent;
           }
 
-          /* ── tooltips: small flat cards ── */
-          [class*="tooltip"] {
-              background: var(--bg-3) !important;
-              border: 1px solid var(--border);
-              border-radius: var(--radius-sm) !important;
-              box-shadow: none !important;
-          }
-
-          /* ── inputs: soft surface, accent focus ring ── */
-          [class*="searchBar"],
-          [class*="attachWrapper"],
-          [class*="channelTextArea"] {
-              border-radius: var(--radius-md) !important;
-          }
-
-          /* ── vitrina: ALLCAPS accent usernames and detail headers ── */
-          [class*="username"],
-          [class*="nickname"],
-          [class*="nameTag"] span {
-              text-transform: uppercase !important;
-              color: var(--vt-accent) !important;
-              font-weight: 600;
-          }
-
-          [class*="membersGroup"],
-          [class*="timestamp"] {
-              text-transform: uppercase;
-              color: var(--vt-accent) !important;
-              letter-spacing: 0.03em;
-          }
-
-          /* channel categories: caps + muted, like the island headers */
-          [class*="containerDefault"] [class*="name_"] {
-              text-transform: uppercase;
-              letter-spacing: 0.04em;
-          }
-
           /* ── portrait-friendly: the channel / DM list collapses to a rail and
-             OVERLAPS the chat when open — the chat never reflows. exact classes
+             overlaps the chat when hovered — zero layout reflow. exact classes
              from midnight's build-pinned selectors ── */
-
-          /* the group is overflow:hidden and only as wide as the collapsed rail
-             (guilds + 14px), so it CLIPS the expanded list at its edge — the list
-             was expanding all along, just invisible. unclip + lift above the chat */
           .sidebar_pog62O {
               overflow: visible !important;
               position: relative;
-              /* above the chat (z-auto), BELOW discord's modal/lightbox layer
-                 (z 1002) — 9999 here put the rail over the image lightbox */
+              /* above the chat, below Discord's modal/lightbox layer (z 1002) */
               z-index: 100;
           }
 
           .sidebarList_pog62O {
               position: relative;
               z-index: 10;
-              /* static geometry: layout never changes, the reveal is clip-only
-                 (compositor) — animating width reflows the virtualized channel
-                 tree every frame and stutters */
-              width: min(50vw, 480px) !important;
+              width: min(50vw, 360px) !important;
               min-width: 14px !important;
-              margin-right: calc(14px - min(50vw, 480px)) !important;
+              margin-right: calc(14px - min(50vw, 360px)) !important;
               overflow: hidden !important;
-              border-left: 2px solid var(--vt-accent-soft) !important;
+              border-left: 2px solid color-mix(in srgb, {color1} 35%, transparent) !important;
               clip-path: inset(0 calc(100% - 14px) 0 0);
-              transition: clip-path 0.18s ease;
+              will-change: clip-path;
+              transition: clip-path 0.12s ease-out;
           }
 
-          /* the real resize bar is sidebarResizeHandle_pog62O and it sits ON the
-             rail's right edge, stealing the hover — let the rail take it back */
           .sidebarResizeHandle_pog62O {
               pointer-events: none !important;
           }
 
-          /* open on any part of the sidebar group: guilds, the gutter between
-             panels, the rail — the group box covers them all */
-          .sidebar_pog62O:hover .sidebarList_pog62O {
+          .sidebar_pog62O:hover .sidebarList_pog62O,
+          .sidebar_pog62O:focus-within .sidebarList_pog62O {
               clip-path: inset(0 0 0 0);
           }
 
-          /* the user panel (pfp + mute/deafen/settings) is a SIBLING of the list
-             and its icon row is wider than the collapsed rail. hidden completely
-             when closed (visibility beats the !important card border shorthand),
-             grows back in lockstep with the list on hover */
+          /* compositor-only reveal for the user panel (never animate max-height) */
           .panels_pog62O {
-              overflow: hidden !important;
-              max-height: 0 !important;
+              z-index: 11;
+              width: calc(min(50vw, 360px) + 78px) !important;
+              opacity: 0;
               visibility: hidden;
-              /* static geometry, same as the list — only height animates */
-              width: calc(min(50vw, 480px) + 78px) !important;
-              margin-right: calc(14px - min(50vw, 480px)) !important;
-              transition: max-height 0.18s ease;
+              pointer-events: none;
+              will-change: opacity;
+              transition: opacity 0.12s ease-out;
           }
 
-          .sidebar_pog62O:hover .panels_pog62O {
+          .sidebar_pog62O:hover .panels_pog62O,
+          .sidebar_pog62O:focus-within .panels_pog62O {
+              opacity: 1;
               visibility: visible;
-              max-height: 200px !important;
+              pointer-events: auto;
           }
         '';
       # qt5ct / qt6ct palette (fusion style + custom colors).

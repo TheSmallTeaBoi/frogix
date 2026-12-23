@@ -26,6 +26,7 @@ let
   # standalone evals working); jerrito is a plain nixos program.
   doomEmacsEnabled = config.home-manager.users.${user}.frogix.emacs.enable or false;
   jerritoEnabled = config.programs.jerrito.enable or false;
+  bailianCliEnabled = config.frogix."bailian-cli".enable or false;
 in
 {
   options.frogix.impermanence = {
@@ -214,6 +215,9 @@ in
           # undo-fu sessions. Regenerable, but not free, and a tmpfs root throws
           # it away every boot.
           lib.optional doomEmacsEnabled ".cache/doom"
+          # Model Studio CLI OAuth session + config: losing this logs the
+          # token-plan quota meter out of `bl` on every reboot.
+          ++ lib.optional bailianCliEnabled ".bailian"
           # jerrito downloads a 1.5 GB GGUF into <cache>/models; only the model
           # store is persisted. server.json/server.lock record a pid from the
           # previous boot, and a persisted lock makes the next start wait 240 s

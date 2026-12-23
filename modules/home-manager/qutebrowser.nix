@@ -26,10 +26,24 @@ let
   };
 in
 {
-  options.frogix.qutebrowser.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "qutebrowser with the pywal rice: pywalQute colors, ricecdp live light/dark, containers, sponsorblock";
+  options.frogix.qutebrowser = {
+    enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "qutebrowser with the pywal rice: pywalQute colors, ricecdp live light/dark, containers, sponsorblock, and qute-ublock";
+    };
+
+    ublock.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = cfg.enable;
+      description = ''
+        uBlock Origin-like engine layered on top of qutebrowser's native Rust
+        Brave adblocker: $redirect surrogates, per-URL DocumentCreation cosmetic
+        CSS + native :has() + ##+js() scriptlets, incremental QWebChannel/Rust
+        generic cosmetic filtering (skipped when generichide is active),
+        budgeted procedural filters, and :ublock-{status,toggle,cosmetic-toggle,zap,reload}.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -39,6 +53,10 @@ in
     # docstring; needs QTWEBENGINE_REMOTE_DEBUGGING, set on the niri spawn line)
     xdg.configFile."qutebrowser/ricecdp.py".source = ./qute-rice/ricecdp.py;
     xdg.configFile."qutebrowser/greasemonkey/sponsorblock.js".source = sponsorblock;
+    xdg.configFile."qutebrowser/qute_ublock" = lib.mkIf cfg.ublock.enable {
+      source = ./qute-ublock;
+      recursive = true;
+    };
 
     xdg.dataFile = {
       "qutebrowser/userscripts/container-open" = {
@@ -89,10 +107,10 @@ in
           pdfjs = true;
           persistent_storage = true;
 
-          # native adblocking only (qutebrowser's Brave ABP engine + hosts
-          # files). this replaced the custom qute-adblock userscript engine:
-          # its hand-rolled full-document reflow sweeps pinned the main thread
-          # on large SPAs (reddit, ddg search), so it was removed entirely.
+          # native Rust Brave adblocker (+ hosts files), extended by
+          # qute_ublock (see frogix.qutebrowser.ublock) for $redirect
+          # surrogates, cosmetic CSS, scriptlets, and incremental generic
+          # filtering without full-document reflow sweeps.
           blocking = {
             method = lib.mkDefault "both";
             adblock.lists = lib.mkDefault [
@@ -138,6 +156,7 @@ in
           # "Toggle"
           " tr" = "spawn --userscript readability";
           " td" = "config-cycle colors.webpage.darkmode.enabled true false";
+          " tu" = "ublock-panel";
 
           # Tabs
           " 1" = "tab-focus 1";
@@ -244,6 +263,12 @@ in
           config.set('colors.webpage.darkmode.enabled', rice_mode == 'dark', 'qute://*')
           config.set('colors.webpage.darkmode.enabled', rice_mode == 'dark',
                      'www.w3schools.com')
+        ''
+        + lib.optionalString cfg.ublock.enable ''
+
+          # uBlock Origin-like engine layered on top of braveadblock's Rust Engine
+          import qute_ublock
+          qute_ublock.apply()
         ''
         + lib.optionalString config.frogix.pywal.enable ''
 

@@ -1,4 +1,5 @@
 {
+  inputs,
   lib,
   pkgs,
   ...
@@ -90,6 +91,7 @@
     };
 
     pi.enable = true;
+    "bailian-cli".enable = true;
     "computer-use-linux".enable = true;
 
     services = {
@@ -236,17 +238,21 @@
 
   programs.jerrito.enable = true;
 
-  # herdr desktop GUI + its core daemon backend, and the Antigravity CLI —
-  # all from nixpkgs
+  # herdr desktop GUI + its core daemon backend (nixpkgs), and the
+  # Antigravity CLI from llm-agents.nix, which tracks releases daily
   environment.systemPackages = [
     pkgs.herdr-desktop
     pkgs.herdr
     pkgs.herdr-core
-    pkgs.antigravity-cli
+    inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.antigravity-cli
   ];
+  environment.sessionVariables.AGY_CLI_AUTO_COMPACT_OVERRIDE = "300k";
 
   home-manager.users.theo = {
     frogix.home.stateVersion = "23.11";
+
+    # freebuff CLI (FHS-wrapped; upstream freebuff is not in nixpkgs)
+    home.packages = [ inputs.freebuff.packages.${pkgs.stdenv.hostPlatform.system}.default ];
     frogix.screens = {
       main = "DP-4";
       left = "HDMI-A-1";

@@ -116,9 +116,16 @@ in
         inputs.nix-alien.packages.${pkgs.stdenv.hostPlatform.system}.nix-alien
 
         devenv
-        claude-code
+        # from llm-agents.nix: nixpkgs lags new Claude Code releases (and the
+        # models they unlock) by days to weeks
+        inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code
         gnome-keyring
         sops
+      ];
+      # prebuilt llm-agents.nix outputs (claude-code above)
+      nix.settings.extra-substituters = [ "https://cache.numtide.com" ];
+      nix.settings.extra-trusted-public-keys = [
+        "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
       ];
     })
 

@@ -64,8 +64,21 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # claude-code, antigravity-cli, … updated daily by numtide CI. nixpkgs is
+    # deliberately not followed: cache.numtide.com only hits when the nixpkgs
+    # revision matches theirs (their README, "Binary Cache").
+    llm-agents.url = "github:numtide/llm-agents.nix";
+
     helper = {
       url = "github:TheSmallTeaBoi/helper";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # freebuff CLI, wrapped in an FHS env by an external flake. not a module:
+    # ratholomew installs its package from the host config
+    # (modules/system/packages.nix stays upstream-only).
+    freebuff = {
+      url = "github:767mmy5p/freebuff-flake";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 

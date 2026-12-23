@@ -315,7 +315,32 @@ false
 
 
 
+## frogix.bailian-cli.enable
+
+install the official Alibaba Cloud Model Studio CLI (` bl `) from its
+published npm tarball (not in nixpkgs). used by the herdr token-plan
+quota meter (` bl usage token-plan `). impermanence persists ~/.bailian
+when enabled so the OAuth login survives reboots
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
 ## frogix.boot.enable
+
+
 
 frogix boot: latest kernel, ntsync, quiet splash, systemd-boot, memlock ulimit and performance governor
 
@@ -405,7 +430,7 @@ list of package
 
 ```nix
 [
-  <derivation noto-fonts-2026.11.01>
+  <derivation noto-fonts-2026.12.01>
   <derivation noto-fonts-color-emoji-2.051>
 ]
 ```
@@ -1443,7 +1468,8 @@ attribute set of string
 
 ```nix
 {
-  PI_BG_HANDOFF_CONFIG = "/nix/store/nqclsqizvsazd9wc6i6mr7ci65hkixqs-pi-bg-handoff.json";
+  PI_BG_HANDOFF_CONFIG = "/nix/store/31ammy1l85skr2h8wjl99a285gdav9fc-pi-bg-handoff.json";
+  PI_SKIP_VERSION_CHECK = "1";
 }
 ```
 
@@ -1483,14 +1509,30 @@ null or string
 
 
 shared extensions passed to pi via --extension on every invocation.
-the bundled default registers the surplus intelligence provider with
-live catalog discovery — refreshModels pulls /v1/models so new
-marketplace models and price changes need no repo edits; the
-fallback inside covers offline starts for glm-5.3-flash. pricing is
-key-scoped: the calling key’s provider allow/deny list and trust
-preference (read via /v1/keys by secret prefix) filter the live
-/api/markets order book, so /model shows what this key can actually
-pay, and /models-by-price ranks models by blended 9:1 in:out $/1M
+the bundled defaults register the surplus intelligence provider with
+live catalog discovery — refreshModels pulls /models so new marketplace
+models or price changes need no repo edits; the fallback inside covers
+offline starts for glm-5.3-flash — wire the default-model picker,
+whose /default-model command saves the startup model in
+~/.pi/agent/default-model.json so it is not overwritten by the
+Nix-managed settings.json on the next launch, add /autocompact for a
+percentage or token-count auto-compaction threshold, carry bg-notify
+so completed background tasks are injected mid-run as they finish
+without notifying for tasks the agent already read, replace the
+footer with the compact branch/BG/auto layout, keep the full chat
+transcript visible across compaction, render background
+task wakes/notifications in the pi-polish row style, keep Herdr’s
+OSC 7501 status at ` working ` during host-side waits instead of letting
+a yielding turn settle as done/idle, and run the lean local automode
+guardrail whose single System One decision-model call sees the policy
+prompt, last user prompt, bounded recent conversation, capped
+AGENTS.md, working directory and tool call. the Token
+Plan provider itself is pi’s
+built-in qwen-token-plan. pricing is key-scoped: the
+calling key’s provider allow/deny list and trust preference (read via
+/v1/keys by secret prefix) filter the live /api/markets order book, so
+/model shows what this key can actually pay, and /models-by-price ranks
+models by blended 9:1 in:out $/1M
 
 
 
@@ -1502,7 +1544,15 @@ list of (absolute path or string)
 *Default:*
 
 ```nix
-[ ./pi/surplus-provider.ts ]
+[
+        ./pi/surplus-provider.ts
+        ./pi/default-model.ts
+        ./pi/autocompact.ts
+        ./pi/bg-notify.ts
+        ./pi/ui.ts
+        ./pi/herdr-ask-user-blocked.ts
+        ./pi/automode.ts
+      ]
 ```
 
 
@@ -1668,21 +1718,30 @@ attribute set of string
 
 shared contents of pi’s settings.json, recursively merged into
 ~/.pi/agent/settings.json on each invocation. defaults to starting
-every machine on the surplus intelligence provider
-(api.surplusintelligence.ai) with glm-5.3-flash — the provider is
-registered by the bundled frogix.pi.extensions entry, which also
-discovers its live catalog, and its key arrives through
-frogix.pi.envFile
+every machine on pi’s built-in qwen-token-plan provider with
+deepseek-v4.1-flash-1214 — the provider ships its own live catalog
+discovery and upstream thinking levels, with its key read from
+frogix.pi.envFile as QWEN_TOKEN_PLAN_TEAM_API_KEY. the surplus
+intelligence provider remains registered and selectable, with live
+catalog discovery and its key also from frogix.pi.envFile
 
 the subagents.* defaults keep pi-subagents’ children on the current
-session’s model and load the same surplus provider extension inside
-background children, which otherwise start without the parent’s
-–extension flags and cannot resolve a surplus model at all
+session’s model and attach the surplus provider inside background
+children, which otherwise start without the parent’s --extension flags
+and cannot resolve a surplus model at all
 
 the merge is deep but the store side wins, so any key listed here is
 the value every launch gets, whatever a package or /setting wrote
 into ~/.pi/agent/settings.json is undone on the next start — edit it here
-instead. keys this set leaves alone are user-owned and do persist
+instead. keys this set leaves alone are user-owned and do persist.
+the bundled default-model extension keeps a chosen default model in
+~/.pi/agent/default-model.json and applies it on fresh sessions, so
+/default-model (or saving a selection in /model with Ctrl+S) survives
+the store merge without a rebuild. autocompact.ts likewise stores the
+auto-compaction threshold in ~/.pi/agent/autocompact.json and maps it
+to the active model’s context window, and bg-notify.ts steers completed
+background-task notifications into the active run as they finish while
+skipping tasks the agent already read
 
 
 
@@ -1695,8 +1754,8 @@ attribute set
 
 ```nix
 {
-  defaultModel = "deepseek-v4.1-flash";
-  defaultProvider = "surplus";
+  defaultModel = "deepseek-v4.1-flash-1214";
+  defaultProvider = "qwen-token-plan";
   packages = [
     "npm:pi-subagents"
     "npm:@getpipher/vision"
@@ -1704,14 +1763,16 @@ attribute set
     "npm:pi-bg-handoff"
     "npm:pi-openui"
     "npm:@juicesharp/rpiv-ask-user-question"
-    "npm:@aliou/pi-guardrails"
+    "npm:pi-polish"
     "npm:@shelken/pi-co-authored-by"
     "npm:pi-goal-x"
   ];
+  quietStartup = true;
   subagents = {
     defaultModel = "inherit";
     defaultSubagentOnlyExtensions = [
       "/nix/store/v4x4c8g24k945pp5n5809i423vi3i93w-surplus-provider.ts"
+      "/nix/store/yh2z4g6a7fr7zfvqg2lnkypq3slbf60b-bg-notify.ts"
     ];
   };
   theme = "system";
@@ -2346,8 +2407,6 @@ string
 
 ## frogix.user
 
-
-
 the primary user the frogix modules configure (no default: set it in your host)
 
 
@@ -2359,6 +2418,8 @@ string
 
 
 ## frogix.users.enable
+
+
 
 define the frogix.user account (password is set with passwd unless hashedPasswordSecret / hashedPasswordFile is configured)
 
@@ -3110,7 +3171,33 @@ string
 
 
 
-qutebrowser with the pywal rice: pywalQute colors, ricecdp live light/dark, containers, sponsorblock
+qutebrowser with the pywal rice: pywalQute colors, ricecdp live light/dark, containers, sponsorblock, and qute-ublock
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
+## frogix.qutebrowser.ublock.enable
+
+
+
+uBlock Origin-like engine layered on top of qutebrowser’s native Rust
+Brave adblocker: $redirect surrogates, per-URL DocumentCreation cosmetic
+CSS + native :has() + ##+js() scriptlets, incremental QWebChannel/Rust
+generic cosmetic filtering (skipped when generichide is active),
+budgeted procedural filters, and :ublock-{status,toggle,cosmetic-toggle,zap,reload}.
 
 
 

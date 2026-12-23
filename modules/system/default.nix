@@ -1,6 +1,7 @@
 {
   imports = [
     ./core.nix
+    ./bailian-cli.nix
     ./computer-use-linux.nix
     ./gaming.nix
     ./nix-settings.nix

@@ -14,10 +14,15 @@ let
   # read-only store file is enough — no need to plant anything in ~/.pi/agent.
   # windowSeconds is the foreground probe: a bash call still running after this
   # long is handed off to a background task instead of being killed. the other
-  # timeout (taskTimeoutSeconds, default 4h) stays untouched.
+  # timeout (taskTimeoutSeconds, default 4h) stays untouched. policy=silent
+  # suppresses the manager's own completion notifications for handed-off tasks;
+  # bg-notify.ts steers notifications into the active run as agent-launched
+  # tasks finish and skips any task the agent already read. human /bg tasks
+  # still notify without triggering a turn (hardcoded in the manager).
   bgHandoffConfig = pkgs.writeText "pi-bg-handoff.json" (
     builtins.toJSON {
       windowSeconds = 60;
+      policy = "silent";
     }
   );
 
@@ -138,14 +143,17 @@ in
     settings = lib.mkOption {
       type = lib.types.attrs;
       default = {
-        defaultProvider = "surplus";
-        defaultModel = "deepseek-v4.1-flash";
+        defaultProvider = "qwen-token-plan";
+        defaultModel = "deepseek-v4.1-flash-1214";
         # `system` samples the live terminal palette: kitty's palette itself
         # comes from pywal's colors-kitty.conf template, so the TUI still
         # tracks the wallpaper through the terminal. the dedicated pywal theme
         # file (wal template + ~/.pi/agent/themes symlink) is gone — one color
         # pipeline (kitty's) instead of two that could disagree.
         theme = "system";
+        # hide pi's built-in startup splash/header (logo, version, key hints,
+        # model scope and loaded-resource listing) completely.
+        quietStartup = true;
         # pi packages (extensions/skills/etc as one unit). web search and
         # page fetch are NOT a package here: they come from the ransack MCP
         # server in frogix.pi.mcp, so there is one web toolchain to key and
@@ -176,19 +184,10 @@ in
           # external-editor answer) the model can put to the user instead of
           # guessing on underspecified requests
           "npm:@juicesharp/rpiv-ask-user-question"
-          # guardrails: .env/secret-file policies, out-of-workspace path access
-          # and dangerous-command confirmation, as four extensions (guardrails,
-          # path-access, permission-gate, herdr). registers no tools — only
-          # tool_call hooks and guardrails:* commands, so it cannot collide with
-          # the tool names above. the wrapper merges only settings.json/mcp.json
-          # into the agent dir, so its state file
-          # (~/.pi/agent/extensions/guardrails.json, written by
-          # /guardrails:settings) stays user-owned: configure once with
-          # /guardrails:onboarding. defaults keep pathAccess off; note that
-          # in a headless run (pi -p, subagents) permission-gate BLOCKS
-          # dangerous commands instead of prompting — allow-list those with
-          # /guardrails:settings if scripted runs need them
-          "npm:@aliou/pi-guardrails"
+          # pi-polish: Claude Code-style output — folds runs of tool calls into
+          # one summary line, renders edit/write diffs with syntax highlighting,
+          # adds turn/status chrome and tidier markdown tables/headings
+          "npm:pi-polish"
           # pi-co-authored-by: appends Co-Authored-By / Generated-By trailers
           # to git commits the agent runs, without touching the repo — it
           # intercepts the bash tool call and injects core.hooksPath at the
@@ -223,38 +222,53 @@ in
         # on the fallback, so a later global default cannot pin children to a
         # model the parent is not running.
         #
-        # the second entry is what makes fan-out work at all: the surplus
-        # provider below reaches the parent only as a CLI --extension, and the
-        # detached runner behind background/async children starts with
-        # --no-extensions, so a child resolves "surplus/<model>" as "Model not
-        # found" and every async or parallel launch fails before its first turn.
-        # defaultSubagentOnlyExtensions adds the provider to children while
+        # the surplus provider and bg-notify reach the parent only as CLI
+        # --extension files, and the detached runner behind background/async
+        # children starts with --no-extensions, so a child cannot resolve
+        # "surplus/<model>" and every async or parallel launch fails before its
+        # first turn. bg-notify must also travel with children so silent
+        # background-task launches still wake them unless already read; the
+        # built-in qwen-token-plan provider is always present in children, so
+        # those are the only extensions needed here.
+        # defaultSubagentOnlyExtensions adds the extensions to children while
         # leaving ambient extension discovery intact; defaultExtensions would be
-        # a plain allowlist for children and silently drop the rest (guardrails,
-        # vision, co-authored-by) from them.
+        # a plain allowlist for children and silently drop the rest (vision,
+        # co-authored-by, automode) from them.
         subagents = {
           defaultModel = "inherit";
-          defaultSubagentOnlyExtensions = [ "${./pi/surplus-provider.ts}" ];
+          defaultSubagentOnlyExtensions = [
+            "${./pi/surplus-provider.ts}"
+            "${./pi/bg-notify.ts}"
+          ];
         };
       };
       description = ''
         shared contents of pi's settings.json, recursively merged into
         ~/.pi/agent/settings.json on each invocation. defaults to starting
-        every machine on the surplus intelligence provider
-        (api.surplusintelligence.ai) with glm-5.3-flash — the provider is
-        registered by the bundled frogix.pi.extensions entry, which also
-        discovers its live catalog, and its key arrives through
-        frogix.pi.envFile
+        every machine on pi's built-in qwen-token-plan provider with
+        deepseek-v4.1-flash-1214 — the provider ships its own live catalog
+        discovery and upstream thinking levels, with its key read from
+        frogix.pi.envFile as QWEN_TOKEN_PLAN_TEAM_API_KEY. the surplus
+        intelligence provider remains registered and selectable, with live
+        catalog discovery and its key also from frogix.pi.envFile
 
         the subagents.* defaults keep pi-subagents' children on the current
-        session's model and load the same surplus provider extension inside
-        background children, which otherwise start without the parent's
-        --extension flags and cannot resolve a surplus model at all
+        session's model and attach the surplus provider inside background
+        children, which otherwise start without the parent's --extension flags
+        and cannot resolve a surplus model at all
 
         the merge is deep but the store side wins, so any key listed here is
         the value every launch gets, whatever a package or /setting wrote
         into ~/.pi/agent/settings.json is undone on the next start — edit it here
-        instead. keys this set leaves alone are user-owned and do persist
+        instead. keys this set leaves alone are user-owned and do persist.
+        the bundled default-model extension keeps a chosen default model in
+        ~/.pi/agent/default-model.json and applies it on fresh sessions, so
+        /default-model (or saving a selection in /model with Ctrl+S) survives
+        the store merge without a rebuild. autocompact.ts likewise stores the
+        auto-compaction threshold in ~/.pi/agent/autocompact.json and maps it
+        to the active model's context window, and bg-notify.ts steers completed
+        background-task notifications into the active run as they finish while
+        skipping tasks the agent already read
       '';
     };
 
@@ -316,27 +330,82 @@ in
       type = lib.types.listOf (lib.types.either lib.types.path lib.types.str);
       default = [
         ./pi/surplus-provider.ts
-        # herdr-ask-user-blocked: bridge rpiv-ask-user-question's questionnaire
-        # into Herdr's agent attention. the plugin mounts its dialog via
-        # ctx.ui.custom() without pi's `blocked` option, so Herdr saw plain
-        # `working` while a question waited; this re-asserts the blocked OSC 7501
-        # status (which is what Herdr's "needs attention" reads) while the
-        # questionnaire waits. lives here, outside the npm package, so plugin
-        # updates and rebuilds keep it. redundant (and harmless) if the plugin
-        # adds native `blocked` support upstream
+        # default-model: /default-model picker + startup application of the
+        # user's chosen default model. keeps the choice in
+        # ~/.pi/agent/default-model.json because the wrapper's store-merged
+        # settings.json wins over defaultProvider/defaultModel every launch
+        ./pi/default-model.ts
+        # autocompact: /autocompact chooses the auto-compaction threshold as a
+        # percentage of the active model's context window or an absolute token
+        # count; persisted in ~/.pi/agent/autocompact.json and applied by
+        # wrapping the compaction settings lookup so it survives the store merge
+        ./pi/autocompact.ts
+        # bg-notify: takes over pi-background-tasks notifications for
+        # agent-launched tasks, steering each completion into the active run as
+        # it finishes (or starting a turn when idle), and drops tasks already
+        # read via bg_logs/bg_status/bg_kill before delivery
+        ./pi/bg-notify.ts
+        # ui: replaces pi's stock footer with the compact frogix footer — no
+        # cwd, branch/session line, colored BG count beside token stats, automode
+        # folded into a colored `auto` prefix on the model name — keeps the full
+        # chat transcript visible across compaction, and styles background
+        # wake/completion messages and bg_logs like pi-polish
+        ./pi/ui.ts
+        # herdr-ask-user-blocked: bridge pi's program status into Herdr.
+        # rpiv-ask-user-question mounts its dialog via ctx.ui.custom() without
+        # pi's `blocked` option, so this re-asserts the blocked OSC 7501 status
+        # (Herdr's "needs attention") while a question waits. it also keeps
+        # reporting `working` while a pi-bg-handoff host-side wait is armed:
+        # yielding inference settles the turn, and pi would otherwise report
+        # `done`/`idle` to Herdr while a timer or background task is still
+        # being watched. lives here, outside the npm package, so plugin updates
+        # and rebuilds keep it. redundant (and harmless) if the plugin adds
+        # native `blocked` support upstream
         ./pi/herdr-ask-user-blocked.ts
+        # automode: local replacement for npm pi-automode. one System One
+        # decision-model call per tool call with the policy system prompt, last
+        # user prompt, bounded recent conversation, capped AGENTS.md, working
+        # directory and tool call JSON; keeps the
+        # deterministic allow/deny tiers and /automode command. config stays
+        # user-owned at ~/.pi/agent/extensions/pi-automode/config.json
+        ./pi/automode.ts
       ];
-      defaultText = lib.literalExpression "[ ./pi/surplus-provider.ts ]";
+      defaultText = lib.literalExpression ''
+        [
+                ./pi/surplus-provider.ts
+                ./pi/default-model.ts
+                ./pi/autocompact.ts
+                ./pi/bg-notify.ts
+                ./pi/ui.ts
+                ./pi/herdr-ask-user-blocked.ts
+                ./pi/automode.ts
+              ]'';
       description = ''
         shared extensions passed to pi via --extension on every invocation.
-        the bundled default registers the surplus intelligence provider with
-        live catalog discovery — refreshModels pulls /v1/models so new
-        marketplace models and price changes need no repo edits; the
-        fallback inside covers offline starts for glm-5.3-flash. pricing is
-        key-scoped: the calling key's provider allow/deny list and trust
-        preference (read via /v1/keys by secret prefix) filter the live
-        /api/markets order book, so /model shows what this key can actually
-        pay, and /models-by-price ranks models by blended 9:1 in:out $/1M
+        the bundled defaults register the surplus intelligence provider with
+        live catalog discovery — refreshModels pulls /models so new marketplace
+        models or price changes need no repo edits; the fallback inside covers
+        offline starts for glm-5.3-flash — wire the default-model picker,
+        whose /default-model command saves the startup model in
+        ~/.pi/agent/default-model.json so it is not overwritten by the
+        Nix-managed settings.json on the next launch, add /autocompact for a
+        percentage or token-count auto-compaction threshold, carry bg-notify
+        so completed background tasks are injected mid-run as they finish
+        without notifying for tasks the agent already read, replace the
+        footer with the compact branch/BG/auto layout, keep the full chat
+        transcript visible across compaction, render background
+        task wakes/notifications in the pi-polish row style, keep Herdr's
+        OSC 7501 status at `working` during host-side waits instead of letting
+        a yielding turn settle as done/idle, and run the lean local automode
+        guardrail whose single System One decision-model call sees the policy
+        prompt, last user prompt, bounded recent conversation, capped
+        AGENTS.md, working directory and tool call. the Token
+        Plan provider itself is pi's
+        built-in qwen-token-plan. pricing is key-scoped: the
+        calling key's provider allow/deny list and trust preference (read via
+        /v1/keys by secret prefix) filter the live /api/markets order book, so
+        /model shows what this key can actually pay, and /models-by-price ranks
+        models by blended 9:1 in:out $/1M
       '';
     };
 
@@ -384,6 +453,10 @@ in
         # 60s foreground probe for pi-bg-handoff (see bgHandoffConfig). set to
         # {} to fall back to the package's own 120s default.
         PI_BG_HANDOFF_CONFIG = "${bgHandoffConfig}";
+        # skip pi.dev's startup latest-version check so pi doesn't announce an
+        # "Update Available" block in the transcript. model catalog refreshes
+        # still run (PI_OFFLINE would disable those too).
+        PI_SKIP_VERSION_CHECK = "1";
       };
       description = ''
         extra literal environment variables exported before pi launches
