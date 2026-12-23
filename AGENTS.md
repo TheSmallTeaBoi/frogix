@@ -148,6 +148,9 @@ to surface unread changes in new shells after a user pulls and rebuilds.
   bug/UI fixes, renamed/removed options, changed defaults, or anything
   requiring a host config edit. Skip trivial internal refactors,
   formatting-only commits, or host-only tweaks.
+- Before pushing, always ensure there is at least one new `CHANGELOG.md` entry
+  covering the batch of changes — even if it is a brief rollup like
+  "Various bugfixes".
 - Start every entry with a `## YYYY-MM-DD — <short title>` heading.
   `frogix-changelog` tracks read state by exact heading line, so do not
   rewrite or delete headings of already-published entries.
