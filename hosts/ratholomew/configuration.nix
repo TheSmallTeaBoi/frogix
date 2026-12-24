@@ -44,6 +44,33 @@
     options = [ "bind" ];
   };
 
+  # Mount /boot on demand so FAT32 fsck/mount never blocks local-fs.target,
+  # and unmount when idle so power loss cannot dirty the EFI partition.
+  fileSystems."/boot".options = lib.mkAfter [
+    "noauto"
+    "x-systemd.automount"
+    "x-systemd.idle-timeout=60"
+  ];
+
+  # Cache directory listings and statfs across the three spinning HDDs.
+  fileSystems."/storage".options = lib.mkAfter [
+    "cache.readdir=true"
+    "cache.statfs=60"
+  ];
+
+  # RTX 2060's unused USB-C Type-C controller times out on I2C (-110) every
+  # boot, stalling device probing; blacklist its drivers.
+  boot.blacklistedKernelModules = [
+    "ucsi_ccg"
+    "i2c_nvidia_gpu"
+  ];
+
+  # On amd-pstate-epp (Ryzen 5 5600G), "powersave" does not throttle clocks —
+  # it lets the SMU scale frequency dynamically,
+  # dropping idle power/heat while boosting to full turbo under load.
+  # mkForce beats musnix's modules/base.nix default ("performance").
+  powerManagement.cpuFreqGovernor = lib.mkForce "powersave";
+
   programs.firefox.enable = true;
 
   # the frogix module suite. module defaults are universal; this block is
@@ -89,6 +116,9 @@
       editor = "emacsclient -c";
       browser = "qutebrowser";
     };
+
+    # this box runs dev servers and test suites behind Discord and the browser
+    "focus-priority".enable = true;
 
     pi.enable = true;
     "bailian-cli".enable = true;
