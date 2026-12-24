@@ -3582,7 +3582,7 @@ false
 
 
 
-branch on repoUrl to watch for new commits
+branch on repoUrl to watch and merge
 
 
 
@@ -3648,7 +3648,7 @@ string
 
 
 
-git remote URL polled with git ls-remote for upstream updates
+git URL of upstream frogix: polled for new commits and merged by frogix-update. Leave it alone on a fork; it is not the address of your own repository
 
 
 

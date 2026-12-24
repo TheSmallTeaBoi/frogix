@@ -24,8 +24,10 @@ piece can be tuned or switched off individually.
 
 After doing the [normal installation](https://nixos.org/manual/nixos/stable/#sec-installation):
 
+[fork this repository](https://github.com/thesmallteaboi/frogix/fork), then:
+
 ```bash
-git clone https://github.com/thesmallteaboi/frogix && cd frogix
+git clone https://github.com/<you>/frogix ~/frogix && cd ~/frogix
 mkdir -p hosts/mymachine   # see docs/getting-started.md
 nixos-rebuild switch --flake .#mymachine
 ```

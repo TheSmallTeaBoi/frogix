@@ -17,9 +17,14 @@ stack disabled — the same flow you are about to do for real.
 
 ## 1. Clone
 
+[fork the repository](https://github.com/thesmallteaboi/frogix/fork) first, so your host
+config has somewhere to live, then clone your fork:
+
 ```bash
-git clone <your fork or this repo> frogix && cd frogix
+git clone https://github.com/<you>/frogix ~/frogix && cd ~/frogix
 ```
+
+`~/frogix` is where `frogix-update` looks by default.
 
 ## 2. Create a host directory
 
@@ -68,7 +73,11 @@ which doubles as a worked example.
 
 ## 6. Updating
 
-run `frogix-update` to pull upstream changes safely without clobbering your
-local `hosts/` directory (it fails if anything outside `hosts/` was modified
-locally, stashes `hosts/`, updates from `origin/main`, and restores + stages
-`hosts/`), then run `nixb` to rebuild.
+run `frogix-update` to merge upstream changes into your fork, `nixb` to rebuild,
+then `git push`. it always pulls from upstream frogix, so there is no need to
+sync the fork on GitHub or add a remote.
+
+your `hosts/` directory is safe, committed or not: if upstream touched the same
+file, your version wins, and hosts you deleted stay deleted. if you changed
+anything outside `hosts/`, it stops without touching anything. for committed
+changes, it prints the git commands to merge by hand.

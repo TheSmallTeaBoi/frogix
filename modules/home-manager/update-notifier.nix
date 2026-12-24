@@ -294,25 +294,33 @@ let
     '';
   };
 
+  # Pulls from cfg.repoUrl, the repository the notifier watches, and not from
+  # origin: on a fork, origin is the fork itself and never has anything new.
   frogix-update = pkgs.writeShellApplication {
     name = "frogix-update";
     runtimeInputs = with pkgs; [
       coreutils
       git
+      gnugrep
+      gnused
     ];
     text = ''
+      REPO_URL=${lib.escapeShellArg cfg.repoUrl}
       BRANCH=${lib.escapeShellArg cfg.branch}
       DEFAULT_REPO_DIR=${lib.escapeShellArg "${config.home.homeDirectory}/frogix"}
+      # a private ref, so the user's own remotes and branches stay untouched
+      UPSTREAM=refs/frogix/upstream
 
       case "''${1:-}" in
         -h|--help|help)
           cat <<EOF
       Usage: frogix-update [repo-dir]
 
-      Safely update a frogix checkout (default: $DEFAULT_REPO_DIR) from origin/$BRANCH:
-        1. Fails if any file outside hosts/ has local modifications or unpushed commits.
-        2. Stashes local hosts/ changes (including untracked/staged files).
-        3. Updates to origin/$BRANCH.
+      Safely update a frogix fork or clone (default: $DEFAULT_REPO_DIR) from
+      $REPO_URL ($BRANCH):
+        1. Fails if any file outside hosts/ was changed, committed or not.
+        2. Stashes uncommitted hosts/ changes (including untracked/staged files).
+        3. Merges upstream. Under hosts/, your version wins any conflict.
         4. Re-applies the stashed hosts/ changes and stages hosts/ for flakes.
       EOF
           exit 0
@@ -324,26 +332,31 @@ let
         printf 'frogix-update: not a git repository: %s\n' "$REPO_DIR" >&2
         exit 1
       fi
+      # git status and ls-files print paths relative to the top level
+      REPO_DIR="$(git -C "$REPO_DIR" rev-parse --show-toplevel)"
 
-      git_dir="$(git -C "$REPO_DIR" rev-parse --git-dir)"
-      case "$git_dir" in
-        /*) ;;
-        *) git_dir="$REPO_DIR/$git_dir" ;;
-      esac
+      repo() {
+        git --literal-pathspecs -C "$REPO_DIR" "$@"
+      }
 
+      git_dir="$(repo rev-parse --absolute-git-dir)"
       if [ -f "$git_dir/MERGE_HEAD" ] || [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ] || [ -f "$git_dir/CHERRY_PICK_HEAD" ] || [ -f "$git_dir/BISECT_LOG" ]; then
         printf 'frogix-update: repository has an in-progress git operation (merge/rebase/cherry-pick/bisect). Resolve it first.\n' >&2
         exit 1
       fi
 
-      if ! git -C "$REPO_DIR" symbolic-ref -q HEAD >/dev/null 2>&1; then
+      if ! repo symbolic-ref -q HEAD >/dev/null 2>&1; then
         printf 'frogix-update: HEAD is detached. Check out a branch first.\n' >&2
         exit 1
       fi
 
-      if ! git -C "$REPO_DIR" remote get-url origin >/dev/null 2>&1; then
-        printf 'frogix-update: remote "origin" is not configured in %s\n' "$REPO_DIR" >&2
-        exit 1
+      # host/owner/repo, so https and ssh URLs of one repository compare equal
+      repo_id() {
+        printf '%s\n' "''${1,,}" | sed -E 's#^[a-z+]+://##; s#^[^@/]*@##; s#:#/#; s#/+$##; s#\.git$##'
+      }
+      is_fork=0
+      if origin_url="$(repo remote get-url origin 2>/dev/null)" && [ "$(repo_id "$origin_url")" != "$(repo_id "$REPO_URL")" ]; then
+        is_fork=1
       fi
 
       hosts_dirty=0
@@ -369,7 +382,7 @@ let
           IFS= read -r -d "" orig_path || true
           check_path "$orig_path"
         fi
-      done < <(git -C "$REPO_DIR" status --porcelain=v1 -z -uall)
+      done < <(repo status --porcelain=v1 -z -uall)
 
       if [ "''${#bad_paths[@]}" -gt 0 ]; then
         printf 'frogix-update: refusing to update because files outside hosts/ were modified locally:\n' >&2
@@ -380,94 +393,146 @@ let
         exit 1
       fi
 
-      printf 'Fetching origin/%s...\n' "$BRANCH"
-      git -C "$REPO_DIR" fetch origin "$BRANCH"
+      printf 'Fetching %s (%s)...\n' "$REPO_URL" "$BRANCH"
+      GIT_TERMINAL_PROMPT=0 git -C "$REPO_DIR" fetch --no-tags "$REPO_URL" "+refs/heads/$BRANCH:$UPSTREAM"
 
-      local_rev="$(git -C "$REPO_DIR" rev-parse HEAD)"
-      remote_rev="$(git -C "$REPO_DIR" rev-parse "origin/$BRANCH")"
+      local_rev="$(repo rev-parse HEAD)"
+      remote_rev="$(repo rev-parse "$UPSTREAM")"
 
-      # Also block if unpushed local commits touch anything outside hosts/.
-      ahead_count="$(git -C "$REPO_DIR" rev-list --count "origin/$BRANCH..HEAD")"
-      if [ "$ahead_count" -gt 0 ]; then
-        bad_commits=()
-        while IFS= read -r -d "" p; do
-          case "$p" in
-            hosts/*|hosts) ;;
-            *) bad_commits+=("$p") ;;
-          esac
-        done < <(git -C "$REPO_DIR" diff --name-only -z "origin/$BRANCH...HEAD")
+      # The notifier compares revisions, and a fork's never equals upstream's.
+      # Record what was merged, or its reminder would outlive the update.
+      mark_seen() {
+        local state_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/frogix"
+        mkdir -p "$state_dir"
+        printf '%s\n' "$remote_rev" > "$state_dir/last-seen-upstream-rev"
+        rm -f "$state_dir/update-available"
+      }
 
-        if [ "''${#bad_commits[@]}" -gt 0 ]; then
-          printf 'frogix-update: refusing to update because local commits modify files outside hosts/:\n' >&2
-          for p in "''${bad_commits[@]}"; do
-            printf '  - %s\n' "$p" >&2
-          done
-          printf 'Update manually with git instead.\n' >&2
-          exit 1
-        fi
-      fi
-
-      behind_count="$(git -C "$REPO_DIR" rev-list --count "HEAD..origin/$BRANCH")"
+      behind_count="$(repo rev-list --count "HEAD..$UPSTREAM")"
       if [ "$behind_count" -eq 0 ]; then
         if [ "$hosts_dirty" -eq 1 ]; then
-          git -C "$REPO_DIR" add -A -- hosts
+          repo add -A -- hosts
         fi
+        mark_seen
         printf 'frogix is already up to date (%s).\n' "''${local_rev:0:7}"
         printf "Run 'nixb' to rebuild your system.\n"
         exit 0
       fi
 
-      stashed=0
-      restore_stash() {
-        if [ "$stashed" -eq 1 ]; then
-          printf 'Restoring stashed hosts/ changes...\n'
-          if ! git -C "$REPO_DIR" stash pop --index >/dev/null 2>&1; then
-            if ! git -C "$REPO_DIR" stash pop; then
-              printf 'frogix-update: conflict while restoring hosts/ stash. Your files are still safe in "git stash list".\n' >&2
-              return 1
-            fi
+      if ! base="$(repo merge-base HEAD "$UPSTREAM")"; then
+        printf 'frogix-update: this repository shares no history with %s.\n' "$REPO_URL" >&2
+        exit 1
+      fi
+
+      # Changes the user committed outside hosts/ can conflict with upstream in
+      # ways only they can judge.
+      bad_commits=()
+      while IFS= read -r -d "" p; do
+        case "$p" in
+          hosts/*|hosts) ;;
+          *) bad_commits+=("$p") ;;
+        esac
+      done < <(repo diff --no-renames --name-only -z "$base" HEAD)
+
+      if [ "''${#bad_commits[@]}" -gt 0 ]; then
+        printf 'frogix-update: refusing to update because your commits modify files outside hosts/:\n' >&2
+        for p in "''${bad_commits[@]}"; do
+          printf '  - %s\n' "$p" >&2
+        done
+        printf 'Merge by hand instead, resolving any conflicts:\n' >&2
+        printf '  git -C %q fetch %q %q\n' "$REPO_DIR" "$REPO_URL" "$BRANCH" >&2
+        printf '  git -C %q merge FETCH_HEAD\n' "$REPO_DIR" >&2
+        exit 1
+      fi
+
+      has_conflicts() {
+        [ -n "$(repo ls-files --unmerged)" ]
+      }
+
+      # Settle every conflict under hosts/ with the user's version, including
+      # "I deleted this host". $1 is the side holding it: ours or theirs.
+      keep_mine() {
+        local side="$1" stage=2 p
+        local paths=()
+        [ "$side" = ours ] || stage=3
+        while IFS= read -r -d "" p; do
+          case "$p" in
+            hosts/*) paths+=("$p") ;;
+            *) return 1 ;;
+          esac
+        done < <(repo diff --name-only --diff-filter=U -z)
+
+        for p in "''${paths[@]}"; do
+          if repo ls-files --unmerged -- "$p" | cut -f1 | grep -q " $stage\$"; then
+            repo checkout -q "--$side" -- "$p" || return 1
+            repo add -- "$p" || return 1
+          else
+            repo rm -q -f -- "$p" >/dev/null || return 1
           fi
-          stashed=0
-          git -C "$REPO_DIR" add -A -- hosts
+          printf '  kept your version of %s\n' "$p"
+        done
+      }
+
+      stash_rev=""
+      restore_stash() {
+        [ -n "$stash_rev" ] || return 0
+        printf 'Restoring stashed hosts/ changes...\n'
+        if ! repo stash pop -q --index >/dev/null 2>&1; then
+          # --index fails up front, changing nothing, if only the index clashes
+          if ! has_conflicts; then
+            repo stash pop -q >/dev/null 2>&1 || true
+          fi
+          if has_conflicts && keep_mine theirs; then
+            repo stash drop -q
+          fi
         fi
+        if has_conflicts || [ "$(repo rev-parse --verify -q refs/stash || true)" = "$stash_rev" ]; then
+          printf 'frogix-update: could not restore your hosts/ changes. They are still safe in "git stash list".\n' >&2
+          return 1
+        fi
+        stash_rev=""
+        repo add -A -- hosts
       }
 
       if [ "$hosts_dirty" -eq 1 ]; then
         printf 'Stashing local hosts/ changes...\n'
-        before_stash="$(git -C "$REPO_DIR" rev-parse --verify -q refs/stash || true)"
-        git -C "$REPO_DIR" stash push --include-untracked -m "frogix-update: hosts backup" -- hosts
-        after_stash="$(git -C "$REPO_DIR" rev-parse --verify -q refs/stash || true)"
-        if [ -n "$after_stash" ] && [ "$after_stash" != "$before_stash" ]; then
-          stashed=1
+        before_stash="$(repo rev-parse --verify -q refs/stash || true)"
+        repo stash push -q --include-untracked -m "frogix-update: hosts backup" -- hosts
+        after_stash="$(repo rev-parse --verify -q refs/stash || true)"
+        if [ "$after_stash" != "$before_stash" ]; then
+          stash_rev="$after_stash"
         fi
       fi
 
-      update_ok=0
-      if [ "$ahead_count" -gt 0 ]; then
-        printf 'Rebasing local hosts/ commits onto origin/%s...\n' "$BRANCH"
-        if git -C "$REPO_DIR" rebase "origin/$BRANCH"; then
-          update_ok=1
-        else
-          git -C "$REPO_DIR" rebase --abort >/dev/null 2>&1 || true
+      # Merge, never rebase: a fork's commits are usually pushed already, and
+      # rewriting them would need a force-push. Rename detection is
+      # off because git would apply upstream template changes to a host that was
+      # renamed from the template.
+      update_upstream() {
+        repo merge -q --no-edit -X no-renames -m "Merge upstream frogix (''${remote_rev:0:7})" "$UPSTREAM" >/dev/null && return 0
+        if has_conflicts && keep_mine ours && repo commit -q --no-edit; then
+          return 0
         fi
-      else
-        printf 'Updating to origin/%s (%s -> %s)...\n' "$BRANCH" "''${local_rev:0:7}" "''${remote_rev:0:7}"
-        if git -C "$REPO_DIR" merge --ff-only "origin/$BRANCH"; then
-          update_ok=1
-        fi
-      fi
+        repo merge --abort >/dev/null 2>&1 || true
+        return 1
+      }
 
-      if [ "$update_ok" -ne 1 ]; then
+      printf 'Merging upstream %s (%s new commits)...\n' "''${remote_rev:0:7}" "$behind_count"
+      if ! update_upstream; then
         printf 'frogix-update: update failed; restoring hosts/ changes.\n' >&2
         restore_stash || true
         exit 1
       fi
 
+      mark_seen
       restore_stash
 
-      new_rev="$(git -C "$REPO_DIR" rev-parse HEAD)"
+      new_rev="$(repo rev-parse HEAD)"
       printf '\nfrogix updated (%s -> %s).\n' "''${local_rev:0:7}" "''${new_rev:0:7}"
       printf "Run 'nixb' to rebuild your system.\n"
+      if [ "$is_fork" -eq 1 ]; then
+        printf "Then 'git push' to update your fork.\n"
+      fi
     '';
   };
 in
@@ -487,13 +552,13 @@ in
     repoUrl = lib.mkOption {
       type = lib.types.str;
       default = "https://github.com/thesmallteaboi/frogix.git";
-      description = "git remote URL polled with git ls-remote for upstream updates";
+      description = "git URL of upstream frogix: polled for new commits and merged by frogix-update. Leave it alone on a fork; it is not the address of your own repository";
     };
 
     branch = lib.mkOption {
       type = lib.types.str;
       default = "main";
-      description = "branch on repoUrl to watch for new commits";
+      description = "branch on repoUrl to watch and merge";
     };
 
     interval = lib.mkOption {

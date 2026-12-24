@@ -4,6 +4,18 @@ User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first. Each entry starts with a `## YYYY-MM-DD — <title>`
 heading; `frogix-changelog` uses those headings to track what you have read.
 
+## 2026-12-24 — `frogix-update` works on forks
+
+- `frogix-update` now merges from upstream frogix instead of `origin`, which on a
+  fork is the fork itself and never had anything new. Run `git push` afterwards
+  to update your fork.
+- Your version of anything under `hosts/` wins conflicts, and hosts you deleted
+  stay deleted. Local commits are merged instead of rebased, so no force-push.
+- The update reminder now clears once you have updated a fork.
+- If your installed version still says "already up to date", update once by hand:
+  `git pull --no-rebase https://github.com/thesmallteaboi/frogix main`, then
+  rebuild.
+
 ## 2026-12-24 — Discord theme: Ctrl+K navigation, no top bar
 
 - Ctrl+K in Vesktop now opens the frogix switcher: unread channels grouped by
