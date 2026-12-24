@@ -152,6 +152,8 @@ in
       port = cfg.port;
       nginx.virtualHost = cfg.virtualHost;
       extraEnvironment = {
+        # Single-user home library: 1 uvicorn worker instead of 2 saves ~180 MiB.
+        WEB_SERVER_CONCURRENCY = "1";
         HASHEOUS_API_ENABLED = "true";
         LAUNCHBOX_API_ENABLED = "true";
         ENABLE_SCHEDULED_UPDATE_LAUNCHBOX_METADATA = "true";
@@ -164,92 +166,77 @@ in
       environmentFile = config.sops.secrets.romm_env.path;
     };
 
+    # Cap RomM's Redis cache so metadata/RQ history cannot grow to hundreds of
+    # MiB of resident RAM; LRU evicts cold cache entries automatically.
+    services.redis.servers.romm.settings = {
+      maxmemory = lib.mkDefault "64mb";
+      maxmemory-policy = lib.mkDefault "allkeys-lru";
+    };
+
     services.nginx.virtualHosts.${cfg.virtualHost} = {
       default = true;
     };
 
     users.users.romm.extraGroups = [ "users" ];
 
-    systemd.services.romm = {
-      after = lib.optional (config.fileSystems ? "/storage") "storage.mount";
-      requires = lib.optional (config.fileSystems ? "/storage") "storage.mount";
-      unitConfig.RequiresMountsFor = bindMountTargets;
-      serviceConfig.TimeoutStartSec = lib.mkForce "5m";
-    };
-    systemd.services.romm-init = {
-      after = lib.optional (config.fileSystems ? "/storage") "storage.mount";
-      requires = lib.optional (config.fileSystems ? "/storage") "storage.mount";
-      unitConfig.RequiresMountsFor = bindMountTargets;
-    };
-    # RomM 5.4 moved scans onto their own rq queue ("scans") and streaming
-    # teardowns onto ("streaming"), but nixpkgs' romm-worker wrapper still launches
-    # rq with a hardcoded "high default low". The API gates on a live listener for
-    # the scans queue, so every scan is refused with "No scan worker is listening,
-    # so the scan cannot be queued". Upstream runs a dedicated scan worker process;
-    # the wrapper forwards extra args to rq, so appending the queues to the one
-    # worker is the least-moving fix (a scan then occupies the worker for its
-    # duration, same as 5.2.x did). Split it into a second unit if scans ever need
-    # to run alongside metadata tasks.
-    # The nixos module gives every satellite unit Requires=romm.service. When
-    # romm.service's first start attempt fails and systemd's own retry then
-    # succeeds, the satellites' start jobs are cancelled with result 'dependency'
-    # -- which Restart=on-failure never rescues. They stay dead while the web UI
-    # looks fine, and every scan is refused with "No scan worker is listening".
-    # Happened 2026-11-13: the switch restarted postgres in the same transaction
-    # and romm's ExecStartPre ran against it cold. The worker/scheduler/watcher
-    # only need redis and the database, not the API server (upstream runs them as
-    # independent processes), so order them after romm.service without requiring
-    # it, keep their database/redis Requires=, and give romm itself room for a
-    # slow migrate.
-    systemd.services.romm-worker = {
-      after = [
-        "postgresql.target"
-        "redis-romm.service"
-      ]
-      ++ lib.optional (config.fileSystems ? "/storage") "storage.mount";
-      requires = lib.mkForce (
-        [
-          "postgresql.target"
-          "redis-romm.service"
-        ]
-        ++ lib.optional (config.fileSystems ? "/storage") "storage.mount"
-      );
-      wants = [ "romm.service" ];
-      unitConfig.RequiresMountsFor = bindMountTargets;
-      serviceConfig.ExecStart = lib.mkForce "${config.services.romm.package}/bin/romm-worker high default low scans streaming";
-    };
-    systemd.services.romm-scheduler = {
-      after = [
-        "postgresql.target"
-        "redis-romm.service"
-      ]
-      ++ lib.optional (config.fileSystems ? "/storage") "storage.mount";
-      requires = lib.mkForce (
-        [
-          "postgresql.target"
-          "redis-romm.service"
-        ]
-        ++ lib.optional (config.fileSystems ? "/storage") "storage.mount"
-      );
-      wants = [ "romm.service" ];
-      unitConfig.RequiresMountsFor = bindMountTargets;
-    };
-    systemd.services.romm-watcher = {
-      after = [
-        "postgresql.target"
-        "redis-romm.service"
-      ]
-      ++ lib.optional (config.fileSystems ? "/storage") "storage.mount";
-      requires = lib.mkForce (
-        [
-          "postgresql.target"
-          "redis-romm.service"
-        ]
-        ++ lib.optional (config.fileSystems ? "/storage") "storage.mount"
-      );
-      wants = [ "romm.service" ];
-      unitConfig.RequiresMountsFor = bindMountTargets;
-    };
+    systemd.services =
+      let
+        # The nixos module gives every satellite unit Requires=romm.service. When
+        # romm.service's first start attempt fails and systemd's own retry then
+        # succeeds, the satellites' start jobs are cancelled with result 'dependency'
+        # -- which Restart=on-failure never rescues. They stay dead while the web UI
+        # looks fine, and every scan is refused with "No scan worker is listening".
+        # Happened 2026-11-13: the switch restarted postgres in the same transaction
+        # and romm's ExecStartPre ran against it cold. The workers/scheduler/watcher
+        # only need redis and the database, not the API server (upstream runs them as
+        # independent processes), so order them after romm.service without requiring
+        # it, keep their database/redis Requires=, and give romm itself room for a
+        # slow migrate.
+        # (Upstream nixpkgs now ships dedicated romm-scan-worker and
+        # romm-streaming-worker units, so romm-worker uses its default queue args.)
+        rommSatellite = {
+          after = [
+            "postgresql.target"
+            "redis-romm.service"
+          ]
+          ++ lib.optional (config.fileSystems ? "/storage") "storage.mount";
+          requires = lib.mkForce (
+            [
+              "postgresql.target"
+              "redis-romm.service"
+            ]
+            ++ lib.optional (config.fileSystems ? "/storage") "storage.mount"
+          );
+          wants = [ "romm.service" ];
+          unitConfig.RequiresMountsFor = bindMountTargets;
+          serviceConfig = {
+            Nice = 10;
+            IOSchedulingClass = "idle";
+          };
+        };
+      in
+      {
+        romm = {
+          after = lib.optional (config.fileSystems ? "/storage") "storage.mount";
+          requires = lib.optional (config.fileSystems ? "/storage") "storage.mount";
+          unitConfig.RequiresMountsFor = bindMountTargets;
+          serviceConfig = {
+            TimeoutStartSec = lib.mkForce "5m";
+            Nice = 10;
+            IOSchedulingClass = "idle";
+          };
+        };
+        romm-init = {
+          after = lib.optional (config.fileSystems ? "/storage") "storage.mount";
+          requires = lib.optional (config.fileSystems ? "/storage") "storage.mount";
+          unitConfig.RequiresMountsFor = bindMountTargets;
+        };
+        romm-worker = rommSatellite;
+        romm-scan-worker = rommSatellite;
+        romm-streaming-worker = rommSatellite;
+        romm-scheduler = rommSatellite;
+        romm-watcher = rommSatellite;
+      };
 
     # Deploy config.yml (TOSEC folder -> RomM slug mappings) on rebuild.
     system.activationScripts.romm-config = lib.mkIf cfg.useTosec ''
