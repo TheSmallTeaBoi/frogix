@@ -591,13 +591,6 @@ ShellRoot {
         }
     }
 
-    function openAppearance(island) {
-        walCycleStatusProc.running = true
-        if (shell.wallpapers.length === 0)
-            wallpapersProc.running = true
-        island.connView = "appearance"
-    }
-
     function setWalCycle(mins) {
         shell.walCycleEnabled = mins > 0
         shell.walCycleMins = mins
@@ -5249,6 +5242,8 @@ ShellRoot {
                                                     font.letterSpacing: 1.2
                                                 }
 
+                                                /* tiles with a clear on/off: click toggles, right click opens the
+                                                   options (if any). every other tile opens its view on click */
                                                 Row {
                                                     width: parent.width
                                                     spacing: 8
@@ -5308,7 +5303,13 @@ ShellRoot {
                                                             anchors.fill: parent
                                                             hoverEnabled: true
                                                             cursorShape: Qt.PointingHandCursor
-                                                            onClicked: island.connView = "wifi"
+                                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                                            onClicked: (ev) => {
+                                                                if (ev.button === Qt.RightButton)
+                                                                    island.connView = "wifi"
+                                                                else
+                                                                    shell.toggleWifiRadio()
+                                                            }
                                                         }
                                                     }
 
@@ -5375,7 +5376,13 @@ ShellRoot {
                                                             anchors.fill: parent
                                                             hoverEnabled: true
                                                             cursorShape: Qt.PointingHandCursor
-                                                            onClicked: island.connView = "bt"
+                                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                                            onClicked: (ev) => {
+                                                                if (ev.button === Qt.RightButton)
+                                                                    island.connView = "bt"
+                                                                else
+                                                                    shell.toggleBtPower()
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -5440,11 +5447,10 @@ ShellRoot {
                                                             anchors.fill: parent
                                                             hoverEnabled: true
                                                             cursorShape: Qt.PointingHandCursor
-                                                            /* right click: mode and temperature */
                                                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                                                             onClicked: (ev) => {
                                                                 if (ev.button === Qt.RightButton)
-                                                                    shell.openAppearance(island)
+                                                                    island.connView = "nightlight"
                                                                 else
                                                                     nightLightToggle.running = true
                                                             }
@@ -5809,7 +5815,12 @@ ShellRoot {
                                                             anchors.fill: parent
                                                             hoverEnabled: true
                                                             cursorShape: Qt.PointingHandCursor
-                                                            onClicked: shell.openAppearance(island)
+                                                            onClicked: {
+                                                                walCycleStatusProc.running = true
+                                                                if (shell.wallpapers.length === 0)
+                                                                    wallpapersProc.running = true
+                                                                island.connView = "appearance"
+                                                            }
                                                         }
                                                     }
 
@@ -5927,6 +5938,131 @@ ShellRoot {
                                                     }
                                                 }
 
+                                                /* Night light subview */
+                                                Rectangle {
+                                                    visible: island.connView === "nightlight"
+                                                    width: parent.width
+                                                    height: 32
+                                                    radius: 9
+                                                    color: nlBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+
+                                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                    Text {
+                                                        id: nlBack
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 8
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "\uf060"
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 12
+                                                        color: nlBackHover.containsMouse ? Colors.accent : Colors.muted
+                                                    }
+
+                                                    Text {
+                                                        anchors.left: nlBack.right
+                                                        anchors.leftMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "Night Light"
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.DemiBold
+                                                        color: Colors.fg
+                                                    }
+
+                                                    MouseArea {
+                                                        id: nlBackHover
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: island.connView = ""
+                                                    }
+                                                }
+
+                                                Row {
+                                                    visible: island.connView === "nightlight"
+                                                    width: parent.width
+                                                    spacing: 6
+
+                                                    Repeater {
+                                                        model: [
+                                                            { id: "off", label: "Off" },
+                                                            { id: "on", label: "On" },
+                                                            { id: "auto", label: "Auto" }
+                                                        ]
+
+                                                        delegate: Rectangle {
+                                                            required property var modelData
+                                                            readonly property bool selected: shell.nightMode === modelData.id
+                                                            width: (settingsTab.width - 12) / 3
+                                                            height: 28
+                                                            radius: 8
+                                                            color: selected ? Colors.alpha(Colors.accent, "2e") : (nlModeHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
+                                                            border.width: 1
+                                                            border.color: selected ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "12")
+
+                                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                            Text {
+                                                                anchors.centerIn: parent
+                                                                text: modelData.label
+                                                                font.pixelSize: 10
+                                                                font.weight: selected ? Font.DemiBold : Font.Normal
+                                                                color: selected ? Colors.accent : Colors.muted
+                                                            }
+
+                                                            MouseArea {
+                                                                id: nlModeHover
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: shell.setNightMode(modelData.id)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                /* temperature: right is warmer */
+                                                Item {
+                                                    visible: island.connView === "nightlight"
+                                                    width: parent.width
+                                                    height: 22
+
+                                                    Text {
+                                                        id: nlTempIcon
+                                                        text: "\uf2c9"
+                                                        color: shell.nightLight ? Colors.accent : Colors.muted
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 13
+                                                        width: 18
+                                                        horizontalAlignment: Text.AlignHCenter
+                                                        anchors.left: parent.left
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                    }
+
+                                                    Text {
+                                                        id: nlTempLabel
+                                                        text: shell.nightTemp + "K"
+                                                        color: Colors.fg
+                                                        font.pixelSize: 11
+                                                        width: 42
+                                                        horizontalAlignment: Text.AlignRight
+                                                        anchors.right: parent.right
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                    }
+
+                                                    Slider {
+                                                        anchors.left: nlTempIcon.right
+                                                        anchors.leftMargin: 8
+                                                        anchors.right: nlTempLabel.left
+                                                        anchors.rightMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        muted: !shell.nightLight
+                                                        step: 100 / 3500
+                                                        value: (6000 - shell.nightTemp) / 3500
+                                                        onMoved: (v) => shell.setNightTemp(6000 - v * 3500)
+                                                    }
+                                                }
+
                                                 /* Appearance subview */
                                                 Rectangle {
                                                     visible: island.connView === "appearance"
@@ -6020,100 +6156,6 @@ ShellRoot {
                                                                 onClicked: shell.setRiceMode(modelData.id)
                                                             }
                                                         }
-                                                    }
-                                                }
-
-                                                Text {
-                                                    visible: island.connView === "appearance"
-                                                    text: "NIGHT LIGHT"
-                                                    color: Colors.muted
-                                                    font.pixelSize: 9
-                                                    font.weight: Font.DemiBold
-                                                    font.letterSpacing: 1.2
-                                                }
-
-                                                Row {
-                                                    visible: island.connView === "appearance"
-                                                    width: parent.width
-                                                    spacing: 6
-
-                                                    Repeater {
-                                                        model: [
-                                                            { id: "off", label: "Off" },
-                                                            { id: "on", label: "On" },
-                                                            { id: "auto", label: "Auto" }
-                                                        ]
-
-                                                        delegate: Rectangle {
-                                                            required property var modelData
-                                                            readonly property bool selected: shell.nightMode === modelData.id
-                                                            width: (settingsTab.width - 12) / 3
-                                                            height: 28
-                                                            radius: 8
-                                                            color: selected ? Colors.alpha(Colors.accent, "2e") : (nlModeHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
-                                                            border.width: 1
-                                                            border.color: selected ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "12")
-
-                                                            Behavior on color { ColorAnimation { duration: 120 } }
-
-                                                            Text {
-                                                                anchors.centerIn: parent
-                                                                text: modelData.label
-                                                                font.pixelSize: 10
-                                                                font.weight: selected ? Font.DemiBold : Font.Normal
-                                                                color: selected ? Colors.accent : Colors.muted
-                                                            }
-
-                                                            MouseArea {
-                                                                id: nlModeHover
-                                                                anchors.fill: parent
-                                                                hoverEnabled: true
-                                                                cursorShape: Qt.PointingHandCursor
-                                                                onClicked: shell.setNightMode(modelData.id)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-
-                                                /* temperature: right is warmer */
-                                                Item {
-                                                    visible: island.connView === "appearance"
-                                                    width: parent.width
-                                                    height: 22
-
-                                                    Text {
-                                                        id: nlTempIcon
-                                                        text: "\uf2c9"
-                                                        color: shell.nightLight ? Colors.accent : Colors.muted
-                                                        font.family: "Maple Mono NF"
-                                                        font.pixelSize: 13
-                                                        width: 18
-                                                        horizontalAlignment: Text.AlignHCenter
-                                                        anchors.left: parent.left
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                    }
-
-                                                    Text {
-                                                        id: nlTempLabel
-                                                        text: shell.nightTemp + "K"
-                                                        color: Colors.fg
-                                                        font.pixelSize: 11
-                                                        width: 42
-                                                        horizontalAlignment: Text.AlignRight
-                                                        anchors.right: parent.right
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                    }
-
-                                                    Slider {
-                                                        anchors.left: nlTempIcon.right
-                                                        anchors.leftMargin: 8
-                                                        anchors.right: nlTempLabel.left
-                                                        anchors.rightMargin: 10
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        muted: !shell.nightLight
-                                                        step: 100 / 3500
-                                                        value: (6000 - shell.nightTemp) / 3500
-                                                        onMoved: (v) => shell.setNightTemp(6000 - v * 3500)
                                                     }
                                                 }
 

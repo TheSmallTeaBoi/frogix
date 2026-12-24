@@ -20,9 +20,10 @@ heading; `frogix-changelog` uses those headings to track what you have read.
   available as `rice-mode auto`. Picking Light or Dark (or Mod+Shift+L) leaves it.
 - Fixed night light doing nothing before sunset. On now warms the screen
   immediately at any hour; the new Auto mode warms it after sunset.
-- Night light has a temperature slider (2500–6000 K) under Controls >
-  Appearance; right-clicking the Night Light tile opens it. Mode and temperature
-  survive reboots.
+- Night light has a temperature slider (2500–6000 K): right-click the Night Light
+  tile in Controls. Mode and temperature survive reboots.
+- The Wi-Fi and Bluetooth tiles now work the same way: click turns them on or
+  off, right click opens the networks or devices.
 - GTK 3/4, Qt, icons and Emacs now follow light mode instead of staying on their
   dark variants. libadwaita apps need a restart to pick up the new palette.
 - Host config: set `frogix.daylight.latitude` and `frogix.daylight.longitude`
