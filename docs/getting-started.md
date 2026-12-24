@@ -65,3 +65,10 @@ everything frogix does is a `frogix.*` option — see
 machine frogix was built on) keeps its overrides in
 [`hosts/ratholomew/configuration.nix`](../hosts/ratholomew/configuration.nix),
 which doubles as a worked example.
+
+## 6. Updating
+
+run `frogix-update` to pull upstream changes safely without clobbering your
+local `hosts/` directory (it fails if anything outside `hosts/` was modified
+locally, stashes `hosts/`, updates from `origin/main`, and restores + stages
+`hosts/`), then run `nixb` to rebuild.

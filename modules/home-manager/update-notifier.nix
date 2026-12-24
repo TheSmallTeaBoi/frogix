@@ -154,7 +154,7 @@ let
             -a "frogix" \
             -u normal \
             "frogix update available" \
-            "New commits on $BRANCH ($short_rev). Pull and run nixos-rebuild switch." \
+            "New commits on $BRANCH ($short_rev). Run 'frogix-update' then 'nixb'." \
             2>/dev/null || true
         fi
       }
@@ -286,11 +286,188 @@ let
         if [ -n "$BUILT_REV" ] && { [ "$BUILT_REV" != "$saved_built" ] || [ "$BUILT_REV" = "$remote_rev" ]; }; then
           rm -f "$NOTICE_FILE"
         elif [ -n "$remote_rev" ]; then
-          printf "[frogix] upstream update available (%s) — pull & rebuild, or run 'frogix-update-check --ack' to dismiss.\n" "''${remote_rev:0:7}"
+          printf "[frogix] upstream update available (%s) — run 'frogix-update' then 'nixb', or 'frogix-update-check --ack' to dismiss.\n" "''${remote_rev:0:7}"
         fi
       fi
 
       ${lib.getExe frogix-changelog} --summary
+    '';
+  };
+
+  frogix-update = pkgs.writeShellApplication {
+    name = "frogix-update";
+    runtimeInputs = with pkgs; [
+      coreutils
+      git
+    ];
+    text = ''
+      BRANCH=${lib.escapeShellArg cfg.branch}
+      DEFAULT_REPO_DIR=${lib.escapeShellArg "${config.home.homeDirectory}/frogix"}
+
+      case "''${1:-}" in
+        -h|--help|help)
+          cat <<EOF
+      Usage: frogix-update [repo-dir]
+
+      Safely update a frogix checkout (default: $DEFAULT_REPO_DIR) from origin/$BRANCH:
+        1. Fails if any file outside hosts/ has local modifications or unpushed commits.
+        2. Stashes local hosts/ changes (including untracked/staged files).
+        3. Updates to origin/$BRANCH.
+        4. Re-applies the stashed hosts/ changes and stages hosts/ for flakes.
+      EOF
+          exit 0
+          ;;
+      esac
+
+      REPO_DIR="''${1:-$DEFAULT_REPO_DIR}"
+      if [ ! -d "$REPO_DIR" ] || ! git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        printf 'frogix-update: not a git repository: %s\n' "$REPO_DIR" >&2
+        exit 1
+      fi
+
+      git_dir="$(git -C "$REPO_DIR" rev-parse --git-dir)"
+      case "$git_dir" in
+        /*) ;;
+        *) git_dir="$REPO_DIR/$git_dir" ;;
+      esac
+
+      if [ -f "$git_dir/MERGE_HEAD" ] || [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ] || [ -f "$git_dir/CHERRY_PICK_HEAD" ] || [ -f "$git_dir/BISECT_LOG" ]; then
+        printf 'frogix-update: repository has an in-progress git operation (merge/rebase/cherry-pick/bisect). Resolve it first.\n' >&2
+        exit 1
+      fi
+
+      if ! git -C "$REPO_DIR" symbolic-ref -q HEAD >/dev/null 2>&1; then
+        printf 'frogix-update: HEAD is detached. Check out a branch first.\n' >&2
+        exit 1
+      fi
+
+      if ! git -C "$REPO_DIR" remote get-url origin >/dev/null 2>&1; then
+        printf 'frogix-update: remote "origin" is not configured in %s\n' "$REPO_DIR" >&2
+        exit 1
+      fi
+
+      hosts_dirty=0
+      bad_paths=()
+
+      check_path() {
+        local p="$1"
+        case "$p" in
+          hosts/*|hosts)
+            hosts_dirty=1
+            ;;
+          *)
+            bad_paths+=("$p")
+            ;;
+        esac
+      }
+
+      while IFS= read -r -d "" entry; do
+        xy="''${entry:0:2}"
+        path="''${entry:3}"
+        check_path "$path"
+        if [[ "$xy" == *R* || "$xy" == *C* ]]; then
+          IFS= read -r -d "" orig_path || true
+          check_path "$orig_path"
+        fi
+      done < <(git -C "$REPO_DIR" status --porcelain=v1 -z -uall)
+
+      if [ "''${#bad_paths[@]}" -gt 0 ]; then
+        printf 'frogix-update: refusing to update because files outside hosts/ were modified locally:\n' >&2
+        for p in "''${bad_paths[@]}"; do
+          printf '  - %s\n' "$p" >&2
+        done
+        printf 'Revert or commit/handle those changes manually before running frogix-update.\n' >&2
+        exit 1
+      fi
+
+      printf 'Fetching origin/%s...\n' "$BRANCH"
+      git -C "$REPO_DIR" fetch origin "$BRANCH"
+
+      local_rev="$(git -C "$REPO_DIR" rev-parse HEAD)"
+      remote_rev="$(git -C "$REPO_DIR" rev-parse "origin/$BRANCH")"
+
+      # Also block if unpushed local commits touch anything outside hosts/.
+      ahead_count="$(git -C "$REPO_DIR" rev-list --count "origin/$BRANCH..HEAD")"
+      if [ "$ahead_count" -gt 0 ]; then
+        bad_commits=()
+        while IFS= read -r -d "" p; do
+          case "$p" in
+            hosts/*|hosts) ;;
+            *) bad_commits+=("$p") ;;
+          esac
+        done < <(git -C "$REPO_DIR" diff --name-only -z "origin/$BRANCH...HEAD")
+
+        if [ "''${#bad_commits[@]}" -gt 0 ]; then
+          printf 'frogix-update: refusing to update because local commits modify files outside hosts/:\n' >&2
+          for p in "''${bad_commits[@]}"; do
+            printf '  - %s\n' "$p" >&2
+          done
+          printf 'Update manually with git instead.\n' >&2
+          exit 1
+        fi
+      fi
+
+      behind_count="$(git -C "$REPO_DIR" rev-list --count "HEAD..origin/$BRANCH")"
+      if [ "$behind_count" -eq 0 ]; then
+        if [ "$hosts_dirty" -eq 1 ]; then
+          git -C "$REPO_DIR" add -A -- hosts
+        fi
+        printf 'frogix is already up to date (%s).\n' "''${local_rev:0:7}"
+        printf "Run 'nixb' to rebuild your system.\n"
+        exit 0
+      fi
+
+      stashed=0
+      restore_stash() {
+        if [ "$stashed" -eq 1 ]; then
+          printf 'Restoring stashed hosts/ changes...\n'
+          if ! git -C "$REPO_DIR" stash pop --index >/dev/null 2>&1; then
+            if ! git -C "$REPO_DIR" stash pop; then
+              printf 'frogix-update: conflict while restoring hosts/ stash. Your files are still safe in "git stash list".\n' >&2
+              return 1
+            fi
+          fi
+          stashed=0
+          git -C "$REPO_DIR" add -A -- hosts
+        fi
+      }
+
+      if [ "$hosts_dirty" -eq 1 ]; then
+        printf 'Stashing local hosts/ changes...\n'
+        before_stash="$(git -C "$REPO_DIR" rev-parse --verify -q refs/stash || true)"
+        git -C "$REPO_DIR" stash push --include-untracked -m "frogix-update: hosts backup" -- hosts
+        after_stash="$(git -C "$REPO_DIR" rev-parse --verify -q refs/stash || true)"
+        if [ -n "$after_stash" ] && [ "$after_stash" != "$before_stash" ]; then
+          stashed=1
+        fi
+      fi
+
+      update_ok=0
+      if [ "$ahead_count" -gt 0 ]; then
+        printf 'Rebasing local hosts/ commits onto origin/%s...\n' "$BRANCH"
+        if git -C "$REPO_DIR" rebase "origin/$BRANCH"; then
+          update_ok=1
+        else
+          git -C "$REPO_DIR" rebase --abort >/dev/null 2>&1 || true
+        fi
+      else
+        printf 'Updating to origin/%s (%s -> %s)...\n' "$BRANCH" "''${local_rev:0:7}" "''${remote_rev:0:7}"
+        if git -C "$REPO_DIR" merge --ff-only "origin/$BRANCH"; then
+          update_ok=1
+        fi
+      fi
+
+      if [ "$update_ok" -ne 1 ]; then
+        printf 'frogix-update: update failed; restoring hosts/ changes.\n' >&2
+        restore_stash || true
+        exit 1
+      fi
+
+      restore_stash
+
+      new_rev="$(git -C "$REPO_DIR" rev-parse HEAD)"
+      printf '\nfrogix updated (%s -> %s).\n' "''${local_rev:0:7}" "''${new_rev:0:7}"
+      printf "Run 'nixb' to rebuild your system.\n"
     '';
   };
 in
@@ -302,7 +479,8 @@ in
       description = ''
         periodically check upstream frogix for new commits and surface unread
         CHANGELOG.md entries after a rebuild (desktop notifications, terminal
-        shell hook, and the frogix-update-check / frogix-changelog commands)
+        shell hook, and the frogix-update / frogix-update-check /
+        frogix-changelog commands)
       '';
     };
 
@@ -339,6 +517,7 @@ in
 
   config = lib.mkIf cfg.enable {
     home.packages = [
+      frogix-update
       frogix-update-check
       frogix-changelog
     ];

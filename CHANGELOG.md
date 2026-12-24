@@ -35,6 +35,12 @@ heading; `frogix-changelog` uses those headings to track what you have read.
   and narrow windows (`<= 959px`) get the compact layout described above, with a
   hover-expandable member avatar rail.
 
+## 2026-12-23 — Safe `frogix-update` command
+
+- Added `frogix-update` (shipped with `frogix.updateNotifier`): refuses to run
+  if anything outside `hosts/` has local changes, stashes `hosts/`, pulls
+  `origin/main`, restores and stages `hosts/`, and prompts you to run `nixb`.
+
 ## 2026-12-23 — Vitrina Appearance tile icon fix
 
 - Fixed the Appearance tile icon in Vitrina's control center, replacing the
