@@ -1,0 +1,814 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   vitrina — pywal-native, dual-orientation Discord theme (built from zero)
+   ───────────────────────────────────────────────────────────────────────────
+   • 100% self-contained: zero external @imports, zero hardcoded hashes.
+   • Pywal-driven palette via color-mix(): works in both dark & light modes
+     (rice-mode toggle) with guaranteed text/surface contrast.
+   • Automatic horizontal <-> vertical layout switching:
+       - Landscape (>= 960px & landscape): spacious multi-pane vitrina islands
+         with persistent server rail, channel list, and user/voice panel.
+       - Portrait / narrow (orientation: portrait OR <= 959px): portrait-first
+         layout with a slim always-reachable server rail, hover/focus overlay
+         channel & voice drawer, hover-expandable member avatar rail, and ~90%
+         viewport width dedicated to chat.
+   • No :has(): it made Discord restyle most of the page on every channel switch
+     (about 600ms of a switch, against 100ms with no theme; 2026-12-24).
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── 1. Vitrina Design Tokens (derived from pywal) ─────────────────────── */
+:root,
+.theme-dark,
+.theme-light,
+.visual-refresh {
+    /* surface elevation ladder (lowest -> highest) */
+    --vt-canvas:    color-mix(in srgb, {foreground} 2%, {background});
+    --vt-surface-0: {background};
+    --vt-surface-1: color-mix(in srgb, {foreground} 4%, {background});
+    --vt-surface-2: color-mix(in srgb, {foreground} 8%, {background});
+    --vt-surface-3: color-mix(in srgb, {foreground} 13%, {background});
+
+    /* interactive washes */
+    --vt-hover:         color-mix(in srgb, {foreground} 6%, transparent);
+    --vt-active:        color-mix(in srgb, {foreground} 12%, transparent);
+    --vt-selected:      color-mix(in srgb, {color1} 18%, transparent);
+    --vt-selected-hover: color-mix(in srgb, {color1} 25%, transparent);
+    --vt-msg-hover:     color-mix(in srgb, {foreground} 3.5%, transparent);
+
+    /* text hierarchy */
+    --vt-text-strong: {foreground};
+    --vt-text:        color-mix(in srgb, {foreground} 90%, {background});
+    --vt-text-muted:  color-mix(in srgb, {foreground} 62%, {background});
+    --vt-text-faint:  color-mix(in srgb, {foreground} 45%, {background});
+    --vt-text-on-accent: {background};
+
+    /* accent & semantic roles */
+    --vt-accent:        {color1};
+    --vt-accent-hover:  color-mix(in srgb, {color1} 84%, {foreground});
+    --vt-accent-deep:   color-mix(in srgb, {color1} 76%, {background});
+    --vt-accent-text:   color-mix(in srgb, {color1} 82%, {foreground});
+    --vt-accent-soft:   color-mix(in srgb, {color1} 15%, transparent);
+    --vt-accent-mid:    color-mix(in srgb, {color1} 26%, transparent);
+    --vt-accent-border: color-mix(in srgb, {color1} 42%, transparent);
+
+    --vt-online:    {color2};
+    --vt-idle:      {color3};
+    --vt-dnd:       {color1};
+    --vt-streaming: {color5};
+    --vt-info:      {color4};
+
+    /* borders & shadows */
+    --vt-border:        color-mix(in srgb, {foreground} 10%, transparent);
+    --vt-border-strong: color-mix(in srgb, {foreground} 17%, transparent);
+    --vt-shadow-drawer: 0 12px 32px color-mix(in srgb, #000000 42%, transparent);
+
+    /* geometry & typography */
+    --vt-gap:       8px;
+    --vt-radius:    12px;
+    --vt-radius-sm: 8px;
+    --vt-rail-w:    64px;
+    --vt-drawer-w:  min(74vw, 300px);
+    --vt-ease:      cubic-bezier(0.22, 1, 0.36, 1);
+
+    /* Tell Discord's own Visual Refresh layout math our server rail width
+       so server icons, folders, and unread pills stay perfectly centered */
+    --custom-guild-list-width: var(--vt-rail-w) !important;
+
+    /* Collapse the title bar's grid row; the bar itself is hidden in section 4 */
+    --custom-app-top-bar-height: 0px !important;
+
+    --font-primary:  'Cantarell', 'Noto Sans', sans-serif !important;
+    --font-display:  'Cantarell', 'Noto Sans', sans-serif !important;
+    --font-headline: 'Cantarell', 'Noto Sans', sans-serif !important;
+    --font-code:     'Maple Mono NF', monospace !important;
+
+    /* ── 2. Discord Native Token Mapping (Visual Refresh + Legacy) ─────── */
+
+    /* backgrounds — Visual Refresh (Mana) */
+    --background-base-lowest:     var(--vt-canvas) !important;
+    --background-base-lower:      var(--vt-surface-1) !important;
+    --background-base-low:        var(--vt-surface-0) !important;
+    --bg-base-primary:            var(--vt-surface-0) !important;
+    --bg-base-secondary:          var(--vt-surface-1) !important;
+    --bg-base-tertiary:           var(--vt-canvas) !important;
+    --background-surface-high:    var(--vt-surface-2) !important;
+    --background-surface-higher:  var(--vt-surface-2) !important;
+    --background-surface-highest: var(--vt-surface-3) !important;
+    --bg-surface-overlay:         var(--vt-surface-2) !important;
+    --bg-surface-raised:          var(--vt-surface-2) !important;
+    --bg-mod-faint:               var(--vt-msg-hover) !important;
+    --bg-mod-subtle:              var(--vt-hover) !important;
+    --bg-mod-normal:              var(--vt-active) !important;
+    --bg-mod-strong:              color-mix(in srgb, {foreground} 18%, transparent) !important;
+
+    --chat-background-default:    var(--vt-surface-0) !important;
+    --chat-text-muted:            var(--vt-text-muted) !important;
+    --chat-border:                var(--vt-border) !important;
+    --home-background:            var(--vt-surface-0) !important;
+    --channeltextarea-background: var(--vt-surface-1) !important;
+    --input-background:           var(--vt-surface-1) !important;
+    --card-primary-bg:            var(--vt-surface-1) !important;
+    --card-secondary-bg:          var(--vt-surface-2) !important;
+    --modal-background:           var(--vt-surface-1) !important;
+    --modal-footer-background:    var(--vt-surface-2) !important;
+    --background-floating:        var(--vt-surface-2) !important;
+    --background-nested-floating: var(--vt-surface-3) !important;
+
+    /* backgrounds — legacy tokens */
+    --background-primary:           var(--vt-surface-0) !important;
+    --background-secondary:         var(--vt-surface-1) !important;
+    --background-secondary-alt:     var(--vt-surface-2) !important;
+    --background-tertiary:          var(--vt-canvas) !important;
+    --background-accent:            var(--vt-surface-3) !important;
+    --background-modifier-hover:    var(--vt-hover) !important;
+    --background-modifier-active:   var(--vt-active) !important;
+    --background-modifier-selected: var(--vt-selected) !important;
+    --background-modifier-accent:   var(--vt-border) !important;
+    --background-message-hover:     var(--vt-msg-hover) !important;
+    --background-mentioned:         var(--vt-accent-soft) !important;
+    --background-mentioned-hover:   var(--vt-accent-mid) !important;
+    --background-message-highlight: var(--vt-hover) !important;
+    --background-message-highlight-hover: var(--vt-active) !important;
+
+    /* text & icons */
+    --text-default:              var(--vt-text) !important;
+    --text-normal:               var(--vt-text) !important;
+    --text-strong:               var(--vt-text-strong) !important;
+    --text-muted:                var(--vt-text-muted) !important;
+    --text-subtle:               var(--vt-text-muted) !important;
+    --text-link:                 var(--vt-accent-text) !important;
+    --text-brand:                var(--vt-accent-text) !important;
+    --text-positive:             var(--vt-online) !important;
+    --text-warning:              var(--vt-idle) !important;
+    --text-danger:               var(--vt-dnd) !important;
+
+    --header-primary:            var(--vt-text-strong) !important;
+    --header-secondary:          var(--vt-text-muted) !important;
+    --channels-default:          var(--vt-text-muted) !important;
+    --channel-icon:              var(--vt-text-muted) !important;
+
+    --interactive-normal:        var(--vt-text-muted) !important;
+    --interactive-hover:         var(--vt-text-strong) !important;
+    --interactive-active:        var(--vt-text-strong) !important;
+    --interactive-muted:         var(--vt-text-faint) !important;
+    --interactive-text-default:  var(--vt-text-muted) !important;
+    --interactive-text-hover:    var(--vt-text-strong) !important;
+    --interactive-text-active:   var(--vt-text-strong) !important;
+
+    --icon-primary:              var(--vt-text-strong) !important;
+    --icon-secondary:            var(--vt-text-muted) !important;
+    --icon-muted:                var(--vt-text-faint) !important;
+    --icon-subtle:               var(--vt-text-faint) !important;
+
+    /* borders */
+    --border-faint:  color-mix(in srgb, {foreground} 6%, transparent) !important;
+    --border-subtle: var(--vt-border) !important;
+    --border-normal: var(--vt-border-strong) !important;
+    --border-strong: var(--vt-accent-border) !important;
+
+    /* brand & mentions */
+    --brand-500:                 var(--vt-accent) !important;
+    --brand-560:                 var(--vt-accent-hover) !important;
+    --brand-600:                 var(--vt-accent-deep) !important;
+    --brand-experiment:          var(--vt-accent) !important;
+    --brand-experiment-500:      var(--vt-accent) !important;
+    --brand-experiment-560:      var(--vt-accent-hover) !important;
+    --brand-experiment-600:      var(--vt-accent-deep) !important;
+    --brand-experiment-15a:      var(--vt-accent-soft) !important;
+    --brand-experiment-20a:      var(--vt-accent-mid) !important;
+    --brand-experiment-30a:      var(--vt-accent-mid) !important;
+    --control-brand-foreground:     var(--vt-accent-text) !important;
+    --control-brand-foreground-new: var(--vt-accent-text) !important;
+    --mention-background:        var(--vt-accent-soft) !important;
+    --mention-foreground:        var(--vt-accent-text) !important;
+
+    /* status */
+    --status-positive:           var(--vt-online) !important;
+    --status-warning:            var(--vt-idle) !important;
+    --status-danger:             var(--vt-dnd) !important;
+
+    /* scrollbars */
+    --scrollbar-thin-thumb:      var(--vt-active) !important;
+    --scrollbar-thin-track:      transparent !important;
+    --scrollbar-auto-thumb:      var(--vt-active) !important;
+    --scrollbar-auto-track:      transparent !important;
+    --scrollbar-auto-scrollbar-color-thumb: var(--vt-active) !important;
+    --scrollbar-auto-scrollbar-color-track: transparent !important;
+
+    /* kill heavy elevation shadows in favor of crisp hairline borders */
+    --elevation-stroke: 0 0 0 1px var(--vt-border) !important;
+    --elevation-low:    none !important;
+    --elevation-medium: 0 6px 20px color-mix(in srgb, #000000 28%, transparent) !important;
+    --elevation-high:   var(--vt-shadow-drawer) !important;
+}
+
+/* ── 3. Base Surfaces, Scrollbars & Typography Polish ──────────────────── */
+
+html,
+body,
+#app-mount {
+    background-color: var(--vt-canvas) !important;
+    color: var(--vt-text);
+}
+
+::-webkit-scrollbar {
+    width: 4px !important;
+    height: 4px !important;
+}
+::-webkit-scrollbar-thumb {
+    background: var(--vt-active) !important;
+    border-radius: 999px !important;
+    border: none !important;
+}
+::-webkit-scrollbar-track {
+    background: transparent !important;
+}
+
+/* Compact mode: Cantarell is slightly wider than gg sans so timestamps wrap */
+div[class*="compact_"] time {
+    white-space: nowrap;
+    font-size: 0.65rem;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── 4. Shared Vitrina Shell Geometry ──────────────────────────────────── */
+
+div[class*="base_"] {
+    background-color: var(--vt-canvas) !important;
+}
+
+/* No top window bar: the compositor owns move/close. */
+div[data-fullscreen] > div[data-window-chrome] {
+    display: none !important;
+}
+
+/* Main app row (sidebar + page/chat) */
+div[class*="base_"] > div[class*="content_"] {
+    background-color: var(--vt-canvas) !important;
+    padding: var(--vt-gap);
+    gap: var(--vt-gap);
+    box-sizing: border-box;
+}
+
+/* Server rail island */
+nav[class*="guilds_"] {
+    background-color: var(--vt-surface-1) !important;
+    border: 1px solid var(--vt-border) !important;
+    border-radius: var(--vt-radius) !important;
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
+/* Channel / DM sidebar island */
+[class*="sidebarList_"] {
+    background-color: var(--vt-surface-1) !important;
+    border: 1px solid var(--vt-border) !important;
+    border-radius: var(--vt-radius) !important;
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
+/* User / voice status panel */
+section[class*="panels_"] {
+    background-color: var(--vt-surface-2) !important;
+    border: 1px solid var(--vt-border) !important;
+    border-radius: var(--vt-radius) !important;
+    box-shadow: none !important;
+    box-sizing: border-box;
+}
+
+/* Main page / chat / friends island */
+div[class*="base_"] > div[class*="content_"] > div[class*="page_"],
+div[class*="base_"] > div[class*="content_"] > div[class*="chat_"] {
+    background-color: var(--vt-surface-0) !important;
+    border: 1px solid var(--vt-border) !important;
+    border-radius: var(--vt-radius) !important;
+    overflow: hidden;
+    box-sizing: border-box;
+    min-width: 0;
+}
+
+/* Channel header bar */
+section[class*="title_"] {
+    background-color: var(--vt-surface-0) !important;
+    border-bottom: 1px solid var(--vt-border) !important;
+    box-shadow: none !important;
+}
+
+/* Member list & DM profile sidebar separation */
+div[class*="membersWrap_"],
+aside[class*="profilePanel_"] {
+    background-color: var(--vt-surface-1) !important;
+    border-left: 1px solid var(--vt-border) !important;
+}
+
+div[class*="membersWrap_"] div[class*="members_"] {
+    background-color: var(--vt-surface-1) !important;
+}
+
+/* ── 5. Chat, Composer, Code Blocks, Embeds & Popouts ──────────────────── */
+
+/* Message composer */
+form[class*="form_"] div[class*="channelTextArea_"] {
+    background-color: var(--vt-surface-1) !important;
+    border: 1px solid var(--vt-border) !important;
+    border-radius: var(--vt-radius) !important;
+    transition: border-color 120ms ease;
+}
+
+form[class*="form_"] div[class*="channelTextArea_"]:focus-within {
+    border-color: var(--vt-accent-border) !important;
+}
+
+form[class*="form_"] div[class*="scrollableContainer_"] {
+    background-color: transparent !important;
+}
+
+/* Remove Discord's harsh gradient above composer */
+form[class*="form_"]::before,
+div[class*="chatContent_"] form[class*="form_"]::before {
+    display: none !important;
+}
+
+/* Selected / active channel pill */
+li[class*="containerDefault_"] div[class*="modeSelected_"] > div[class*="link_"],
+a[class*="interactiveSelected_"] {
+    background-color: var(--vt-selected) !important;
+    border-radius: var(--vt-radius-sm) !important;
+    box-shadow: inset 2px 0 0 var(--vt-accent);
+}
+
+/* Unread channel dot: Discord uses the muted channel colour for ordinary
+   unreads, which disappears against the sidebar surface */
+[class*="sidebarList_"] li [class*="unread_"] {
+    background-color: var(--vt-text-strong) !important;
+}
+
+/* Mentioned message accent bar */
+div[class*="mentioned_"]::before {
+    background-color: var(--vt-accent) !important;
+    width: 2px !important;
+}
+
+/* Code blocks & inline code */
+pre > code {
+    background-color: var(--vt-surface-2) !important;
+    border: 1px solid var(--vt-border) !important;
+    border-radius: var(--vt-radius-sm) !important;
+    font-family: var(--font-code) !important;
+}
+
+code.inline {
+    background-color: var(--vt-surface-2) !important;
+    border-radius: 5px !important;
+    font-family: var(--font-code) !important;
+}
+
+/* Embeds & file cards */
+article[class*="embedFull_"] {
+    background-color: var(--vt-surface-1) !important;
+    border-radius: var(--vt-radius-sm) !important;
+    border-top: 1px solid var(--vt-border);
+    border-right: 1px solid var(--vt-border);
+    border-bottom: 1px solid var(--vt-border);
+}
+
+/* Menus, popouts, modals, tooltips */
+div[class*="menu_"],
+div[class*="popout_"],
+div[class*="tooltip_"],
+div[class*="root_"][role="dialog"] {
+    border: 1px solid var(--vt-border-strong) !important;
+    border-radius: var(--vt-radius) !important;
+}
+
+/* ── 6. HORIZONTAL MODE (Landscape & Wide: >= 960px) ───────────────────── */
+@media (min-width: 960px) and (orientation: landscape) {
+    div[class*="sidebar_"] {
+        display: flex !important;
+        flex-direction: row !important;
+        gap: var(--vt-gap);
+        overflow: visible !important;
+        position: relative;
+        background-color: transparent !important;
+    }
+
+    nav[class*="guilds_"] {
+        width: var(--vt-rail-w) !important;
+        min-width: var(--vt-rail-w) !important;
+        flex-shrink: 0;
+    }
+
+    [class*="sidebarList_"] {
+        min-width: 210px;
+    }
+
+    /* User & voice panel stays persistently visible in landscape */
+    section[class*="panels_"] {
+        opacity: 1 !important;
+        visibility: visible !important;
+        pointer-events: auto !important;
+        transform: none !important;
+    }
+}
+
+/* ── 7. VERTICAL MODE (Portrait OR Narrow: <= 959px) ─────────────────────
+   Designed for rotated 768x1366 vertical monitors and narrow tiled panes:
+   • Navigation is hidden: Ctrl+K (vesktop-switcher/) is the main way
+     around. Discord's own switcher gets a taller result list, if used.
+   • A thin line along the top edge remains. It lights up for unread channels
+     in this server and for mentions anywhere; hovering it drops the
+     navigation over the chat:
+       - servers in a single row that scrolls sideways
+       - channels / DMs in columns of --vt-channel-rows rows, likewise
+       - the user & voice panel
+   • Member list (when toggled on) collapses to a 54px avatar rail on the
+     right and expands leftward on hover so chat keeps ~90% of screen width.
+
+   Sideways scrolling: a mouse wheel only scrolls vertically, so both strips
+   are vertical scrollers rotated by -90deg with their contents rotated back.
+   ─────────────────────────────────────────────────────────────────────── */
+@media (orientation: portrait), (max-width: 959px) {
+    :root,
+    .theme-dark,
+    .theme-light,
+    .visual-refresh {
+        --vt-gap:    4px;
+        --vt-radius: 10px;
+        --vt-rail-w: 48px; /* height of the server row */
+
+        --vt-channel-rows:  5;
+        --vt-channel-row-h: 40px;
+        --vt-channel-col-w: 210px;
+        --vt-channel-col-gap: 28px;
+        --vt-channels-h: calc(var(--vt-channel-rows) * var(--vt-channel-row-h));
+    }
+
+    /* App shell. Area names are Discord's own, so its notice bar still lands
+       in the right row. */
+    div[data-fullscreen] > div[class*="content_"] {
+        display: grid !important;
+        grid-template-areas:
+            "guildsList"
+            "notice"
+            "page" !important;
+        grid-template-columns: minmax(0, 1fr) !important;
+        grid-template-rows: auto auto minmax(0, 1fr) !important;
+        gap: 0 !important;
+    }
+
+    div[data-fullscreen] > div[class*="content_"] > div[class*="page_"],
+    div[data-fullscreen] > div[class*="content_"] > div[class*="chat_"] {
+        grid-area: page !important;
+    }
+
+    /* Dissolve the sidebar box so its children join the shell grid; :hover and
+       :focus-within still work through it */
+    div[data-fullscreen] > div[class*="content_"] > div[class*="sidebar_"]:not([class*="hidden_"]) {
+        display: contents !important;
+    }
+    div[data-fullscreen] > div[class*="content_"] > div[class*="sidebar_"]::after {
+        content: none !important;
+    }
+    div[class*="sidebarResizeHandle_"] {
+        display: none !important;
+    }
+
+    /* Top edge line: hover target for the navigation, and unread indicator.
+       Taller than it looks, and reaches up to the window edge.
+       The unread state comes from the vesktop-switcher plugin. */
+    div[data-fullscreen] > div[class*="content_"] > div[class*="sidebar_"]::before {
+        content: "";
+        grid-area: guildsList;
+        height: 10px;
+        margin-top: calc(-1 * var(--vt-gap));
+        background: linear-gradient(var(--vt-edge, var(--vt-border-strong)) 0 0)
+            center / 96px 3px no-repeat;
+    }
+    :root[data-fsw-unread="server"] div[data-fullscreen] > div[class*="content_"] > div[class*="sidebar_"] {
+        --vt-edge: var(--vt-text-strong);
+    }
+    :root[data-fsw-unread="mentions"] div[data-fullscreen] > div[class*="content_"] > div[class*="sidebar_"] {
+        --vt-edge: var(--vt-dnd);
+    }
+
+    /* Everything below overlays the chat and is hidden until hovered. The
+       closing delay forgives brief slips off the edge. */
+    nav[class*="guilds_"],
+    [class*="sidebarList_"],
+    section[class*="panels_"] {
+        grid-area: page !important;
+        align-self: start;
+        z-index: 202 !important;
+        border-color: var(--vt-accent-border) !important;
+        box-shadow: var(--vt-shadow-drawer) !important;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transition:
+            opacity 140ms var(--vt-ease) 300ms,
+            visibility 0s linear 440ms;
+    }
+    div[data-fullscreen] > div[class*="content_"] > div[class*="sidebar_"]:hover > :is(nav[class*="guilds_"], [class*="sidebarList_"], section[class*="panels_"]) {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+        transition-delay: 0s;
+    }
+
+    /* Quick switcher: use the tall screen */
+    [class*="quickswitcher_"] {
+        --custom-quickswitcher-results-height: min(55vh, 720px) !important;
+    }
+
+    /* ── server row ── */
+    nav[class*="guilds_"] {
+        position: relative !important;
+        container-type: size;
+        width: auto !important;
+        height: calc(var(--vt-rail-w) + 2px) !important;
+        margin: 0 !important;
+        /* Discord fades out the bottom of its vertical rail */
+        -webkit-mask: none !important;
+        mask: none !important;
+    }
+
+    nav[class*="guilds_"] > [class*="tree_"] {
+        position: absolute !important;
+        top: 0;
+        left: 0;
+        width: var(--vt-rail-w) !important;
+        height: 100cqw !important;
+        transform-origin: 0 0;
+        transform: translateY(var(--vt-rail-w)) rotate(-90deg);
+    }
+    nav[class*="guilds_"] [class*="scroller_"] {
+        padding: 4px 0 !important;
+        scrollbar-width: none !important;
+    }
+    nav[class*="guilds_"] [class*="scroller_"]::-webkit-scrollbar {
+        display: none !important;
+    }
+
+    /* Turn icons upright. The first child is the unread pill, which stays
+       rotated and so sits under the icon. */
+    nav[class*="guilds_"] [class*="listItem_"] > :not(:first-child),
+    nav[class*="guilds_"] [class*="listItem_"] > :only-child:not([class*="guildSeparator_"]),
+    nav[class*="guilds_"] [class*="unreadMentionsBar_"] {
+        transform: rotate(90deg);
+    }
+
+    /* ── channel / DM columns ── */
+    [class*="sidebarList_"] {
+        position: relative !important;
+        container-type: size !important;
+        width: auto !important;
+        min-width: 0 !important;
+        max-width: none !important;
+        height: calc(var(--vt-channels-h) + 2px) !important;
+        margin: calc(var(--vt-rail-w) + 2px + var(--vt-gap)) 0 0 0 !important;
+        padding: 0 !important;
+    }
+
+    /* The rotated scroller */
+    [class*="sidebarList_"] > nav {
+        display: block !important;
+        position: absolute !important;
+        top: 0;
+        left: 0;
+        width: var(--vt-channels-h) !important;
+        height: 100cqw !important;
+        overflow: hidden auto !important;
+        scrollbar-width: none !important;
+        transform-origin: 0 0;
+        transform: translateY(var(--vt-channels-h)) rotate(-90deg);
+    }
+
+    /* Server name or DM search: sits in the first cell of the first column */
+    [class*="sidebarList_"] > nav > [class*="searchBar_"],
+    [class*="sidebarList_"] > nav > :first-child:not(#channels):not([class*="scroller_"]) {
+        position: absolute !important;
+        top: 0 !important;
+        left: 0 !important;
+        width: var(--vt-channel-col-w) !important;
+        height: var(--vt-channel-row-h) !important;
+        min-height: 0 !important;
+        z-index: 2;
+        box-sizing: border-box;
+        border-bottom: none !important;
+        transform-origin: 0 0;
+        transform: translateX(var(--vt-channels-h)) rotate(90deg);
+    }
+
+    /* Discord only renders the rows that fit this element's height, so it is
+       made far taller than the strip to get every channel rendered. The excess
+       ends up beyond the rotated scroller's start edge, where it is clipped and
+       cannot be scrolled to. Only while open, though: drawing every channel on
+       each server switch is slow, so when hidden it gets a normal height. */
+    #channels,
+    nav[class*="privateChannels_"] > [class*="scroller_"] {
+        position: absolute !important;
+        top: 0 !important;
+        left: 0 !important;
+        width: var(--vt-channel-col-w) !important;
+        height: 100vh !important;
+        transition: height 0s linear 440ms; /* after the menu has faded out */
+        max-height: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        overflow: visible !important;
+        contain: none !important;
+        transform-origin: 0 0;
+        transform: translateX(var(--vt-channels-h)) rotate(90deg);
+    }
+
+    div[data-fullscreen] > div[class*="content_"] > div[class*="sidebar_"]:hover :is(#channels, nav[class*="privateChannels_"] > [class*="scroller_"]) {
+        height: 12000px !important;
+        transition-delay: 0s;
+    }
+
+    #channels > ul,
+    nav[class*="privateChannels_"] > [class*="scroller_"] > ul {
+        height: var(--vt-channels-h) !important;
+        columns: var(--vt-channel-col-w) auto;
+        column-gap: var(--vt-channel-col-gap);
+        column-fill: auto;
+    }
+
+    /* Keeps the first cell free for the server name / DM search */
+    #channels > ul::before,
+    nav[class*="privateChannels_"] > [class*="scroller_"] > ul::before {
+        content: "";
+        display: block;
+        height: var(--vt-channel-row-h);
+    }
+
+    /* Spacers and dividers only make sense in one long column */
+    #channels > ul > div:not([class]),
+    #channels > ul > [class*="sectionDivider_"],
+    nav[class*="privateChannels_"] > [class*="scroller_"] > ul > div {
+        display: none !important;
+    }
+
+    /* Uniform rows, so a column holds exactly --vt-channel-rows of them */
+    nav[class*="privateChannels_"] > [class*="scroller_"] > ul > :is(li, h2) {
+        height: var(--vt-channel-row-h) !important;
+        margin-block: 0 !important;
+        padding-block: 0 !important;
+        box-sizing: border-box;
+        overflow: hidden;
+        break-inside: avoid;
+    }
+    /* DM rows are taller than one row by default; shrink every layer */
+    nav[class*="privateChannels_"] > [class*="scroller_"] > ul > li :is([class*="interactive_"], [class*="link_"], [class*="layout_"]) {
+        height: 100% !important;
+        min-height: 0 !important;
+        margin-block: 0 !important;
+        padding-block: 0 !important;
+        box-sizing: border-box;
+    }
+    /* breathing room between neighbouring highlights */
+    nav[class*="privateChannels_"] > [class*="scroller_"] > ul > li {
+        padding-block: 2px !important;
+    }
+    #channels > ul > li {
+        margin-block: 0 !important;
+        padding-block: 3px !important;
+    }
+    #channels li [class*="link_"],
+    #channels li[class*="containerDefault_"] > :first-child {
+        min-height: calc(var(--vt-channel-row-h) - 6px) !important;
+        padding-block: 0 !important;
+        margin-block: 0 !important;
+        box-sizing: border-box;
+        justify-content: center;
+        break-inside: avoid;
+    }
+
+    /* Readable names: brighter than Discord's muted default, unread ones bold */
+    #channels {
+        --channels-default: color-mix(in srgb, {foreground} 80%, {background});
+    }
+    #channels [class*="modeUnread"] [class*="name_"] {
+        font-weight: 700 !important;
+    }
+    [class*="sidebarList_"] > nav > div > header {
+        border-bottom: none !important;
+    }
+
+    /* Category headings. The li looks the same for channels and categories, so
+       match the heading inside it. */
+    #channels > ul > li > [class*="wrapperCommon_"] {
+        border-bottom: 1px solid var(--vt-accent-border);
+    }
+    #channels > ul > li > [class*="wrapperCommon_"] :is(h3, h3 *, [class*="name_"]) {
+        color: var(--vt-accent-text) !important;
+        font-weight: 700 !important;
+    }
+
+    /* Each category starts its own column, with a rule before it (a break before
+       the heading carries over to its li). Exceptions: one right at the start
+       shares a column with the server name, and collapsed ones stack up instead
+       of wasting a column each. */
+    #channels > ul > li:not(:nth-child(-n + 2 of li)) > [class*="wrapperCommon_"]:not([class*="collapsed_"]) {
+        break-before: column;
+    }
+    #channels > ul > li:not(:nth-child(-n + 2 of li)) > [class*="wrapperCommon_"]:not([class*="collapsed_"])::before {
+        content: "";
+        position: absolute;
+        top: 1px;
+        left: calc(var(--vt-channel-col-gap) / -2);
+        width: 1px;
+        height: calc(var(--vt-channels-h) - 8px);
+        background: var(--vt-border-strong);
+    }
+
+    /* ── user & voice panel ── */
+    section[class*="panels_"] {
+        position: relative !important;
+        inset: auto !important;
+        width: var(--vt-drawer-w) !important;
+        margin: calc(var(--vt-rail-w) + var(--vt-channels-h) + 4px + 2 * var(--vt-gap)) 0 0 0 !important;
+    }
+
+    /* Right member list: slim 54px avatar rail that expands leftward on hover */
+    div[class*="membersWrap_"] {
+        position: relative !important;
+        z-index: 50 !important;
+        width: 54px !important;
+        min-width: 54px !important;
+        max-width: 54px !important;
+        overflow: visible !important;
+    }
+
+    div[class*="membersWrap_"] > div[class*="members_"] {
+        position: absolute !important;
+        top: 0 !important;
+        bottom: 0 !important;
+        right: 0 !important;
+        width: 54px !important;
+        border-left: 1px solid var(--vt-border);
+        transition:
+            width 140ms var(--vt-ease),
+            box-shadow 140ms var(--vt-ease),
+            border-color 140ms var(--vt-ease);
+    }
+
+    div[class*="membersWrap_"]:hover > div[class*="members_"],
+    div[class*="membersWrap_"]:focus-within > div[class*="members_"] {
+        width: min(65vw, 240px) !important;
+        border-left-color: var(--vt-accent-border) !important;
+        box-shadow: -12px 0 32px color-mix(in srgb, #000000 38%, transparent) !important;
+    }
+
+    /* Keep DM user profile sidebar from crushing chat on vertical screens */
+    aside[class*="profilePanel_"] {
+        width: min(65vw, 280px) !important;
+        min-width: 0 !important;
+    }
+
+    /* Tighter header & composer spacing for vertical reading comfort */
+    section[class*="title_"] {
+        min-height: 42px !important;
+        height: 42px !important;
+        padding-left: 8px !important;
+        padding-right: 8px !important;
+    }
+
+    form[class*="form_"] {
+        padding-left: 8px !important;
+        padding-right: 8px !important;
+    }
+
+    /* Prevent wide media/embeds from causing horizontal scroll on 768px width */
+    div[class*="chatContent_"] article[class*="embedFull_"],
+    div[class*="chatContent_"] pre {
+        max-width: 100% !important;
+    }
+}
+
+/* ── 8. Ultra-Narrow Safety (<= 540px: narrow tiled panes) ─────────────── */
+@media (max-width: 540px) {
+    :root,
+    .theme-dark,
+    .theme-light,
+    .visual-refresh {
+        --vt-rail-w: 48px;
+    }
+
+    /* Hide channel topic text in header when space is very tight */
+    section[class*="title_"] div[class*="topic_"],
+    section[class*="title_"] div[class*="divider_"] {
+        display: none !important;
+    }
+}
+
+/* ── 9. Reduced Motion ─────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+    [class*="sidebarList_"],
+    section[class*="panels_"],
+    div[class*="membersWrap_"] > div[class*="members_"],
+    form[class*="form_"] div[class*="channelTextArea_"] {
+        transition: none !important;
+    }
+}

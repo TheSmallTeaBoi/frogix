@@ -4,6 +4,37 @@ User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first. Each entry starts with a `## YYYY-MM-DD — <title>`
 heading; `frogix-changelog` uses those headings to track what you have read.
 
+## 2026-12-24 — Discord theme: Ctrl+K navigation, no top bar
+
+- Ctrl+K in Vesktop now opens the frogix switcher: unread channels grouped by
+  server, then recent ones. Type to search everything, or press Tab to browse a
+  server's channels by category. Restart Vesktop after rebuilding to get it.
+- In the switcher, Shift+Enter marks the selected channel or server as read, and
+  "Mark all as read" (Ctrl+Shift+Enter, twice) clears everything it lists.
+- Added `frogix.vesktop.switcher.enable` (on by default). It builds Vencord from
+  source, so Vencord now updates with the flake instead of by itself. Set it to
+  `false` to go back.
+- In portrait and narrow windows, the server and channel lists are now hidden.
+- Hover the line at the top edge to drop down the servers, channels (in columns
+  by category), and voice panel. The line turns bright when the current server
+  has unread channels, and red when you have mentions.
+- Switching channels no longer triggers heavy page restyling from the theme. The
+  line's unread colours now come from the switcher, so it stays dim if you turn
+  that off.
+- Unread channel dots are brighter in every layout.
+- Removed Discord's top bar, including its back/forward, inbox, help, and window
+  buttons.
+
+## 2026-12-24 — Standalone dual-orientation Discord CSS
+
+- Replaced the `midnight`-based Discord theme with a standalone, from-scratch
+  `vitrina` stylesheet (`modules/home-manager/vesktop-vitrina.css`) with zero
+  external `@import`s and hash-independent selectors.
+- Added automatic horizontal/vertical layout switching via CSS media queries:
+  landscape screens get persistent multi-pane vitrina islands, while portrait
+  and narrow windows (`<= 959px`) get the compact layout described above, with a
+  hover-expandable member avatar rail.
+
 ## 2026-12-23 — Vitrina Appearance tile icon fix
 
 - Fixed the Appearance tile icon in Vitrina's control center, replacing the

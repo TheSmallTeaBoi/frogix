@@ -1,0 +1,237 @@
+/* Uses Discord's own colour tokens, so it follows whichever theme is active */
+.vc-fsw-root {
+    position: fixed;
+    top: 8vh;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: min(680px, calc(100vw - 24px));
+    max-height: 80vh;
+    overflow: hidden;
+    pointer-events: auto;
+    color: var(--text-default);
+    background: var(--background-surface-high);
+    border: 1px solid var(--border-normal);
+    border-radius: 12px;
+    box-shadow: var(--shadow-high, 0 12px 32px rgb(0 0 0 / 40%));
+}
+
+.vc-fsw-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.vc-fsw-scope {
+    flex: none;
+    max-width: 45%;
+    padding: 4px 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-strong);
+    background: var(--background-mod-strong, var(--bg-mod-strong));
+    border-radius: 6px;
+}
+
+.vc-fsw-input {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    font: 500 20px/28px var(--font-primary);
+    color: var(--text-strong);
+    background: none;
+    border: 0;
+    outline: 0;
+}
+
+.vc-fsw-input::placeholder {
+    color: var(--text-muted);
+}
+
+.vc-fsw-results {
+    flex: 1;
+    min-height: 0;
+    padding: 6px 8px 10px;
+    overflow-y: auto;
+}
+
+.vc-fsw-section + .vc-fsw-section {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.vc-fsw-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-muted);
+}
+
+.vc-fsw-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+    padding: 0 12px 0 16px;
+    font-size: 16px;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.vc-fsw-selected {
+    background: var(--background-modifier-selected, var(--background-mod-strong));
+}
+
+.vc-fsw-dot {
+    position: absolute;
+    left: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+}
+
+.vc-fsw-unread .vc-fsw-dot {
+    background: var(--text-strong);
+}
+
+.vc-fsw-unread .vc-fsw-name {
+    font-weight: 700;
+    color: var(--text-strong);
+}
+
+.vc-fsw-icon,
+.vc-fsw-symbol {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    color: var(--text-muted);
+}
+
+.vc-fsw-icon {
+    font-size: 11px;
+    background: var(--background-mod-normal, var(--bg-mod-normal));
+    border-radius: 7px;
+}
+
+.vc-fsw-title .vc-fsw-icon {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+}
+
+.vc-fsw-name {
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-fsw-context {
+    flex: 1 1 0;
+    min-width: 25%;
+    overflow: hidden;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+.vc-fsw-mentions {
+    flex: none;
+    min-width: 18px;
+    margin-left: auto;
+    padding: 0 5px;
+    box-sizing: border-box;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+    color: #fff;
+    background: var(--status-danger);
+    border-radius: 9px;
+}
+
+.vc-fsw-empty {
+    padding: 32px;
+    text-align: center;
+    color: var(--text-muted);
+}
+
+.vc-fsw-hints {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    padding: 8px 18px;
+    font-size: 12px;
+    color: var(--text-muted);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.vc-fsw-hints kbd {
+    padding: 1px 5px;
+    font-family: var(--font-code);
+    background: var(--background-mod-normal, var(--bg-mod-normal));
+    border-radius: 4px;
+}
+
+.vc-fsw-mark,
+.vc-fsw-check {
+    flex: none;
+    font: 600 12px/18px var(--font-primary);
+    color: var(--text-muted);
+    background: none;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.vc-fsw-mark {
+    max-width: 240px;
+    margin-left: auto;
+    padding: 1px 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-fsw-check {
+    width: 24px;
+    height: 24px;
+    margin-left: auto;
+    font-size: 15px;
+    visibility: hidden;
+}
+
+.vc-fsw-mentions + .vc-fsw-check,
+.vc-fsw-context ~ .vc-fsw-check {
+    margin-left: 0;
+}
+
+.vc-fsw-selected .vc-fsw-check {
+    visibility: visible;
+}
+
+.vc-fsw-mark:hover,
+.vc-fsw-check:hover {
+    color: var(--text-strong);
+    background: var(--background-mod-strong, var(--bg-mod-strong));
+}
+
+.vc-fsw-confirming,
+.vc-fsw-confirming:hover {
+    color: #fff;
+    background: var(--status-danger);
+}

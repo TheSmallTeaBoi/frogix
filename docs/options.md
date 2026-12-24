@@ -3637,6 +3637,32 @@ false
 
 
 
+## frogix.vesktop.switcher.enable
+
+
+
+Replace Discord’s Ctrl+K with the frogix switcher: unread channels
+grouped by server, recent channels, and Tab to browse a server’s
+channels by category. It is a Vencord plugin, so enabling it builds
+Vencord from source and pins it to the nixpkgs version instead of
+letting Vesktop download updates.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
 ## frogix.vitrina.enable
 
 
