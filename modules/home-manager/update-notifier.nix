@@ -441,7 +441,7 @@ let
         done
         printf 'Merge by hand instead, resolving any conflicts:\n' >&2
         printf '  git -C %q fetch %q %q\n' "$REPO_DIR" "$REPO_URL" "$BRANCH" >&2
-        printf '  git -C %q merge FETCH_HEAD\n' "$REPO_DIR" >&2
+        printf '  git -C %q merge -X no-renames FETCH_HEAD\n' "$REPO_DIR" >&2
         exit 1
       fi
 
