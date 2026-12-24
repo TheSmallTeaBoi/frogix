@@ -32,6 +32,15 @@ heading; `frogix-changelog` uses those headings to track what you have read.
   AdGuard, regional, and adult-site lists are gone. Run `:adblock-update` after
   rebuilding.
 
+## 2026-12-24 — Focused window gets CPU priority (opt-in)
+
+- Added `frogix."focus-priority".enable`: when the CPU is busy, the focused
+  niri window's app gets a larger share than background apps
+  (`frogix."focus-priority".weight`, default 1000 against 100).
+- Enabling it turns off the scx_lavd scheduler, which ignores CPU weights.
+- Vitrina now starts each app in its own systemd scope instead of as a child of
+  the bar, so every launched app gets its own priority.
+
 ## 2026-12-24 — SponsorBlock with visible feedback in qutebrowser
 
 - Replaced the third-party SponsorBlock userscript with an in-tree one: skips

@@ -725,6 +725,54 @@ string
 
 
 
+## frogix.focus-priority.enable
+
+
+
+give the focused niri window’s application a larger share of the CPU
+than background applications whenever the CPU is busy. Turns off the
+scx_lavd scheduler that ` frogix.boot ` enables, because it ignores
+these priorities. Applications launched from the same process share one
+priority.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
+## frogix.focus-priority.weight
+
+
+
+CPU weight of the focused application; background applications have 100
+
+
+
+*Type:*
+integer between 100 and 10000 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+1000
+```
+
+
+
+
 ## frogix.gaming.enable
 
 

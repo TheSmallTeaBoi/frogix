@@ -13,6 +13,7 @@
     ./input.nix
     ./boot.nix
     ./emeet-linux.nix
+    ./focus-priority.nix
     ./music-making.nix
     ./networkd.nix
     ./packages.nix

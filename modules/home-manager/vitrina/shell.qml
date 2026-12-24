@@ -1068,6 +1068,16 @@ ShellRoot {
         launcherIndex = (launcherIndex + step + count) % count
     }
 
+    /* Start an app in its own systemd scope. A plain child would share the
+       shell's cgroup, and with it one CPU priority (frogix.focus-priority)
+       and one OOM/accounting unit, with every other launched app. */
+    function launchDetached(command, workingDirectory) {
+        Quickshell.execDetached({
+            command: ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=app.slice", "--", ...command],
+            workingDirectory: workingDirectory || ""
+        })
+    }
+
     function launcherActivate(index) {
         if (index < 0 || index >= launcherItems.length)
             return
@@ -1075,7 +1085,7 @@ ShellRoot {
         if (item.kind === "app") {
             const entry = DesktopEntries.byId(item.entryId)
             if (entry)
-                entry.execute()
+                launchDetached(entry.command, entry.workingDirectory)
         } else if (item.kind === "window") {
             /* let the overlay drop keyboard focus first, otherwise niri
                restores focus to the previously focused window */
@@ -1085,7 +1095,7 @@ ShellRoot {
             launcherFocusTimer.restart()
             return
         } else if (item.kind === "file") {
-            Quickshell.execDetached(["xdg-open", item.path])
+            launchDetached(["xdg-open", item.path])
         } else if (item.kind === "clipboard") {
             /* copy value back to clipboard and re-store to move to top */
             shell.closeLauncher()
@@ -7317,7 +7327,7 @@ ShellRoot {
                                                         cursorShape: Qt.PointingHandCursor
                                                         onClicked: {
                                                             island.closeOverlays()
-                                                            Quickshell.execDetached(["kitty", "-e", "sh", "-c", "command -v btop >/dev/null 2>&1 && exec btop || exec top"])
+                                                            shell.launchDetached(["kitty", "-e", "sh", "-c", "command -v btop >/dev/null 2>&1 && exec btop || exec top"])
                                                         }
                                                     }
                                                 }
