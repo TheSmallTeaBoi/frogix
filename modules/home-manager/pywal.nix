@@ -44,6 +44,10 @@ let
   #   vitrina/kitty  -> through the pywal cache (colors.json / colors-kitty.conf)
   #   GTK/libadwaita -> through dconf (color-scheme + theme variant)
   riceModeFile = "${config.home.homeDirectory}/.config/rice/mode";
+  # Persists the active wallpaper path under ~/.config (which survives re-login
+  # and impermanent reboots) so disabling shuffle in vitrina keeps the chosen
+  # wallpaper across login, unlock, and DPMS resume.
+  riceWallpaperFile = "${config.home.homeDirectory}/.config/rice/wallpaper";
 
   # pywal's -l palette gets the background/foreground right but keeps the
   # wallpaper's original accent hues, which were picked to sit on a dark
@@ -136,6 +140,12 @@ let
         if [ "$#" -lt 1 ]; then
           echo "usage: set-wal <image-or-pywal-args...>" >&2
           exit 2
+        fi
+
+        if [ -f "$1" ]; then
+          wall_file="${riceWallpaperFile}"
+          mkdir -p "$(dirname "$wall_file")"
+          printf '%s\n' "$1" > "$wall_file"
         fi
 
         mode_file="${riceModeFile}"
@@ -305,13 +315,118 @@ let
       mkdir -p "$(dirname "$mode_file")"
       printf '%s\n' "$want" > "$mode_file"
 
-      wall="$(sed -n 's/.*"wallpaper": *"\(.*\)",*$/\1/p' "$HOME/.cache/wal/colors.json" 2>/dev/null | head -n1)"
-      if [ -z "$wall" ] || [ ! -e "$wall" ]; then
+      wall=""
+      if [ -r "${riceWallpaperFile}" ]; then
+        wall="$(head -n1 "${riceWallpaperFile}")"
+      fi
+      if [ -z "$wall" ] || [ ! -f "$wall" ]; then
+        wall="$(sed -n 's/.*"wallpaper": *"\(.*\)",*$/\1/p' "$HOME/.cache/wal/colors.json" 2>/dev/null | head -n1)"
+      fi
+      if [ -z "$wall" ] || [ ! -f "$wall" ]; then
         wall="$(find ${lib.escapeShellArg (toString config.frogix.wallpapersDir)} -type f | shuf -n 1)"
       fi
       set-wal "$wall"
 
       echo "rice mode: $want"
+    '';
+  };
+
+  # wal-restore [login|unlock|repaint]
+  # Reloads the wallpaper after login, unlock, or DPMS resume (awww-daemon drops
+  # images on powered-off outputs). Respects the vitrina shuffle toggle and
+  # frogix.pywal.cycleInterval:
+  #   - login:   shuffle if enabled, else re-apply saved wallpaper via set-wal
+  #   - unlock:  shuffle if enabled, else repaint saved wallpaper via awww img
+  #   - repaint: always repaint saved wallpaper via awww img (never shuffles)
+  wal-restore = pkgs.writeShellApplication {
+    name = "wal-restore";
+    runtimeInputs = with pkgs; [
+      awww
+      coreutils
+      findutils
+      gnugrep
+      gnused
+      set-wal
+    ];
+    text = ''
+      set -euo pipefail
+
+      mode="''${1:-login}"
+
+      shuffle_enabled() {
+        # Static Nix knob: 0 disables periodic shuffle completely.
+        local default_cycle="${toString cfg.cycleInterval}"
+        if [ "$default_cycle" -le 0 ]; then
+          return 1
+        fi
+        # Vitrina's runtime override drop-in (persisted in ~/.config, race-free
+        # at login before systemd finishes activating timers.target).
+        dropin="''${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/wal-cycle.timer.d/override.conf"
+        if [ -r "$dropin" ]; then
+          grep -Eq '^OnUnitActiveSec=.+' "$dropin"
+          return $?
+        fi
+        mins_file="''${XDG_STATE_HOME:-$HOME/.local/state}/vitrina-walcycle-mins"
+        if [ -r "$mins_file" ]; then
+          mins="$(tr -d '[:space:]' < "$mins_file")"
+          [ -n "$mins" ] && [ "$mins" -gt 0 ] 2>/dev/null
+          return $?
+        fi
+        return 0
+      }
+
+      saved_wallpaper() {
+        local wall=""
+        if [ -r "${riceWallpaperFile}" ]; then
+          wall="$(head -n1 "${riceWallpaperFile}")"
+        fi
+        if [ -z "$wall" ] || [ ! -f "$wall" ]; then
+          wall="$(sed -n 's/.*"wallpaper": *"\(.*\)",*$/\1/p' "$HOME/.cache/wal/colors.json" 2>/dev/null | head -n1)"
+        fi
+        if [ -n "$wall" ] && [ -f "$wall" ]; then
+          printf '%s\n' "$wall"
+          return 0
+        fi
+        return 1
+      }
+
+      random_wallpaper() {
+        find ${lib.escapeShellArg (toString config.frogix.wallpapersDir)} -type f | shuf -n 1
+      }
+
+      case "$mode" in
+        login)
+          if shuffle_enabled; then
+            wall="$(random_wallpaper)"
+          else
+            wall="$(saved_wallpaper || random_wallpaper)"
+          fi
+          [ -n "$wall" ] && exec set-wal "$wall"
+          ;;
+        unlock)
+          if shuffle_enabled; then
+            wall="$(random_wallpaper)"
+            [ -n "$wall" ] && exec set-wal "$wall"
+          else
+            wall="$(saved_wallpaper || random_wallpaper)"
+            [ -n "$wall" ] || exit 0
+            if [ -f "$HOME/.cache/wal/colors.json" ]; then
+              exec awww img "$wall" --transition-type none
+            else
+              exec set-wal "$wall"
+            fi
+          fi
+          ;;
+        repaint)
+          wall="$(saved_wallpaper || true)"
+          [ -n "$wall" ] || exit 0
+          exec awww img "$wall" --transition-type none
+          ;;
+        *)
+          echo "usage: wal-restore [login|unlock|repaint]" >&2
+          exit 2
+          ;;
+      esac
     '';
   };
 in
@@ -365,6 +480,7 @@ in
     home.packages = [
       set-wal
       rice-mode
+      wal-restore
     ];
 
     # periodic wallpaper shuffle — the knob is the interval; 0 means the
@@ -654,7 +770,7 @@ in
         color15      {color15}
       '';
 
-      # Vitrina Discord theme: standalone pywal template with automatic
+      # Vitrina Discord theme — standalone pywal template with automatic
       # horizontal/vertical layout switching (modules/home-manager/vesktop-vitrina.css).
       "wal/templates/vesktop.css".source = ./vesktop-vitrina.css;
       # qt5ct / qt6ct palette (fusion style + custom colors).

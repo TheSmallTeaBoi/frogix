@@ -287,12 +287,14 @@ in
         # wallpaper + palette belong to pywal (it owns awww and set-wal)
         ++ lib.optionals config.frogix.pywal.enable [
           { _args = [ "${pkgs.awww}/bin/awww-daemon" ]; }
-          # Run pywal after awww-daemon (and emacs server, if enabled) is up
+          # Run pywal after awww-daemon (and emacs server, if enabled) is up;
+          # wal-restore respects vitrina's shuffle toggle so a pinned wallpaper
+          # is restored instead of overwritten with a random one.
           {
             _args = [
               "${pkgs.bash}/bin/bash"
               "-c"
-              "until ${pkgs.awww}/bin/awww query >/dev/null 2>&1${lib.optionalString config.frogix.emacs.enable " && [ -S \"\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/emacs/server\" ]"}; do sleep 0.2; done && set-wal \"$(find ${lib.escapeShellArg (toString config.frogix.wallpapersDir)} -type f | shuf -n 1)\""
+              "until ${pkgs.awww}/bin/awww query >/dev/null 2>&1${lib.optionalString config.frogix.emacs.enable " && [ -S \"\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/emacs/server\" ]"}; do sleep 0.2; done && wal-restore login"
             ];
           }
         ]
@@ -752,13 +754,13 @@ in
         general = {
           lock_cmd = "pgrep -u \"$(id -u)\" -x hyprlock >/dev/null 2>&1 || hyprlock --no-fade-in";
           before_sleep_cmd = if config.frogix.vitrina.enable then "vitrina-lock" else "hyprlock --grace 0";
-          after_sleep_cmd = "niri msg action power-on-monitors";
+          after_sleep_cmd = "niri msg action power-on-monitors${lib.optionalString config.frogix.pywal.enable "; sleep 0.5 && wal-restore repaint"}";
           inhibit_sleep = 1;
         };
         listener = [
           {
             timeout = 500;
-            on-timeout = "${pkgs.bash}/bin/bash -c 'pgrep -u \"$(id -u)\" -x hyprlock >/dev/null 2>&1 || hyprlock --grace 120${lib.optionalString config.frogix.pywal.enable "; set-wal \"$(find ${lib.escapeShellArg (toString config.frogix.wallpapersDir)} -type f | shuf -n 1)\""}'";
+            on-timeout = "${pkgs.bash}/bin/bash -c 'pgrep -u \"$(id -u)\" -x hyprlock >/dev/null 2>&1 || hyprlock --grace 120${lib.optionalString config.frogix.pywal.enable "; wal-restore unlock"}'";
           }
         ]
         ++ lib.optional (powerOffOutputs != [ ]) {
@@ -768,7 +770,7 @@ in
           }'";
           on-resume = "${pkgs.bash}/bin/bash -c '${
             lib.concatMapStringsSep "; " (o: "niri msg output ${o} on") powerOffOutputs
-          }'";
+          }${lib.optionalString config.frogix.pywal.enable "; sleep 0.5 && wal-restore repaint"}'";
         };
       };
     };

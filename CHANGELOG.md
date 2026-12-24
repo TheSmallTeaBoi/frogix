@@ -25,6 +25,14 @@ heading; `frogix-changelog` uses those headings to track what you have read.
 - Removed Discord's top bar, including its back/forward, inbox, help, and window
   buttons.
 
+## 2026-12-24 — Respect disabled wallpaper shuffle on login, unlock, and DPMS resume
+
+- Added `wal-restore` and persisted the active wallpaper path in
+  `~/.config/rice/wallpaper`: when wallpaper shuffle is disabled in Vitrina (or
+  `frogix.pywal.cycleInterval = 0`), re-logging in, unlocking `hyprlock`, and
+  waking outputs from DPMS now restore/repaint the current wallpaper instead of
+  picking a random one.
+
 ## 2026-12-24 — Standalone dual-orientation Discord CSS
 
 - Replaced the `midnight`-based Discord theme with a standalone, from-scratch
