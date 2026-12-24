@@ -12,9 +12,13 @@ heading; `frogix-changelog` uses those headings to track what you have read.
 - Your version of anything under `hosts/` wins conflicts, and hosts you deleted
   stay deleted. Local commits are merged instead of rebased, so no force-push.
 - The update reminder now clears once you have updated a fork.
-- If your installed version still says "already up to date", update once by hand:
-  `git pull --no-rebase https://github.com/thesmallteaboi/frogix main`, then
-  rebuild.
+- If your installed version still says "already up to date", update once by hand,
+  then rebuild:
+  1. `git add hosts && git commit -m "my host"` (fine if there is nothing to
+     commit)
+  2. `git pull --no-rebase -X no-renames https://github.com/thesmallteaboi/frogix main`
+  3. Only if you renamed or deleted `hosts/ratholomew` and git reports a conflict
+     there: `git rm -r hosts/ratholomew`, then `git commit`.
 
 ## 2026-12-24 — Discord theme: Ctrl+K navigation, no top bar
 
