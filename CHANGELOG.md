@@ -25,6 +25,23 @@ heading; `frogix-changelog` uses those headings to track what you have read.
 - Removed Discord's top bar, including its back/forward, inbox, help, and window
   buttons.
 
+## 2026-12-24 — Leaner qutebrowser ad-block lists
+
+- Blocking now uses only the Brave ad-blocker, with uBlock Origin's default lists
+  plus Fanboy's Annoyance. The separate hosts blocklist and the overlapping
+  AdGuard, regional, and adult-site lists are gone. Run `:adblock-update` after
+  rebuilding.
+
+## 2026-12-24 — SponsorBlock with visible feedback in qutebrowser
+
+- Replaced the third-party SponsorBlock userscript with an in-tree one: skips
+  show a notice with an Undo button, segments are coloured on the seekbar, and
+  you are told when the SponsorBlock server cannot be reached.
+- Added `frogix.qutebrowser.sponsorblock.skipCategories` (default
+  `[ "sponsor" ]`, as before) to also skip intros, self-promotion, and so on.
+- After rebuilding, run `:greasemonkey-reload` (or restart qutebrowser) and
+  reload open YouTube tabs.
+
 ## 2026-12-24 — Respect disabled wallpaper shuffle on login, unlock, and DPMS resume
 
 - Added `wal-restore` and persisted the active wallpaper path in

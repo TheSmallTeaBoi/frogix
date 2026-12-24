@@ -20,9 +20,8 @@ let
     sha256 = "sha256-g684sPSEJTRSk2V8LVrQsNeRIYtaQueRpZeREWtmQKw=";
   };
 
-  sponsorblock = pkgs.fetchurl {
-    url = "https://git.gymnasium-hummelsbuettel.de/MZ/qutebrowser-greasemonkey/-/raw/main/youtube_sponsorblock.js?ref_type=heads";
-    sha256 = "sha256-cSoHh6/4h+V494WSi8dhXk0T3BKuiwOG/QoluCYhb4k=";
+  sponsorblock = pkgs.replaceVars ./qute-sponsorblock/sponsorblock.js {
+    skipCategories = builtins.toJSON cfg.sponsorblock.skipCategories;
   };
 in
 {
@@ -42,6 +41,33 @@ in
         CSS + native :has() + ##+js() scriptlets, incremental QWebChannel/Rust
         generic cosmetic filtering (skipped when generichide is active),
         budgeted procedural filters, and :ublock-{status,toggle,cosmetic-toggle,zap,reload}.
+      '';
+    };
+
+    sponsorblock.skipCategories = lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.enum [
+          "sponsor"
+          "selfpromo"
+          "interaction"
+          "intro"
+          "outro"
+          "preview"
+          "hook"
+          "music_offtopic"
+          "filler"
+        ]
+      );
+      default = [ "sponsor" ];
+      example = [
+        "sponsor"
+        "selfpromo"
+        "interaction"
+      ];
+      description = ''
+        SponsorBlock categories skipped automatically on YouTube. Each skip shows
+        a notice with an Undo button. The other categories are only marked on
+        the seekbar, except `filler`, which is hidden unless listed here.
       '';
     };
   };
@@ -107,31 +133,30 @@ in
           pdfjs = true;
           persistent_storage = true;
 
-          # native Rust Brave adblocker (+ hosts files), extended by
-          # qute_ublock (see frogix.qutebrowser.ublock) for $redirect
-          # surrogates, cosmetic CSS, scriptlets, and incremental generic
-          # filtering without full-document reflow sweeps.
+          # native Rust Brave adblocker, extended by qute_ublock (see
+          # frogix.qutebrowser.ublock) for $redirect surrogates, cosmetic CSS,
+          # scriptlets, and incremental generic filtering without full-document
+          # reflow sweeps. Matches uBlock Origin's default filter set (+ Fanboy
+          # Annoyance) without overlapping AdGuard/regional lists or the legacy
+          # Python blocked-hosts set.
           blocking = {
-            method = lib.mkDefault "both";
+            method = lib.mkDefault "adblock";
             adblock.lists = lib.mkDefault [
-              "https://easylist.to/easylist/easylist.txt"
-              "https://easylist.to/easylist/easyprivacy.txt"
-              "https://secure.fanboy.co.nz/fanboy-annoyance.txt"
+              # uBlock Origin built-in lists
               "https://github.com/uBlockOrigin/uAssets/raw/master/filters/filters.txt"
+              "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2024.txt"
+              "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2025.txt"
+              "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2026.txt"
               "https://github.com/uBlockOrigin/uAssets/raw/master/filters/badware.txt"
               "https://github.com/uBlockOrigin/uAssets/raw/master/filters/privacy.txt"
               "https://github.com/uBlockOrigin/uAssets/raw/master/filters/unbreak.txt"
               "https://github.com/uBlockOrigin/uAssets/raw/master/filters/quick-fixes.txt"
+              # EasyList / EasyPrivacy / Peter Lowe (uBO defaults)
+              "https://easylist.to/easylist/easylist.txt"
+              "https://easylist.to/easylist/easyprivacy.txt"
               "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"
-              "https://raw.githubusercontent.com/easylist/easylist/master/easylist_adult/adult_adservers.txt"
-              "https://raw.githubusercontent.com/easylist/easylist/master/easylist_adult/adult_thirdparty.txt"
-              "https://raw.githubusercontent.com/easylist/easylist/master/easylist_adult/adult_adservers_popup.txt"
-              "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2024.txt"
-              "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2025.txt"
-              "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2026.txt"
-              "https://raw.githubusercontent.com/gioxx/xfiles/master/filtri.txt"
-              "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/AnnoyancesList"
-              "https://filters.adtidy.org/windows/filters/2.txt"
+              # Cookie/popup annoyances
+              "https://secure.fanboy.co.nz/fanboy-annoyance.txt"
             ];
           };
           javascript.can_open_tabs_automatically = lib.mkDefault false;

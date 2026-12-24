@@ -2297,8 +2297,6 @@ false
 
 ## frogix.torbox.enable
 
-
-
 TorBox WebDAV rclone mount
 
 
@@ -2406,6 +2404,8 @@ string
 
 
 ## frogix.user
+
+
 
 the primary user the frogix modules configure (no default: set it in your host)
 
@@ -3189,6 +3189,44 @@ false
 
 
 
+## frogix.qutebrowser.sponsorblock.skipCategories
+
+
+
+SponsorBlock categories skipped automatically on YouTube. Each skip shows
+a notice with an Undo button. The other categories are only marked on
+the seekbar, except ` filler `, which is hidden unless listed here.
+
+
+
+*Type:*
+list of (one of “sponsor”, “selfpromo”, “interaction”, “intro”, “outro”, “preview”, “hook”, “music_offtopic”, “filler”)
+
+
+
+*Default:*
+
+```nix
+[
+  "sponsor"
+]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "sponsor"
+  "selfpromo"
+  "interaction"
+]
+```
+
+
+
+
 ## frogix.qutebrowser.ublock.enable
 
 
@@ -3473,7 +3511,8 @@ false
 
 periodically check upstream frogix for new commits and surface unread
 CHANGELOG.md entries after a rebuild (desktop notifications, terminal
-shell hook, and the frogix-update-check / frogix-changelog commands)
+shell hook, and the frogix-update / frogix-update-check /
+frogix-changelog commands)
 
 
 
