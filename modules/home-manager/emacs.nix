@@ -29,7 +29,12 @@ in
       FROGIX_ORG_DIR = cfg.orgDirectory;
     };
 
-    services.emacs.enable = true;
+    services.emacs = {
+      enable = true;
+      # Start the Doom Emacs daemon on the first `emacsclient` call instead of
+      # eagerly loading ~220 MiB and ~5.8s into every login.
+      socketActivation.enable = true;
+    };
     programs.doom-emacs = {
       enable = true;
       doomDir = ./doom;

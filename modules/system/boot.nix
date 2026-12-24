@@ -36,6 +36,16 @@ in
         "vm.page-cluster" = 0;
         "vm.watermark_boost_factor" = 0;
         "vm.watermark_scale_factor" = 125;
+        # Cap dirty writeback in bytes instead of % of RAM (default 20%/10% lets
+        # gigabytes pile up on 16-32 GiB hosts and stall SATA SSDs/HDDs on flush).
+        "vm.dirty_bytes" = 268435456;
+        "vm.dirty_background_bytes" = 67108864;
+        # Prefer keeping dentry/inode caches in RAM (helps nix store, bind mounts).
+        "vm.vfs_cache_pressure" = 50;
+        # Avoid throttling Windows/Proton games that perform unaligned atomics.
+        "kernel.split_lock_mitigate" = 0;
+        # Drop periodic per-core NMI watchdog interrupts (lower audio/gaming jitter).
+        "kernel.nmi_watchdog" = 0;
         "net.core.default_qdisc" = "fq";
         "net.ipv4.tcp_congestion_control" = "bbr";
       };

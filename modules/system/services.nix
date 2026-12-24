@@ -137,15 +137,12 @@ in
           SUBSYSTEM=="tty", ATTRS{idVendor}=="067b", ATTRS{idProduct}=="2303", MODE="0660", TAG+="uaccess"
 
           # Alpakka controller
-          SUBSYSTEMS=="usb", ATTRS{idVendor}=="045e", MODE="0660", GROUP="plugdev", SYMLINK+="webusb", TAG+="uaccess"
-          SUBSYSTEMS=="usb", ATTRS{idVendor}=="0170", MODE="0660", GROUP="plugdev", SYMLINK+="webusb", TAG+="uaccess"
+          SUBSYSTEMS=="usb", ATTRS{idVendor}=="045e", MODE="0660", SYMLINK+="webusb", TAG+="uaccess"
+          SUBSYSTEMS=="usb", ATTRS{idVendor}=="0170", MODE="0660", SYMLINK+="webusb", TAG+="uaccess"
         '';
 
       # Does anyone know how to only apply this to SSDs?
       fstrim.enable = true;
-
-      # Bluetooth
-      blueman.enable = true;
 
       mysql = {
         enable = true;

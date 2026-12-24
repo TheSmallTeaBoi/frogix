@@ -25,6 +25,17 @@ heading; `frogix-changelog` uses those headings to track what you have read.
 - Removed Discord's top bar, including its back/forward, inbox, help, and window
   buttons.
 
+## 2026-12-24 — Blueman removed, plus startup, RomM, and system tuning
+
+- `frogix.services` no longer enables Blueman. If you use its applet or manager,
+  set `services.blueman.enable = true;` in your host.
+- Emacs now starts on the first `emacsclient` call instead of at every login, so
+  the first window opens slower and login gets lighter.
+- RomM runs one web worker, caps its Redis cache at 64 MB, and runs at low CPU
+  and disk priority.
+- Smaller write-back buffers so large copies no longer stall the desktop, and
+  split-lock throttling and the NMI watchdog are off.
+
 ## 2026-12-24 — Leaner qutebrowser ad-block lists
 
 - Blocking now uses only the Brave ad-blocker, with uBlock Origin's default lists
