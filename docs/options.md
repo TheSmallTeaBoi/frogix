@@ -2814,6 +2814,112 @@ false
 
 
 
+## frogix.daylight.latitude
+
+
+
+latitude used to work out sunrise and sunset for the auto appearance
+and auto night light modes; set together with longitude. When unset,
+the fixed sunrise and sunset times below apply
+
+
+
+*Type:*
+null or integer or floating point number between -90 and 90 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+51.5
+```
+
+
+
+
+## frogix.daylight.longitude
+
+
+
+longitude (east positive) paired with frogix.daylight.latitude
+
+
+
+*Type:*
+null or integer or floating point number between -180 and 180 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+-0.13
+```
+
+
+
+
+## frogix.daylight.sunrise
+
+
+
+local HH:MM the auto modes switch to day when no location is set
+
+
+
+*Type:*
+string matching the pattern ([01][0-9]|2[0-3]):[0-5][0-9]
+
+
+
+*Default:*
+
+```nix
+"07:00"
+```
+
+
+
+
+## frogix.daylight.sunset
+
+
+
+local HH:MM the auto modes switch to night when no location is set
+
+
+
+*Type:*
+string matching the pattern ([01][0-9]|2[0-3]):[0-5][0-9]
+
+
+
+*Default:*
+
+```nix
+"19:00"
+```
+
+
+
+
 ## frogix.desktop.enable
 
 

@@ -9,6 +9,7 @@
     ./audio.nix
     ./beets.nix
     ./bottom.nix
+    ./daylight.nix
     ./desktop.nix
     ./emacs.nix
     ./qutebrowser.nix

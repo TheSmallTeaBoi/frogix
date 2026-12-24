@@ -283,6 +283,11 @@
 
     # freebuff CLI (FHS-wrapped; upstream freebuff is not in nixpkgs)
     home.packages = [ inputs.freebuff.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+    # cordoba: drives the auto appearance and night light schedules
+    frogix.daylight = {
+      latitude = -31.42;
+      longitude = -64.18;
+    };
     frogix.screens = {
       main = "DP-4";
       left = "HDMI-A-1";

@@ -332,10 +332,13 @@ ShellRoot {
         dndState.setText(on ? "on\n" : "off\n")
     }
 
-    property bool nightLight: false
-    onNightLightChanged: {
+    /* off | on (warm right now, at any hour) | auto (warm after sunset) */
+    property string nightMode: "off"
+    property int nightTemp: 4000
+    readonly property bool nightLight: nightMode !== "off"
+    onNightModeChanged: {
         if (shell.osdArmed)
-            shell.showToggleOsd("\uf186", nightLight ? "Night Light On" : "Night Light Off", nightLight)
+            shell.showToggleOsd("\uf186", nightMode === "auto" ? "Night Light Auto" : (nightLight ? "Night Light On" : "Night Light Off"), nightLight)
     }
 
     /* caffeine (idle inhibit) switch state, mirrored by the vitrina-caffeine
@@ -363,17 +366,39 @@ ShellRoot {
         command: ["vitrina-caffeine"]
     }
 
-    /* night light switch state, mirrored by the vitrina-nightlight script */
+    /* night light "<mode> <kelvin>", written by the vitrina-nightlight script */
     FileView {
-        path: `${shell.runtimeDir}/vitrina-nightlight`
+        path: `${Quickshell.env("HOME")}/.config/rice/nightlight`
         watchChanges: true
         printErrors: false
-        onFileChanged: {
-            reload()
-            shell.nightLight = loaded
+        onFileChanged: reload()
+        onLoaded: {
+            const parts = String(text()).trim().split(/\s+/)
+            /* the script truncates before writing; skip a half-written read */
+            if (parts.length < 2)
+                return
+            shell.nightMode = parts[0] === "on" || parts[0] === "auto" ? parts[0] : "off"
+            const t = parseInt(parts[1], 10)
+            if (!isNaN(t) && !nightTempTimer.running)
+                shell.nightTemp = t
         }
-        onLoaded: shell.nightLight = true
-        onLoadFailed: shell.nightLight = false
+        onLoadFailed: shell.nightMode = "off"
+    }
+
+    function setNightMode(mode) {
+        Quickshell.execDetached(["vitrina-nightlight", mode])
+    }
+
+    /* each change restarts wlsunset, so wait for the slider to settle */
+    Timer {
+        id: nightTempTimer
+        interval: 250
+        onTriggered: Quickshell.execDetached(["vitrina-nightlight", "temp", String(shell.nightTemp)])
+    }
+
+    function setNightTemp(kelvin) {
+        shell.nightTemp = Math.max(2500, Math.min(6000, Math.round(kelvin / 100) * 100))
+        nightTempTimer.restart()
     }
 
     Process {
@@ -506,6 +531,9 @@ ShellRoot {
 
     /* ---------------------------------------------------------------- appearance & wallpapers */
     property string riceMode: "dark"
+    /* the user's choice: light, dark or auto ("" until one is made) */
+    property string ricePreference: ""
+    readonly property string riceChoice: ricePreference === "" ? riceMode : ricePreference
     property bool walCycleEnabled: true
     property int walCycleMins: 15
     property var wallpapers: []
@@ -521,6 +549,19 @@ ShellRoot {
             shell.riceMode = m === "light" ? "light" : "dark"
         }
         onLoadFailed: shell.riceMode = "dark"
+    }
+
+    FileView {
+        path: `${Quickshell.env("HOME")}/.config/rice/preference`
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            const p = String(text()).trim()
+            if (p === "light" || p === "dark" || p === "auto")
+                shell.ricePreference = p
+        }
+        onLoadFailed: shell.ricePreference = ""
     }
 
     Process {
@@ -550,6 +591,13 @@ ShellRoot {
         }
     }
 
+    function openAppearance(island) {
+        walCycleStatusProc.running = true
+        if (shell.wallpapers.length === 0)
+            wallpapersProc.running = true
+        island.connView = "appearance"
+    }
+
     function setWalCycle(mins) {
         shell.walCycleEnabled = mins > 0
         shell.walCycleMins = mins
@@ -557,9 +605,11 @@ ShellRoot {
     }
 
     function setRiceMode(mode) {
-        if (shell.riceMode === mode)
+        if (shell.riceChoice === mode)
             return
-        shell.riceMode = mode
+        shell.ricePreference = mode
+        if (mode !== "auto")
+            shell.riceMode = mode
         Quickshell.execDetached(["rice-mode", mode])
     }
 
@@ -5379,7 +5429,7 @@ ShellRoot {
                                                             Text {
                                                                 width: parent.width
                                                                 elide: Text.ElideRight
-                                                                text: shell.nightLight ? "On" : "Off"
+                                                                text: shell.nightLight ? (shell.nightMode === "auto" ? "Auto" : "On") + " \u00b7 " + shell.nightTemp + "K" : "Off"
                                                                 font.pixelSize: 10
                                                                 color: Colors.muted
                                                             }
@@ -5390,7 +5440,14 @@ ShellRoot {
                                                             anchors.fill: parent
                                                             hoverEnabled: true
                                                             cursorShape: Qt.PointingHandCursor
-                                                            onClicked: nightLightToggle.running = true
+                                                            /* right click: mode and temperature */
+                                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                                            onClicked: (ev) => {
+                                                                if (ev.button === Qt.RightButton)
+                                                                    shell.openAppearance(island)
+                                                                else
+                                                                    nightLightToggle.running = true
+                                                            }
                                                         }
                                                     }
 
@@ -5741,7 +5798,7 @@ ShellRoot {
                                                             Text {
                                                                 width: parent.width
                                                                 elide: Text.ElideRight
-                                                                text: (shell.riceMode === "light" ? "Light" : "Dark") + " \u00b7 " + (shell.walCycleEnabled && shell.walCycleMins > 0 ? (shell.walCycleMins >= 60 ? (Math.round(shell.walCycleMins / 60) + "h") : (shell.walCycleMins + "m")) : "Static")
+                                                                text: (shell.riceChoice === "auto" ? "Auto" : (shell.riceMode === "light" ? "Light" : "Dark")) + " \u00b7 " + (shell.walCycleEnabled && shell.walCycleMins > 0 ? (shell.walCycleMins >= 60 ? (Math.round(shell.walCycleMins / 60) + "h") : (shell.walCycleMins + "m")) : "Static")
                                                                 font.pixelSize: 10
                                                                 color: Colors.muted
                                                             }
@@ -5752,12 +5809,7 @@ ShellRoot {
                                                             anchors.fill: parent
                                                             hoverEnabled: true
                                                             cursorShape: Qt.PointingHandCursor
-                                                            onClicked: {
-                                                                walCycleStatusProc.running = true
-                                                                if (shell.wallpapers.length === 0)
-                                                                    wallpapersProc.running = true
-                                                                island.connView = "appearance"
-                                                            }
+                                                            onClicked: shell.openAppearance(island)
                                                         }
                                                     }
 
@@ -5923,13 +5975,14 @@ ShellRoot {
                                                     Repeater {
                                                         model: [
                                                             { id: "dark", label: "Dark", icon: "\uf186" },
-                                                            { id: "light", label: "Light", icon: "\uf185" }
+                                                            { id: "light", label: "Light", icon: "\uf185" },
+                                                            { id: "auto", label: "Auto", icon: "\uf042" }
                                                         ]
 
                                                         delegate: Rectangle {
                                                             required property var modelData
-                                                            readonly property bool active: shell.riceMode === modelData.id
-                                                            width: (settingsTab.width - 8) / 2
+                                                            readonly property bool active: shell.riceChoice === modelData.id
+                                                            width: (settingsTab.width - 16) / 3
                                                             height: 34
                                                             radius: 10
                                                             color: active ? Colors.alpha(Colors.accent, "2c") : (modeBtnHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
@@ -5967,6 +6020,100 @@ ShellRoot {
                                                                 onClicked: shell.setRiceMode(modelData.id)
                                                             }
                                                         }
+                                                    }
+                                                }
+
+                                                Text {
+                                                    visible: island.connView === "appearance"
+                                                    text: "NIGHT LIGHT"
+                                                    color: Colors.muted
+                                                    font.pixelSize: 9
+                                                    font.weight: Font.DemiBold
+                                                    font.letterSpacing: 1.2
+                                                }
+
+                                                Row {
+                                                    visible: island.connView === "appearance"
+                                                    width: parent.width
+                                                    spacing: 6
+
+                                                    Repeater {
+                                                        model: [
+                                                            { id: "off", label: "Off" },
+                                                            { id: "on", label: "On" },
+                                                            { id: "auto", label: "Auto" }
+                                                        ]
+
+                                                        delegate: Rectangle {
+                                                            required property var modelData
+                                                            readonly property bool selected: shell.nightMode === modelData.id
+                                                            width: (settingsTab.width - 12) / 3
+                                                            height: 28
+                                                            radius: 8
+                                                            color: selected ? Colors.alpha(Colors.accent, "2e") : (nlModeHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
+                                                            border.width: 1
+                                                            border.color: selected ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "12")
+
+                                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                            Text {
+                                                                anchors.centerIn: parent
+                                                                text: modelData.label
+                                                                font.pixelSize: 10
+                                                                font.weight: selected ? Font.DemiBold : Font.Normal
+                                                                color: selected ? Colors.accent : Colors.muted
+                                                            }
+
+                                                            MouseArea {
+                                                                id: nlModeHover
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: shell.setNightMode(modelData.id)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                /* temperature: right is warmer */
+                                                Item {
+                                                    visible: island.connView === "appearance"
+                                                    width: parent.width
+                                                    height: 22
+
+                                                    Text {
+                                                        id: nlTempIcon
+                                                        text: "\uf2c9"
+                                                        color: shell.nightLight ? Colors.accent : Colors.muted
+                                                        font.family: "Maple Mono NF"
+                                                        font.pixelSize: 13
+                                                        width: 18
+                                                        horizontalAlignment: Text.AlignHCenter
+                                                        anchors.left: parent.left
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                    }
+
+                                                    Text {
+                                                        id: nlTempLabel
+                                                        text: shell.nightTemp + "K"
+                                                        color: Colors.fg
+                                                        font.pixelSize: 11
+                                                        width: 42
+                                                        horizontalAlignment: Text.AlignRight
+                                                        anchors.right: parent.right
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                    }
+
+                                                    Slider {
+                                                        anchors.left: nlTempIcon.right
+                                                        anchors.leftMargin: 8
+                                                        anchors.right: nlTempLabel.left
+                                                        anchors.rightMargin: 10
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        muted: !shell.nightLight
+                                                        step: 100 / 3500
+                                                        value: (6000 - shell.nightTemp) / 3500
+                                                        onMoved: (v) => shell.setNightTemp(6000 - v * 3500)
                                                     }
                                                 }
 

@@ -10,8 +10,10 @@ qute must be started with QTWEBENGINE_REMOTE_DEBUGGING=<port> (niri spawn line
 does this). This module then holds one websocket to the browser target, attaches
 to every page target, and (re)applies the emulation from ~/.config/rice/mode.
 
-Import-cached: `:config-source` re-runs config.py but not this module, so
-config.py must call apply() explicitly after import.
+qutebrowser drops modules imported by config.py from sys.modules, so every
+`:config-source` imports this file anew. The client therefore lives on
+qutebrowser's own log module; a module global would open another websocket per
+reload.
 """
 
 import json
@@ -39,7 +41,6 @@ def _port():
 PORT = _port()
 MODE_FILE = os.path.expanduser("~/.config/rice/mode")
 
-_client = None
 _starting = False
 
 _DEBUG = bool(os.environ.get("RICE_CDP_DEBUG"))
@@ -175,21 +176,22 @@ def apply():
     A zero-timer runs as soon as the event loop is up, which is the earliest
     safe point; apply() from later :config-source reloads hits the live client.
     """
-    global _client, _starting
+    global _starting
     if PORT is None:
         return
-    if _client is not None:
-        _client.apply()
+    client = getattr(log, "_frogix_ricecdp", None)
+    if client is not None:
+        client.apply()
     elif not _starting:
         _starting = True
         QTimer.singleShot(0, _start)
 
 
 def _start():
-    global _client, _starting
+    global _starting
     _starting = False
-    if _client is None:
+    if getattr(log, "_frogix_ricecdp", None) is None:
         try:
-            _client = Client()
+            log._frogix_ricecdp = Client()
         except Exception:
             log.exception("ricecdp: could not start")

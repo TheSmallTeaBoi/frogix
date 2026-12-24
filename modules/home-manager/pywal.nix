@@ -40,10 +40,13 @@ let
 
   # One file decides the rice's mode. Every consumer reads it:
   #   set-wal        -> pywal palette (light = `wal -l` + a contrast fix)
-  #   qutebrowser    -> config.py sets colors.webpage.preferred_color_scheme
+  #   qutebrowser    -> config.py at startup, ricelive.py when set-wal stamps
   #   vitrina/kitty  -> through the pywal cache (colors.json / colors-kitty.conf)
-  #   GTK/libadwaita -> through dconf (color-scheme + theme variant)
+  #   GTK/Qt         -> through rice-sync (dconf keys + rendered settings files)
+  # It only ever holds light or dark. The user's choice, which can also be
+  # auto, is ricePreferenceFile; rice-mode resolves it into riceModeFile.
   riceModeFile = "${config.home.homeDirectory}/.config/rice/mode";
+  ricePreferenceFile = "${config.home.homeDirectory}/.config/rice/preference";
   # Persists the active wallpaper path under ~/.config (which survives re-login
   # and impermanent reboots) so disabling shuffle in vitrina keeps the chosen
   # wallpaper across login, unlock, and DPMS resume.
@@ -114,6 +117,87 @@ let
         json.dump(data, f, indent=4)
   '';
 
+  # Settings files that name a theme or icon variant. They are written for dark
+  # mode; rice-sync renders them into the wal cache for the current mode and the
+  # real config paths symlink there.
+  modeFiles = {
+    "qt5ct.conf" = qtctConf "qt5ct";
+    "qt6ct.conf" = qtctConf "qt6ct";
+  }
+  // lib.optionalAttrs config.frogix.gtk.enable {
+    "gtk3-settings.ini" = config.xdg.configFile."gtk-3.0/settings.ini".text;
+    "gtk4-settings.ini" = config.xdg.configFile."gtk-4.0/settings.ini".text;
+  };
+
+  # point both qt config tools at fusion + the pywal scheme.
+  qtctConf = name: ''
+    [Appearance]
+    style=fusion
+    icon_theme=Papirus-Dark
+    custom_palette=true
+    color_scheme_path=${config.home.homeDirectory}/.config/${name}/colors/pywal.conf
+    [Fonts]
+    general="Maple Mono NF,10,-1,5,50,0,0,0,0,0"
+    fixed="Maple Mono NF,10,-1,5,50,0,0,0,0,0"
+  '';
+
+  # rice-sync: make GTK and Qt match the mode file. Runs from set-wal and from
+  # activation (the wal cache is wiped on impermanent hosts).
+  rice-sync = pkgs.writeShellApplication {
+    name = "rice-sync";
+    runtimeInputs = with pkgs; [
+      coreutils
+      dconf
+      gnused
+    ];
+    text = ''
+      mode="dark"
+      if [ -r "${riceModeFile}" ]; then
+        mode="$(tr -d '[:space:]' < "${riceModeFile}")"
+      fi
+      if [ "$mode" = "light" ]; then
+        gtk_theme="adw-gtk3" icons="Papirus-Light" prefer_dark=0
+      else
+        mode="dark"
+        gtk_theme="adw-gtk3-dark" icons="Papirus-Dark" prefer_dark=1
+      fi
+
+      mkdir -p "${walCache}"
+      render() {
+        sed -e "s/adw-gtk3-dark/$gtk_theme/" -e "s/Papirus-Dark/$icons/" \
+          -e "s/^\(gtk-application-prefer-dark-theme\)=.*/\1=$prefer_dark/" \
+          "$1" > "${walCache}/$2"
+      }
+      ${lib.concatStrings (
+        lib.mapAttrsToList (name: text: ''
+          render ${pkgs.writeText name text} ${name}
+        '') modeFiles
+      )}
+      # qt5ct/qt6ct watch their config directory, not the symlink targets, so
+      # an entry appearing there is what makes running Qt apps re-read it.
+      for dir in "${config.xdg.configHome}/qt5ct" "${config.xdg.configHome}/qt6ct"; do
+        if [ -d "$dir" ]; then
+          touch "$dir/.rice-sync" && rm -f "$dir/.rice-sync"
+        fi
+      done
+
+      # activation can run without a session bus address; dconf needs one to
+      # notify running apps.
+      if [ -z "''${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        bus="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bus"
+        [ -S "$bus" ] || exit 0
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus"
+      fi
+      # color-scheme is what the portal reports to libadwaita, chromium,
+      # electron and firefox; running GTK3 apps follow gtk-theme. dconf
+      # directly: gsettings without a schema dir silently does nothing.
+      key=/org/gnome/desktop/interface
+      dconf write $key/color-scheme "'prefer-$mode'" || true
+      dconf write $key/gtk-theme "'$gtk_theme'" || true
+      dconf write $key/icon-theme "'$icons'" || true
+    '';
+  };
+
   set-wal = (
     pkgs.writeShellApplication {
       name = "set-wal";
@@ -125,13 +209,12 @@ let
           procps
           pywalfox-native
           glib # gsettings/glib runtime (kept for the pywalfox path)
-          dconf # gtk-theme / icon-theme / color-scheme, schema-free
+          rice-sync
           python3
           coreutils
           gnused
         ]
         ++ lib.optionals config.frogix.niri.enable [ niri ]
-        ++ lib.optionals config.frogix.qutebrowser.enable [ qutebrowser ]
         ++ lib.optionals config.frogix.tmux.enable [ tmux ]
         ++ lib.optionals config.frogix.emacs.enable [ config.programs.doom-emacs.emacs ];
       text = ''
@@ -174,36 +257,19 @@ let
           wal -R -n -q || true
         fi
 
-        # The one dconf key that must follow the mode: the portal color-scheme
-        # that libadwaita / chromium / electron / firefox read. dconf directly —
-        # gsettings without a schema dir silently did nothing here.
-        # gtk-theme and icon-theme stay declared in gtk.nix (home-manager's gtk
-        # module re-derives them from gtk.theme.name on every activation, so
-        # writing them here would just be a losing fight, and GTK3 reads the
-        # name from settings.ini anyway).
-        if [ "$mode" = "light" ]; then
-          color_scheme="prefer-light"
-        else
-          color_scheme="prefer-dark"
-        fi
         # Fire independent consumer reloads in parallel so wallpaper / mode
         # switches feel immediate instead of serializing on qutebrowser IPC.
         pids=()
-        (dconf write /org/gnome/desktop/interface/color-scheme "'$color_scheme'" 2>/dev/null || true) &
+        (rice-sync || true) &
         pids+=($!)
 
         (awww img "$1" --transition-type any --transition-duration 2 --transition-fps 180 || true) &
         pids+=($!)
 
         ${lib.optionalString config.frogix.qutebrowser.enable ''
-          # only poke an instance that is already running: a CLI call with no
-          # IPC peer opens a whole browser window.
-          (
-            if pgrep -f 'bin/[.]qutebrowser-wrapped' >/dev/null 2>&1; then
-              qutebrowser --target auto ":config-source" || true
-            fi
-          ) &
-          pids+=($!)
+          # a running qutebrowser watches this file and applies just the changed
+          # colours (qute-rice/ricelive.py); :config-source froze it for that.
+          date +%s%N > "${walCache}/rice-stamp"
         ''}
 
         ${lib.optionalString config.frogix.niri.enable ''
@@ -276,8 +342,11 @@ let
     }
   );
 
-  # rice-mode [light|dark|toggle] — no argument prints the current mode.
+  # rice-mode [light|dark|auto|toggle] — no argument prints the current mode.
   # Flips the marker and re-derives the palette from the wallpaper on screen.
+  # auto follows frogix.daylight; toggle picks light or dark, leaving auto.
+  # sync (the rice-auto timer) re-applies auto when day/night changed; resolve
+  # (login) does the same without repainting, as set-wal runs right after.
   rice-mode = pkgs.writeShellApplication {
     name = "rice-mode";
     runtimeInputs = with pkgs; [
@@ -285,11 +354,13 @@ let
       findutils
       gnused
       set-wal
+      config.frogix.daylight.package
     ];
     text = ''
       set -euo pipefail
 
       mode_file="${riceModeFile}"
+      pref_file="${ricePreferenceFile}"
       current="dark"
       if [ -r "$mode_file" ]; then
         current="$(tr -d '[:space:]' < "$mode_file")"
@@ -298,7 +369,12 @@ let
       want="''${1:-}"
       case "$want" in
         "") echo "$current"; exit 0 ;;
-        light|dark) ;;
+        light|dark|auto) ;;
+        sync|resolve)
+          if [ ! -r "$pref_file" ] || [ "$(tr -d '[:space:]' < "$pref_file")" != "auto" ]; then
+            exit 0
+          fi
+          ;;
         toggle)
           if [ "$current" = "light" ]; then
             want="dark"
@@ -307,13 +383,24 @@ let
           fi
           ;;
         *)
-          echo "usage: rice-mode [light|dark|toggle]" >&2
+          echo "usage: rice-mode [light|dark|auto|toggle|sync|resolve]" >&2
           exit 2
           ;;
       esac
 
       mkdir -p "$(dirname "$mode_file")"
+      action="$want"
+      case "$action" in
+        light|dark|auto) printf '%s\n' "$want" > "$pref_file" ;;
+      esac
+      case "$action" in
+        auto|sync|resolve)
+          if [ "$(frogix-daylight)" = "day" ]; then want="light"; else want="dark"; fi
+          [ "$want" != "$current" ] || exit 0
+          ;;
+      esac
       printf '%s\n' "$want" > "$mode_file"
+      [ "$action" != "resolve" ] || exit 0
 
       wall=""
       if [ -r "${riceWallpaperFile}" ]; then
@@ -346,6 +433,7 @@ let
       findutils
       gnugrep
       gnused
+      rice-mode
       set-wal
     ];
     text = ''
@@ -396,6 +484,8 @@ let
 
       case "$mode" in
         login)
+          # auto mode: the saved mode may be from before the last sunrise/sunset
+          rice-mode resolve || true
           if shuffle_enabled; then
             wall="$(random_wallpaper)"
           else
@@ -483,11 +573,32 @@ in
       wal-restore
     ];
 
+    # auto appearance: a no-op unless the preference is auto and day/night
+    # changed. Polling instead of a timer per sunrise keeps it right across
+    # suspend and clock changes.
+    systemd.user.services.rice-auto = {
+      Unit.Description = "Follow daylight in the auto appearance mode";
+      Service = {
+        Type = "oneshot";
+        ExecStart = "${lib.getExe rice-mode} sync";
+      };
+    };
+    systemd.user.timers.rice-auto = {
+      Unit.Description = "Check daylight for the auto appearance mode";
+      Timer.OnCalendar = "*:0/5";
+      Install.WantedBy = [ "timers.target" ];
+    };
+
     # periodic wallpaper shuffle — the knob is the interval; 0 means the
     # timer (and service) are never installed and the login shuffle is it
     systemd.user.services.wal-cycle = lib.mkIf (cfg.cycleInterval > 0) {
       Service = {
         Type = "oneshot";
+        # extracting a palette takes seconds of CPU; nobody is waiting for a
+        # timed shuffle, so it only gets what other programs leave over
+        Nice = 19;
+        CPUWeight = "idle";
+        IOSchedulingClass = "idle";
         ExecStart = lib.getExe (
           pkgs.writeShellApplication {
             name = "wal-cycle";
@@ -524,6 +635,16 @@ in
     # xdg.configFile."gtk-4.0/gtk.css" definition concatenates BEFORE the theme
     # import, which buries pywal (that was the bug) — never do that.
     # GTK3 layers ~/.config/gtk-3.0/gtk.css over the theme automatically.
+    # rice-sync owns the gtk-theme and icon-theme dconf keys, which HM derives
+    # from these two and would rewrite to dark on every activation. The names
+    # stay in settings.ini through extraConfig, and gtk4/gtk2 still install
+    # the packages.
+    gtk.gtk3.theme = lib.mkIf config.frogix.gtk.enable null;
+    gtk.gtk3.iconTheme = lib.mkIf config.frogix.gtk.enable null;
+    gtk.gtk3.extraConfig = lib.mkIf config.frogix.gtk.enable {
+      gtk-theme-name = config.gtk.theme.name;
+      gtk-icon-theme-name = config.gtk.iconTheme.name;
+    };
     gtk.gtk3.extraCss = ''
       @import url("file://${walCache}/gtk-colors.css");
     '';
@@ -532,6 +653,12 @@ in
     '';
 
     xdg.configFile = {
+      "gtk-3.0/settings.ini" = lib.mkIf config.frogix.gtk.enable {
+        source = lib.mkForce (config.lib.file.mkOutOfStoreSymlink "${walCache}/gtk3-settings.ini");
+      };
+      "gtk-4.0/settings.ini" = lib.mkIf config.frogix.gtk.enable {
+        source = lib.mkForce (config.lib.file.mkOutOfStoreSymlink "${walCache}/gtk4-settings.ini");
+      };
 
       # Real GTK recolor: maps pywal palette onto the GTK named colors that
       # adw-gtk3 actually uses (theme_bg_color etc.) plus the libadwaita/
@@ -836,6 +963,22 @@ in
           (add-hook 'after-make-frame-functions #'frogix/apply-pywal-theme-to-frame)
           (add-hook 'doom-load-theme-hook #'frogix/apply-pywal-theme)
 
+          ;; doom-one is a dark theme: faces the palette above does not
+          ;; cover stay unreadable on a light background, so swap the base too.
+          (let* ((bg "{background}")
+                 (light (> (+ (string-to-number (substring bg 1 3) 16)
+                              (string-to-number (substring bg 3 5) 16)
+                              (string-to-number (substring bg 5 7) 16))
+                           382))
+                 (want (if light 'doom-one-light 'doom-one)))
+            (when (and (memq doom-theme '(doom-one doom-one-light))
+                       (not (eq doom-theme want)))
+              (setq doom-theme want)
+              ;; at startup doom loads doom-theme itself
+              (when custom-enabled-themes
+                (mapc #'disable-theme custom-enabled-themes)
+                (load-theme want t))))
+
           (when doom-theme
             (run-hooks 'doom-load-theme-hook))
 
@@ -847,35 +990,15 @@ in
       };
       "hypr/hyprlock.conf".source = config.lib.file.mkOutOfStoreSymlink "${walCache}/hyprlock.conf";
 
-      # qt reads its palette at app startup, so symlink the wal output
-      # straight in. no set-wal hook change needed, just relaunch qt apps.
+      # symlink the wal output straight in; rice-sync tells running apps.
       "qt5ct/colors/pywal.conf".source = config.lib.file.mkOutOfStoreSymlink "${walCache}/qt-colors.conf";
       "qt6ct/colors/pywal.conf".source = config.lib.file.mkOutOfStoreSymlink "${walCache}/qt-colors.conf";
 
-      # point both qt config tools at fusion + the pywal scheme above.
-      "qt5ct/qt5ct.conf".text = ''
-        [Appearance]
-        style=fusion
-        icon_theme=Papirus-Dark
-        custom_palette=true
-        color_scheme_path=${config.home.homeDirectory}/.config/qt5ct/colors/pywal.conf
-        [Fonts]
-        general="Maple Mono NF,10,-1,5,50,0,0,0,0,0"
-        fixed="Maple Mono NF,10,-1,5,50,0,0,0,0,0"
-      '';
-      "qt6ct/qt6ct.conf".text = ''
-        [Appearance]
-        style=fusion
-        icon_theme=Papirus-Dark
-        custom_palette=true
-        color_scheme_path=${config.home.homeDirectory}/.config/qt6ct/colors/pywal.conf
-        [Fonts]
-        general="Maple Mono NF,10,-1,5,50,0,0,0,0,0"
-        fixed="Maple Mono NF,10,-1,5,50,0,0,0,0,0"
-      '';
+      "qt5ct/qt5ct.conf".source = config.lib.file.mkOutOfStoreSymlink "${walCache}/qt5ct.conf";
+      "qt6ct/qt6ct.conf".source = config.lib.file.mkOutOfStoreSymlink "${walCache}/qt6ct.conf";
     };
 
-    home.activation.seedPywal = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    home.activation.seedPywal = lib.hm.dag.entryAfter [ "linkGeneration" "dconfSettings" ] ''
       run mkdir -p "${walCache}"
       if [ ! -e "${walCache}/colors.sh" ]; then
         # the seed is mode-aware so a dark-mode host never boots with a wal
@@ -895,6 +1018,7 @@ in
         verboseEcho "Refreshing pywal templates from the existing cache"
         run env -i HOME="$HOME" TERM=xterm-256color ${pywal16-full}/bin/wal -R -n -q || true
       fi
+      run ${lib.getExe rice-sync} || true
       # niri refuses to start if its included file is missing — wal can fail
       # here (rebuild from a foreign terminal, headless switch), so land a
       # neutral fallback before the first session ever runs.

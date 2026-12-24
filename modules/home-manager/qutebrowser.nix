@@ -78,6 +78,8 @@ in
     # live light/dark for websites over the devtools protocol (see the module's
     # docstring; needs QTWEBENGINE_REMOTE_DEBUGGING, set on the niri spawn line)
     xdg.configFile."qutebrowser/ricecdp.py".source = ./qute-rice/ricecdp.py;
+    # palette and mode changes without a :config-source (see its docstring)
+    xdg.configFile."qutebrowser/ricelive.py".source = ./qute-rice/ricelive.py;
     xdg.configFile."qutebrowser/greasemonkey/sponsorblock.js".source = sponsorblock;
     xdg.configFile."qutebrowser/qute_ublock" = lib.mkIf cfg.ublock.enable {
       source = ./qute-ublock;
@@ -117,8 +119,8 @@ in
         # (no custom adblock userscript — see content.blocking below)
 
         colors.webpage = {
-          # startup default only — extraConfig below re-sets this from
-          # ~/.config/rice/mode on every start / :config-source.
+          # fallback only — extraConfig below re-sets this from
+          # ~/.config/rice/mode, and ricelive follows it at runtime.
           preferred_color_scheme = "dark";
           darkmode.enabled = false;
           darkmode.algorithm = "lightness-cielab";
@@ -255,9 +257,8 @@ in
         "https://accounts.google.com/*".content.headers.user_agent =
           "Mozilla/5.0 ({os_info}; rv:135.0) Gecko/20100101 Firefox/135";
 
-        # Enable the darkmode thing for some pages I use the most.
-        "qute://*".colors.webpage.darkmode.enabled = true;
-        "www.w3schools.com".colors.webpage.darkmode.enabled = true;
+        # Per-site dark mode is set in extraConfig, where it follows the rice
+        # mode. Entries here are written after extraConfig and would override it.
       };
 
       extraConfig =
@@ -265,11 +266,8 @@ in
         ''
           import os
 
-          # rice mode (see pywal.nix). chrome colors follow the pywal cache on
-          # their own; websites need this explicit opt-in. RESTART-ONLY:
-          # qutebrowser hands preferredColorScheme to QtWebEngine as a blink
-          # setting at startup (configdata.yml: `restart: true`), so `rice-mode`
-          # restarts the browser after flipping the mode file.
+          # rice mode (see pywal.nix), read at startup. Later changes arrive
+          # through ricelive, without re-running this file.
           mode_path = os.path.expanduser('~/.config/rice/mode')
           try:
               with open(mode_path) as f:
@@ -297,14 +295,13 @@ in
         ''
         + lib.optionalString config.frogix.pywal.enable ''
 
-          import pywalQute.draw
+          wal_options = {'spacing': {'vertical': 6, 'horizontal': 8}}
           if os.path.exists('${config.home.homeDirectory}/.cache/wal/colors.json'):
-              pywalQute.draw.color(c, {
-                  'spacing': {
-                      'vertical': 6,
-                      'horizontal': 8
-                  }
-              })
+              import pywalQute.draw
+              pywalQute.draw.color(c, wal_options)
+
+          import ricelive
+          ricelive.start(wal_options, ricecdp)
         ''
         + ''
 

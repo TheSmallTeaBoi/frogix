@@ -127,8 +127,12 @@ let
     '';
   };
 
-  # night light switch: toggles the wlsunset user unit, then reports the
-  # real unit state to the island via the flag file
+  nightLightFile = "${config.xdg.configHome}/rice/nightlight";
+
+  # night light control. "<mode> <kelvin>" lives in ~/.config/rice (survives
+  # impermanent reboots); vitrina watches the file and the wlsunset unit reads
+  # it on start. Mod+N toggles off <-> on, never into auto: before sunset auto
+  # is neutral, so a toggle into it looks broken.
   vitrina-nightlight = pkgs.writeShellApplication {
     name = "vitrina-nightlight";
     runtimeInputs = with pkgs; [
@@ -136,14 +140,58 @@ let
       systemd
     ];
     text = ''
-      f="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/vitrina-nightlight"
-      if systemctl --user is-active --quiet wlsunset; then
-        systemctl --user stop wlsunset
-        rm -f "$f"
-      else
-        systemctl --user start wlsunset
-        touch "$f"
+      f="${nightLightFile}"
+      mode="off"
+      temp=4000
+      if [ -r "$f" ]; then
+        read -r mode temp < "$f" || true
       fi
+      case "$mode" in on|auto) ;; *) mode="off" ;; esac
+      case "$temp" in ""|*[!0-9]*) temp=4000 ;; esac
+
+      case "''${1:-toggle}" in
+        status) echo "$mode $temp"; exit 0 ;;
+        toggle) if [ "$mode" = "off" ]; then mode="on"; else mode="off"; fi ;;
+        off|on|auto) mode="$1" ;;
+        temp)
+          case "''${2:-}" in
+            ""|*[!0-9]*) echo "usage: vitrina-nightlight temp <kelvin>" >&2; exit 2 ;;
+          esac
+          temp="$2"
+          ;;
+        *)
+          echo "usage: vitrina-nightlight [toggle|off|on|auto|temp <kelvin>|status]" >&2
+          exit 2
+          ;;
+      esac
+      [ "$temp" -ge 2500 ] || temp=2500
+      [ "$temp" -le 6000 ] || temp=6000
+
+      mkdir -p "$(dirname "$f")"
+      printf '%s %s\n' "$mode" "$temp" > "$f"
+      if [ "$mode" = "off" ]; then
+        systemctl --user stop wlsunset
+      else
+        systemctl --user restart wlsunset
+      fi
+    '';
+  };
+
+  # what the wlsunset unit runs. "on" pins the temperature at any hour:
+  # wlsunset insists on high > low, so both ends sit 1 K apart. "auto" follows
+  # the frogix.daylight schedule.
+  nightlight-run = pkgs.writeShellApplication {
+    name = "nightlight-run";
+    runtimeInputs = with pkgs; [
+      vitrina-nightlight
+      wlsunset
+    ];
+    text = ''
+      read -r mode temp < <(vitrina-nightlight status)
+      case "$mode" in
+        on) exec wlsunset -t "$temp" -T "$((temp + 1))" -S 07:00 -s 19:00 ;;
+        auto) exec wlsunset -t "$temp" -T 6500 ${lib.escapeShellArgs config.frogix.daylight.wlsunsetArgs} ;;
+      esac
     '';
   };
 
@@ -638,14 +686,23 @@ in
       };
     };
 
-    # night light: unit exists but never autostarts — the island toggle
-    # (or systemctl --user start wlsunset) owns it. coords: cordoba.
+    # night light: starts with the session so on/auto survive a relogin, and
+    # exits straight away when the saved mode is off. vitrina-nightlight
+    # restarts it on every change; the temperature slider can do that more
+    # often than systemd's default start limit allows.
     systemd.user.services.wlsunset = {
-      Unit.Description = "Night light (color temperature schedule)";
-      Service = {
-        ExecStart = "${pkgs.wlsunset}/bin/wlsunset -l -31.42 -L -64.18";
-        Restart = "on-failure";
+      Unit = {
+        Description = "Night light (color temperature schedule)";
+        PartOf = [ "graphical-session.target" ];
+        After = [ "graphical-session.target" ];
+        StartLimitIntervalSec = 0;
       };
+      Service = {
+        ExecStart = lib.getExe nightlight-run;
+        Restart = "on-failure";
+        RestartSec = 2;
+      };
+      Install.WantedBy = [ "graphical-session.target" ];
     };
 
     xdg.configFile."vitrina" = {

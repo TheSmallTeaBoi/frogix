@@ -4,6 +4,31 @@ User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first. Each entry starts with a `## YYYY-MM-DD — <title>`
 heading; `frogix-changelog` uses those headings to track what you have read.
 
+## 2026-12-24 — No more stutter when the wallpaper changes
+
+- A running qutebrowser now picks up only the changed colours instead of
+  re-reading its whole config, keybindings and adblocker on every wallpaper or
+  light/dark change. Restart qutebrowser once after rebuilding.
+- Timed wallpaper shuffles run at idle priority, so they yield to games and
+  other busy programs.
+- qutebrowser's internal pages and w3schools now leave forced dark mode when the
+  rice is light.
+
+## 2026-12-24 — Auto appearance, working night light, apps follow light/dark
+
+- Appearance in vitrina has a new Auto mode: light by day, dark by night. Also
+  available as `rice-mode auto`. Picking Light or Dark (or Mod+Shift+L) leaves it.
+- Fixed night light doing nothing before sunset. On now warms the screen
+  immediately at any hour; the new Auto mode warms it after sunset.
+- Night light has a temperature slider (2500–6000 K) under Controls >
+  Appearance; right-clicking the Night Light tile opens it. Mode and temperature
+  survive reboots.
+- GTK 3/4, Qt, icons and Emacs now follow light mode instead of staying on their
+  dark variants. libadwaita apps need a restart to pick up the new palette.
+- Host config: set `frogix.daylight.latitude` and `frogix.daylight.longitude`
+  (home-manager side) for real sunrise/sunset times. Without them the auto modes
+  switch at 07:00 and 19:00 (`frogix.daylight.sunrise` / `.sunset`).
+
 ## 2026-12-24 — `frogix-update` works on forks
 
 - `frogix-update` now merges from upstream frogix instead of `origin`, which on a

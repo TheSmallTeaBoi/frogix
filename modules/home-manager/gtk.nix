@@ -61,7 +61,8 @@ in
     # dconf.settings. They are mode-dependent now (light vs dark, see pywal.nix),
     # and a declarative dconf key is rewritten on every activation — a rebuild
     # would silently drag a light rice back to prefer-dark until the next set-wal.
-    # set-wal is the single writer for those three keys.
+    # rice-sync (pywal.nix) is the single writer for those three keys, and
+    # renders the settings.ini files above for the current mode.
     home.pointerCursor = {
       enable = true;
       name = "Bibata-Modern-Ice";
