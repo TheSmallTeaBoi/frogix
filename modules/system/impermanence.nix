@@ -193,6 +193,7 @@ in
       ++ lib.optional config.networking.wireless.iwd.enable "/var/lib/iwd"
       ++ lib.optional config.services.tailscale.enable "/var/lib/tailscale"
       ++ lib.optional config.services.displayManager.sddm.enable "/var/lib/sddm"
+      ++ lib.optional config.frogix.display.enable "/var/lib/frogix-login"
       ++ lib.optional config.services.infract.enable "/var/lib/infract"
       ++ lib.optional config.services.mysql.enable "/var/lib/mysql"
       ++ lib.optional config.services.postgresql.enable "/var/lib/postgresql"

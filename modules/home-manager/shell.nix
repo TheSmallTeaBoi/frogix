@@ -126,51 +126,50 @@ in
       enableFishIntegration = true;
       settings =
         let
-          bg = "1";
-          fg = "0";
-
-          accent_style = "bg:${bg} fg:${fg}";
-          important_style = "bg:${fg} fg:${bg}";
+          chip = bg: text: "[](fg:${bg})${text}[](fg:${bg})";
+          accent_style = "bg:chip fg:subtle";
         in
         {
           add_newline = false;
+          # colours by role. pywal.nix swaps in the wallpaper's palette; this one
+          # is for shells without it
+          palette = "ansi";
+          palettes.ansi = {
+            accent = "blue";
+            chip = "bright-black";
+            on_accent = "black";
+            text = "white";
+            subtle = "white";
+            error = "red";
+          };
           format = lib.concatStrings [
-            # begin left format
             "$username"
             "$hostname"
-            "$directory[](${bg}) "
-            # end left format
+            (chip "accent" "$directory")
             "$fill"
-            # begin right format
-            "[█](${bg})"
-            "[](${accent_style})"
-            "$git_branch"
-            "$git_state"
-            "$git_status"
-            "$nix_shell"
-            "[█](${bg})"
-            # end right format
+            # parentheses: no chip when there is nothing to put in it
+            "(${chip "chip" "$git_branch$git_state$git_status$nix_shell"})"
             "$line_break"
             "$character"
           ];
 
           # modules
           character = {
-            error_symbol = "[ ](${bg})";
-            success_symbol = "[](${bg})";
-            vimcmd_symbol = "[](${bg})";
+            error_symbol = "[ ](error)";
+            success_symbol = "[](accent)";
+            vimcmd_symbol = "[](accent)";
           };
           username = {
-            style_root = important_style;
-            style_user = important_style;
+            style_root = "subtle";
+            style_user = "subtle";
             format = "[ $user in ]($style)";
           };
           hostname = {
-            style = important_style;
+            style = "subtle";
           };
           directory = {
             format = "[ $path ]($style)";
-            style = accent_style;
+            style = "bold bg:accent fg:on_accent";
           };
           git_branch = {
             symbol = "";
@@ -198,7 +197,7 @@ in
             style = accent_style;
           };
           fill = {
-            symbol = "";
+            symbol = " ";
           };
           line_break = {
             disabled = false;

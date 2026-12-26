@@ -21,53 +21,56 @@
 .theme-light,
 .visual-refresh {
     /* surface elevation ladder (lowest -> highest) */
-    --vt-canvas:    color-mix(in srgb, {foreground} 2%, {background});
+    --vt-canvas:    {sunken};
     --vt-surface-0: {background};
-    --vt-surface-1: color-mix(in srgb, {foreground} 4%, {background});
-    --vt-surface-2: color-mix(in srgb, {foreground} 8%, {background});
-    --vt-surface-3: color-mix(in srgb, {foreground} 13%, {background});
+    --vt-surface-1: {raised};
+    --vt-surface-2: {overlay};
+    --vt-surface-3: color-mix(in srgb, {foreground} 7%, {overlay});
 
     /* interactive washes */
     --vt-hover:         color-mix(in srgb, {foreground} 6%, transparent);
     --vt-active:        color-mix(in srgb, {foreground} 12%, transparent);
-    --vt-selected:      color-mix(in srgb, {color1} 18%, transparent);
-    --vt-selected-hover: color-mix(in srgb, {color1} 25%, transparent);
+    --vt-selected:      {selection};
+    --vt-selected-hover: color-mix(in srgb, {accent} 14%, {selection});
     --vt-msg-hover:     color-mix(in srgb, {foreground} 3.5%, transparent);
 
     /* text hierarchy */
     --vt-text-strong: {foreground};
     --vt-text:        color-mix(in srgb, {foreground} 90%, {background});
-    --vt-text-muted:  color-mix(in srgb, {foreground} 62%, {background});
-    --vt-text-faint:  color-mix(in srgb, {foreground} 45%, {background});
-    --vt-text-on-accent: {background};
+    --vt-text-muted:  {subtle};
+    --vt-text-faint:  {faint};
+    --vt-text-on-accent: {on_accent};
 
     /* accent & semantic roles */
-    --vt-accent:        {color1};
-    --vt-accent-hover:  color-mix(in srgb, {color1} 84%, {foreground});
-    --vt-accent-deep:   color-mix(in srgb, {color1} 76%, {background});
-    --vt-accent-text:   color-mix(in srgb, {color1} 82%, {foreground});
-    --vt-accent-soft:   color-mix(in srgb, {color1} 15%, transparent);
-    --vt-accent-mid:    color-mix(in srgb, {color1} 26%, transparent);
-    --vt-accent-border: color-mix(in srgb, {color1} 42%, transparent);
+    --vt-accent:        {accent};
+    --vt-accent-hover:  color-mix(in srgb, {accent} 84%, {foreground});
+    --vt-accent-deep:   color-mix(in srgb, {accent} 76%, {background});
+    --vt-accent-text:   color-mix(in srgb, {accent} 82%, {foreground});
+    --vt-accent-soft:   color-mix(in srgb, {accent} 15%, transparent);
+    --vt-accent-mid:    color-mix(in srgb, {accent} 26%, transparent);
+    --vt-accent-border: color-mix(in srgb, {accent} 42%, transparent);
 
-    --vt-online:    {color2};
-    --vt-idle:      {color3};
-    --vt-dnd:       {color1};
-    --vt-streaming: {color5};
-    --vt-info:      {color4};
+    --vt-online:    {success};
+    --vt-idle:      {warning};
+    --vt-dnd:       {error};
+    --vt-streaming: {third};
+    --vt-info:      {info};
 
     /* borders & shadows */
-    --vt-border:        color-mix(in srgb, {foreground} 10%, transparent);
-    --vt-border-strong: color-mix(in srgb, {foreground} 17%, transparent);
-    --vt-shadow-drawer: 0 12px 32px color-mix(in srgb, #000000 42%, transparent);
+    /* no outlines anywhere on the desktop: tone separates things */
+    --vt-border:        transparent;
+    --vt-border-strong: transparent;
+    --vt-shadow-drawer: 0 16px 48px color-mix(in srgb, #000000 45%, transparent);
 
     /* geometry & typography */
-    --vt-gap:       8px;
-    --vt-radius:    12px;
-    --vt-radius-sm: 8px;
+    --vt-gap:       6px;
+    --vt-radius:    16px;
+    --vt-radius-sm: 14px;
     --vt-rail-w:    64px;
     --vt-drawer-w:  min(74vw, 300px);
-    --vt-ease:      cubic-bezier(0.22, 1, 0.36, 1);
+    /* curves from vitrina/Motion.qml */
+    --vt-ease:      cubic-bezier(0.2, 0, 0, 1);
+    --vt-swell:     cubic-bezier(0.3, 1.3, 0.4, 1);
 
     /* Tell Discord's own Visual Refresh layout math our server rail width
        so server icons, folders, and unread pills stay perfectly centered */
@@ -76,9 +79,9 @@
     /* Collapse the title bar's grid row; the bar itself is hidden in section 4 */
     --custom-app-top-bar-height: 0px !important;
 
-    --font-primary:  'Cantarell', 'Noto Sans', sans-serif !important;
-    --font-display:  'Cantarell', 'Noto Sans', sans-serif !important;
-    --font-headline: 'Cantarell', 'Noto Sans', sans-serif !important;
+    --font-primary:  'Nunito', 'Noto Sans', sans-serif !important;
+    --font-display:  'Nunito', 'Noto Sans', sans-serif !important;
+    --font-headline: 'Nunito', 'Noto Sans', sans-serif !important;
     --font-code:     'Maple Mono NF', monospace !important;
 
     /* ── 2. Discord Native Token Mapping (Visual Refresh + Legacy) ─────── */
@@ -223,7 +226,7 @@ body,
     background: transparent !important;
 }
 
-/* Compact mode: Cantarell is slightly wider than gg sans so timestamps wrap */
+/* Compact mode: keep timestamps on one line */
 div[class*="compact_"] time {
     white-space: nowrap;
     font-size: 0.65rem;
@@ -333,9 +336,12 @@ div[class*="chatContent_"] form[class*="form_"]::before {
 /* Selected / active channel pill */
 li[class*="containerDefault_"] div[class*="modeSelected_"] > div[class*="link_"],
 a[class*="interactiveSelected_"] {
-    background-color: var(--vt-selected) !important;
+    background-color: var(--vt-accent) !important;
     border-radius: var(--vt-radius-sm) !important;
-    box-shadow: inset 2px 0 0 var(--vt-accent);
+}
+li[class*="containerDefault_"] div[class*="modeSelected_"] > div[class*="link_"] :is([class*="name_"], [class*="icon_"]),
+a[class*="interactiveSelected_"] :is([class*="name_"], [class*="subText_"], [class*="overflow_"], svg) {
+    color: var(--vt-text-on-accent) !important;
 }
 
 /* Unread channel dot: Discord uses the muted channel colour for ordinary
@@ -434,7 +440,7 @@ div[class*="root_"][role="dialog"] {
     .theme-light,
     .visual-refresh {
         --vt-gap:    4px;
-        --vt-radius: 10px;
+        --vt-radius: 16px;
         --vt-rail-w: 48px; /* height of the server row */
 
         --vt-channel-rows:  5;
@@ -507,13 +513,18 @@ div[class*="root_"][role="dialog"] {
         pointer-events: none;
         transition:
             opacity 140ms var(--vt-ease) 300ms,
-            visibility 0s linear 440ms;
+            translate 260ms var(--vt-ease) 300ms,
+            visibility 0s linear 560ms;
+        translate: 0 -18px;
     }
     div[data-fullscreen] > div[class*="content_"] > div[class*="sidebar_"]:hover > :is(nav[class*="guilds_"], [class*="sidebarList_"], section[class*="panels_"]) {
         opacity: 1;
+        translate: 0 0;
         visibility: visible;
         pointer-events: auto;
-        transition-delay: 0s;
+        transition:
+            opacity 140ms var(--vt-ease),
+            translate 340ms var(--vt-swell);
     }
 
     /* Quick switcher: use the tall screen */
@@ -803,12 +814,96 @@ div[class*="root_"][role="dialog"] {
     }
 }
 
-/* ── 9. Reduced Motion ─────────────────────────────────────────────────── */
+/* ── 9. Motion ─────────────────────────────────────────────────────────────
+   Same curves and rough timings as vitrina. Animations run when Discord mounts
+   an element, so nothing here watches the page or costs anything at rest.
+   `translate` and `scale` rather than `transform`, which Discord sets itself.
+   ─────────────────────────────────────────────────────────────────────── */
+@keyframes vt-pop {
+    from {
+        opacity: 0;
+        scale: 0.9;
+        translate: 0 -8px;
+    }
+}
+@keyframes vt-rise {
+    from {
+        opacity: 0;
+        translate: 0 16px;
+    }
+}
+@keyframes vt-slide {
+    from {
+        opacity: 0;
+        translate: -20px 0;
+    }
+}
+
+/* menus, popouts, tooltips, autocomplete */
+div[class*="menu_"][role="menu"],
+div[class*="popout_"],
+div[class*="tooltip_"],
+div[class*="autocomplete_"] {
+    animation: vt-pop 280ms var(--vt-swell) backwards;
+}
+
+/* opening a channel or DM, and changing server */
+div[class*="chatContent_"],
+div[class*="chat_"] section[class*="title_"] > div[class*="upperContainer_"] {
+    animation: vt-rise 340ms var(--vt-ease) backwards;
+}
+[class*="sidebarList_"] > nav[class*="container_"] {
+    animation: vt-slide 340ms var(--vt-ease) backwards;
+}
+
+/* reactions bounce in */
+div[class*="reaction_"] {
+    animation: vt-pop 340ms var(--vt-swell) backwards;
+}
+
+/* hover and press */
+li[class*="containerDefault_"] div[class*="link_"],
+a[class*="interactive_"],
+div[class*="interactive_"],
+div[class*="member_"],
+div[class*="reaction_"],
+button {
+    transition:
+        background-color 140ms ease,
+        color 140ms ease,
+        border-radius 260ms var(--vt-swell),
+        scale 260ms var(--vt-swell) !important;
+}
+button:active,
+div[class*="reaction_"]:active,
+li[class*="containerDefault_"] div[class*="link_"]:active {
+    scale: 0.95;
+}
+
+/* server icons lean out a little under the pointer */
+nav[class*="guilds_"] div[class*="blobContainer_"] {
+    transition: scale 260ms var(--vt-swell);
+}
+nav[class*="guilds_"] div[class*="blobContainer_"]:hover {
+    scale: 1.08;
+}
+
+/* ── 10. Reduced Motion ────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
     [class*="sidebarList_"],
     section[class*="panels_"],
     div[class*="membersWrap_"] > div[class*="members_"],
     form[class*="form_"] div[class*="channelTextArea_"] {
         transition: none !important;
+    }
+    div[class*="menu_"],
+    div[class*="popout_"],
+    div[class*="tooltip_"],
+    div[class*="autocomplete_"],
+    div[class*="chatContent_"],
+    div[class*="upperContainer_"],
+    div[class*="reaction_"],
+    [class*="sidebarList_"] > nav {
+        animation: none !important;
     }
 }

@@ -4,6 +4,127 @@ User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first. Each entry starts with a `## YYYY-MM-DD — <title>`
 heading; `frogix-changelog` uses those headings to track what you have read.
 
+## 2026-12-26 — A Settings app, a login screen, and fewer dead ends
+
+- New Settings app: network, Bluetooth, appearance, displays, sound,
+  notifications, shortcuts and this computer. Open it with Mod+I, from the
+  launcher or from the bar menu. The menu keeps only the quick switches.
+- New Bluetooth devices can be paired from Settings. Wi-Fi no longer needs the
+  card to be called `wlan0`.
+- Vitrina asks for your password when an app needs admin rights. Before, those
+  requests failed without a word unless you had set up an agent yourself. If you
+  run another one, such as `polkit-gnome`, remove it.
+- The login screen matches the lock screen and wears your last wallpaper and
+  colours. To keep another theme, set `services.displayManager.sddm.theme`.
+- USB sticks and external disks announce themselves, and can be opened and
+  ejected from the bar menu.
+- Laptops show their battery in the bar and warn at 20, 10 and 5%.
+- The processor, memory and address line is gone from the menu. Settings has it
+  under This computer, and the menu speaks up when something is wrong.
+- Shuffle picks wallpapers that suit light or dark mode. Turn that off with
+  `frogix.pywal.matchMode = false`. Mark favourites to see them more often, and
+  hide the ones you don't want.
+- `frogix` is now the default colour backend for both modes. To keep the old
+  colours, set `frogix.pywal.darkBackend = "colorz"` and
+  `frogix.pywal.lightBackend = "wal"`.
+- Added `frogix.look`: `density` (compact or roomy), `roundness`, fonts, and
+  each size on its own.
+- Pictures open in Loupe instead of feh and archives in File Roller. Archives
+  were set to an app that was never installed. More image, video, audio and
+  archive types have a default app.
+- Clearer names: Quiet, Stay awake, Sleep, Restart, Log out.
+
+## 2026-12-26 — Wallpaper themes rebuilt
+
+- Apps now get colours by job instead of sharing pywal's 16 terminal colours:
+  cards, sidebars and popups stand out from the background, errors are red, and
+  text on buttons and selections is readable. This applies to every backend.
+- Your own files in `~/.config/wal/templates` can use the new names, such as
+  `{raised}`, `{subtle}`, `{accent}`, `{on_accent}` and `{error}`. The full list
+  is at the top of `modules/home-manager/pywal-frogix.py`.
+- Added `frogix`, a pywal backend made for this setup. The background is equally
+  dark for every wallpaper and only its hue changes, and the 8 bright terminal
+  colours are no longer copies of the first 8.
+- Added `frogix.pywal.lightBackend`. Light mode was fixed to `wal`.
+- Backgrounds are nearly neutral now, with only a hint of the wallpaper. Colour
+  is kept for what is active or selected.
+- New look for the whole desktop. No outlines, rounder shapes, bolder text in
+  Nunito, and one rule everywhere: the tab, row or workspace you are on is a
+  solid accent shape.
+- Vitrina's floating pills are gone. The bar is now the top of a thin frame
+  around the main screen, and panels, menus and the volume popup grow out of
+  its edges. Workspaces show their icon or number.
+- Vitrina: a big clock and date in the island, new control tiles, and a roomier
+  launcher. Tiles with options have an arrow for them; right click still works.
+- Animations share the same curves in Vitrina, niri and Discord, including
+  Discord's menus, channels and quick switcher.
+- Changing the theme is now one movement. The new colours are worked out first,
+  then a single wave carries the wallpaper and every app over together, across
+  all monitors, from where you clicked. Changes you didn't ask for, like the
+  wallpaper timer or sunset, fade instead. Screens with a fullscreen window
+  switch without the effect. Without Vitrina, niri cross-fades the screen.
+- Open GTK3 apps and Firefox now change colour without a restart. This needs
+  `frogix.gtk`, which is on by default.
+- The wallpaper picker shows every wallpaper instead of the first 60, and marks
+  the current one.
+- Fixed a workspace staying red after you had already looked at it, and the
+  launcher shrinking to a leftover pill when it closed.
+- Newly themed: the shell prompt, fzf, bottom, lazygit, Firefox, Herdr, Feishin,
+  folder icons and a simpler lock screen. For Herdr and Feishin, pick the
+  `frogix` theme once in the app's settings.
+- Removed rofi and `frogix.rofi`; the Vitrina launcher replaces it. Delete any
+  `frogix.rofi` settings from your host config, or it will not build.
+- With lazygit enabled, `LG_CONFIG_FILE` points at the theme, so a hand-written
+  `~/.config/lazygit/config.yml` is no longer read. Use
+  `programs.lazygit.settings` instead.
+- Log out and in after rebuilding, and restart Firefox, qutebrowser and Discord.
+- Some apps still need a restart to pick up a new wallpaper's colours: bottom,
+  lazygit and GTK4 apps. GTK4 apps do follow dark and light while open.
+
+## 2026-12-26 — Lyrics match better and show in the island
+
+- The Media tab of the open island now shows the full lyrics, following the
+  song line by line.
+- The lyric in the bar only appears when the song, artist and runtime all
+  match, so no more lyrics from other songs or from sped-up and live versions.
+  When only the words match, they show in the Media tab without timing.
+- The bar lyric now clears during solos and outros.
+
+## 2026-12-25 — Focus priority removed, scx_lavd is back
+
+- Removed `frogix."focus-priority"`. It could break up background audio, and it
+  needed the scx_lavd scheduler turned off. Delete any
+  `frogix."focus-priority"` settings from your host config, or it will not
+  build.
+- scx_lavd runs again by default through `frogix.boot`.
+
+## 2026-12-25 — Snappier qutebrowser
+
+- `frogix.qutebrowser.hardwareVideo.enable = true` decodes video on the GPU.
+  Off by default, tested on NVIDIA only. Add `hardwareVideo.blockAv1 = true` if
+  your GPU cannot decode AV1 (NVIDIA before the RTX 30 series).
+- Going back or forward now restores the page from memory, scroll position
+  included, instead of loading it again. Turn it off with
+  `frogix.qutebrowser.backForwardCache.enable = false`.
+- Restored tabs now load when you focus them instead of all at startup. Set
+  `programs.qutebrowser.settings.session.lazy_restore = false` to go back.
+- If your root is tmpfs, add `.cache/qutebrowser` to
+  `frogix.impermanence.user.directories` to keep the web cache across reboots.
+- Restart qutebrowser after rebuilding.
+
+## 2026-12-25 — Discord home page is now the switcher
+
+- Vesktop's home page now shows the Ctrl+K switcher full screen instead of the
+  friends list. In wide windows it hides the server and channel lists too.
+- A home button at the left of every channel header takes you there.
+- The friends list, requests and Add Friend are behind the Friends button at the
+  top right of the home page, which also counts pending requests.
+- The switcher now favours the servers, channels and DMs you visited most in
+  the last two weeks, in unreads, in search, and in the "Frequent" list that
+  replaces "Recent".
+- Restart Vesktop after rebuilding. `frogix.vesktop.switcher.enable = false`
+  turns this off along with the switcher.
+
 ## 2026-12-24 — No more stutter when the wallpaper changes
 
 - A running qutebrowser now picks up only the changed colours instead of

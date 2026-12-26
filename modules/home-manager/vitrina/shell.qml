@@ -1,3 +1,4 @@
+//@ pragma AppId frogix-settings
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
@@ -5,9 +6,11 @@ import Quickshell.Widgets
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Notifications
+import Quickshell.Services.Polkit
 import Quickshell.Services.SystemTray
 import Quickshell.Wayland
 import "."
+import "Lyrics.js" as Lyrics
 
 ShellRoot {
     id: shell
@@ -54,6 +57,8 @@ ShellRoot {
                     applyWs(evt.WorkspacesChanged.workspaces)
                 } else if (evt.WorkspaceActivated) {
                     activateWs(evt.WorkspaceActivated.id, evt.WorkspaceActivated.focused)
+                } else if (evt.WorkspaceUrgencyChanged) {
+                    urgentWs(evt.WorkspaceUrgencyChanged.id, evt.WorkspaceUrgencyChanged.urgent)
                 } else if (evt.WindowFocusChanged || evt.WindowsChanged || evt.WindowOpenedOrChanged || evt.WindowClosed) {
                     focusedWinProc.running = false
                     focusedWinProc.running = true
@@ -139,7 +144,7 @@ ShellRoot {
                 idx: w.idx,
                 name: w.name,
                 focused: w.id === id ? focused : false,
-                urgent: w.urgent,
+                urgent: w.id === id ? false : w.urgent, // looking at it settles it
                 active: w.id === id
             }))
             state[out] = {
@@ -147,6 +152,17 @@ ShellRoot {
                 activeId: id,
                 changedAt: st.activeId !== id ? Date.now() : st.changedAt
             }
+        }
+        wsByOutput = state
+    }
+
+    function urgentWs(id, urgent) {
+        const state = {}
+        for (const out in wsByOutput) {
+            const st = wsByOutput[out]
+            state[out] = st.list.some(w => w.id === id)
+                ? Object.assign({}, st, { list: st.list.map(w => w.id === id ? Object.assign({}, w, { urgent: urgent }) : w) })
+                : st
         }
         wsByOutput = state
     }
@@ -606,9 +622,182 @@ ShellRoot {
         Quickshell.execDetached(["rice-mode", mode])
     }
 
+    PolkitAgent {
+        id: polkit
+    }
+
+    AskPassword {
+        agent: polkit
+        screen: shell.mainScreen
+    }
+
+    /* ---------------------------------------------------------------- settings window */
+    property bool settingsOpen: false
+    property string settingsPage: "appearance"
+    readonly property string wallpapersDir: Quickshell.env("FROGIX_WALLPAPERS_DIR") || "~/Pictures/Wallpapers"
+    readonly property var notifApps: ns.trackedNotifications.values.map(n => n.appName)
+
+    Loader {
+        active: shell.settingsOpen
+        sourceComponent: SettingsWindow { host: shell }
+    }
+
+    function openSettings(page) {
+        if (page.length > 0)
+            settingsPage = page
+        if (islandWindow)
+            islandWindow.closeOverlays()
+        if (settingsOpen)
+            findSettings.running = true
+        settingsOpen = true
+    }
+
+    /* already open, maybe on another workspace: go there */
+    Process {
+        id: findSettings
+        command: ["sh", "-c", `${shell.niriSockInit} exec niri msg --json windows`]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const w = JSON.parse(this.text).find(w => w.title === "Settings" && w.app_id === "frogix-settings")
+                    if (w)
+                        Quickshell.execDetached(["sh", "-c", `${shell.niriSockInit} exec niri msg action focus-window --id ${w.id}`])
+                } catch (e) {
+                    // it is open somewhere, that will do
+                }
+            }
+        }
+    }
+
+    function refreshNetwork() {
+        wifiNetsProc.running = true
+        connStatusProc.running = true
+    }
+
+    function refreshDisplays() {
+        displaysProc.running = true
+    }
+
+    function refreshWallpapers() {
+        wallpapersProc.running = true
+    }
+
+    function openTaskManager() {
+        shell.launchDetached(["kitty", "-e", "sh", "-c", "command -v btm >/dev/null 2>&1 && exec btm || exec top"])
+    }
+
+    /* what this computer is, and whether it needs attention */
+    property var about: ({})
+
+    Health {
+        id: health
+        about: shell.about
+        cpu: shell.sysCpu
+        ram: shell.sysRam
+        temp: shell.sysTemp
+    }
+
+    Process {
+        id: aboutProc
+        command: ["vitrina-about"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    shell.about = JSON.parse(this.text)
+                } catch (e) {
+                    // keep what was there
+                }
+            }
+        }
+    }
+
+    Timer {
+        interval: 60000
+        repeat: true
+        running: shell.islandExpanded || shell.settingsOpen
+        triggeredOnStart: true
+        onTriggered: aboutProc.running = true
+    }
+
+    /* like waveFrom, for the settings window; ThemeWave asks niri where it is */
+    function waveFromSettings(item, mouse) {
+        const p = item.mapToItem(null, mouse.x, mouse.y)
+        themeWave.startFromWindow("Settings", p.x, p.y)
+    }
+
+    ThemeWave {
+        id: themeWave
+        mainScreen: shell.mainScreen
+        workspaces: shell.wsByOutput
+        onBusyChanged: if (!busy) shell.pendingWallpaper = ""
+    }
+
+    property string currentWallpaper: ""
+    /* clicked, but its colours are still being worked out */
+    property string pendingWallpaper: ""
+
+    FileView {
+        path: `${Quickshell.env("HOME")}/.config/rice/wallpaper`
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: shell.currentWallpaper = String(text()).trim()
+    }
+
+    /* the next theme change spreads from this point of an island item */
+    function waveFrom(item, mouse) {
+        const p = item.mapToItem(null, mouse.x, mouse.y)
+        const s = shell.mainScreen
+        themeWave.startFrom((s ? s.x : 0) + p.x, (s ? s.y : 0) + p.y)
+    }
+
+    /* the same choice the timer makes, see wallpaper/pick.py */
+    function shuffleWallpaper() {
+        pickProc.running = true
+    }
+
+    Process {
+        id: pickProc
+        command: ["wal-pick"]
+        stdout: StdioCollector {
+            onStreamFinished: shell.applyWallpaper(String(this.text).trim())
+        }
+    }
+
+    property var favouriteWalls: []
+    property var hiddenWalls: []
+    property string wallFilter: "all"     // all, favourites, hidden
+    /* only depends on the marks its filter is about, so marking a favourite
+       does not rebuild the whole grid */
+    readonly property var shownWallpapers: wallFilter === "favourites" ? wallpapers.filter(w => favouriteWalls.includes(w))
+        : (hiddenWalls.length === 0 && wallFilter === "all" ? wallpapers
+        : wallpapers.filter(w => hiddenWalls.includes(w) === (wallFilter === "hidden")))
+
+    function markWallpaper(kind, path) {
+        const flip = (list) => list.includes(path) ? list.filter(w => w !== path) : list.concat([path])
+        if (kind === "favourite")
+            shell.favouriteWalls = flip(shell.favouriteWalls)
+        else
+            shell.hiddenWalls = flip(shell.hiddenWalls)
+        Quickshell.execDetached(["wal-pick", kind, path])
+    }
+
+    FileView {
+        path: `${Quickshell.env("HOME")}/.config/rice/favourites`
+        printErrors: false
+        onLoaded: shell.favouriteWalls = String(text()).split("\n").filter(s => s.length > 0)
+    }
+
+    FileView {
+        path: `${Quickshell.env("HOME")}/.config/rice/hidden`
+        printErrors: false
+        onLoaded: shell.hiddenWalls = String(text()).split("\n").filter(s => s.length > 0)
+    }
+
     function applyWallpaper(path) {
         if (!path || path.length === 0)
             return
+        shell.pendingWallpaper = path
         Quickshell.execDetached(["set-wal", path])
     }
 
@@ -704,7 +893,7 @@ ShellRoot {
         id: sysStatsTimer
         interval: 3000
         repeat: true
-        running: shell.islandExpanded
+        running: shell.islandExpanded || (shell.settingsOpen && shell.settingsPage === "computer")
         triggeredOnStart: true
         onTriggered: {
             if (!sysStatsProc.running)
@@ -889,8 +1078,20 @@ ShellRoot {
             shell.closeLauncher()
         }
 
+        /* page: network, bluetooth, appearance, displays, sound,
+           notifications, shortcuts, computer, or empty for the last one */
+        function settings(page: string): void {
+            shell.openSettings(page)
+        }
+
         function calendar(): void {
             shell.toggleCalendar()
+        }
+
+        /* set-wal hands over here once a palette is ready */
+        function retheme(style: string, command: string): string {
+            themeWave.run(style, command)
+            return "ok"
         }
 
         function search(query: string): void {
@@ -1112,7 +1313,7 @@ ShellRoot {
     }
 
     /* Start an app in its own systemd scope. A plain child would share the
-       shell's cgroup, and with it one CPU priority (frogix.focus-priority)
+       shell's cgroup, and with it one set of resource limits
        and one OOM/accounting unit, with every other launched app. */
     function launchDetached(command, workingDirectory) {
         Quickshell.execDetached({
@@ -1172,6 +1373,8 @@ ShellRoot {
                 record("toggle")
             else if (act === "timer")
                 startTimer(arg, item.timerLabel || "Timer")
+            else if (act === "settings")
+                openSettings(arg)
             else if (act === "timer-cancel")
                 cancelTimer()
             return
@@ -1288,18 +1491,26 @@ ShellRoot {
         }
         const terms = launcherTerms()
         const catalog = [
+            { title: "Appearance", subtitle: "Settings  ·  Wallpaper, light and dark", keys: "appearance wallpaper theme dark light settings", action: "settings", actionArg: "appearance" },
+            { title: "Network", subtitle: "Settings  ·  Wi-Fi and addresses", keys: "network wifi wi-fi internet settings ip", action: "settings", actionArg: "network" },
+            { title: "Bluetooth", subtitle: "Settings  ·  Pair and connect devices", keys: "bluetooth pair headphones settings", action: "settings", actionArg: "bluetooth" },
+            { title: "Displays", subtitle: "Settings  ·  Brightness and night light", keys: "displays monitor screen brightness settings", action: "settings", actionArg: "displays" },
+            { title: "Sound", subtitle: "Settings  ·  Speakers, microphone and apps", keys: "sound audio volume speaker microphone settings", action: "settings", actionArg: "sound" },
+            { title: "Notifications", subtitle: "Settings  ·  Choose which apps may pop up", keys: "notifications quiet settings", action: "settings", actionArg: "notifications" },
+            { title: "Shortcuts", subtitle: "Settings  ·  Every keyboard shortcut", keys: "shortcuts keyboard hotkeys keys help settings", action: "settings", actionArg: "shortcuts" },
+            { title: "This Computer", subtitle: "Settings  ·  Storage, memory and what is inside", keys: "about this computer storage memory disk specs system info settings", action: "settings", actionArg: "computer" },
             { title: "Lock Screen", subtitle: "System  ·  Lock session", keys: "lock screen hyprlock", action: "lock" },
-            { title: "Suspend", subtitle: "System  ·  Lock and sleep", keys: "suspend sleep", action: "suspend" },
-            { title: "Reboot", subtitle: "System  ·  Restart machine", keys: "reboot restart", action: "reboot" },
-            { title: "Shutdown", subtitle: "System  ·  Power off machine", keys: "shutdown poweroff halt", action: "shutdown" },
+            { title: "Sleep", subtitle: "System  ·  Lock and sleep", keys: "suspend sleep", action: "suspend" },
+            { title: "Restart", subtitle: "System  ·  Close everything and start again", keys: "reboot restart", action: "reboot" },
+            { title: "Shut Down", subtitle: "System  ·  Turn the computer off", keys: "shutdown poweroff halt", action: "shutdown" },
             { title: nightLight ? "Turn Off Night Light" : "Turn On Night Light", subtitle: "Controls  ·  Color temperature", keys: "night light sunset redshift", action: "nightlight" },
-            { title: dnd ? "Disable Do Not Disturb" : "Enable Do Not Disturb", subtitle: "Controls  ·  Mute notification previews", keys: "dnd do not disturb mute notifications", action: "dnd" },
-            { title: caffeine ? "Disable Caffeine" : "Enable Caffeine", subtitle: "Controls  ·  Keep screen awake", keys: "caffeine awake inhibit idle", action: "caffeine" },
-            { title: recording ? "Stop Screen Recording" : "Start Screen Recording", subtitle: "Capture  ·  Record main monitor", keys: "record recording screen video", action: "record" },
-            { title: "Screenshot Region", subtitle: "Capture  ·  Select area", keys: "screenshot region area capture snip", action: "capture", actionArg: "region" },
-            { title: "Screenshot Screen", subtitle: "Capture  ·  Full monitor", keys: "screenshot screen full monitor capture", action: "capture", actionArg: "screen" },
-            { title: "Screenshot Window", subtitle: "Capture  ·  Active window", keys: "screenshot window capture", action: "capture", actionArg: "window" },
-            { title: "Color Picker", subtitle: "Capture  ·  Pick hex color under cursor", keys: "color picker eyedropper hex hyprpicker", action: "capture", actionArg: "color" },
+            { title: dnd ? "Turn Off Quiet" : "Turn On Quiet", subtitle: "Controls  ·  Notifications wait in the menu", keys: "quiet silence dnd do not disturb mute notifications", action: "dnd" },
+            { title: caffeine ? "Let the Screen Sleep" : "Stay Awake", subtitle: "Controls  ·  Keep the screen on", keys: "caffeine awake inhibit idle", action: "caffeine" },
+            { title: recording ? "Stop Screen Recording" : "Start Screen Recording", subtitle: "Recording  ·  The main monitor", keys: "record recording screen video", action: "record" },
+            { title: "Screenshot an Area", subtitle: "Screenshot  ·  Choose with the mouse", keys: "screenshot region area capture snip", action: "capture", actionArg: "region" },
+            { title: "Screenshot the Screen", subtitle: "Screenshot  ·  Everything on this monitor", keys: "screenshot screen full monitor capture", action: "capture", actionArg: "screen" },
+            { title: "Screenshot a Window", subtitle: "Screenshot  ·  The one you are using", keys: "screenshot window capture", action: "capture", actionArg: "window" },
+            { title: "Color Picker", subtitle: "Screenshot  ·  Copy a colour from the screen", keys: "color picker eyedropper hex hyprpicker", action: "capture", actionArg: "color" },
             { title: "Start Pomodoro (25m)", subtitle: "Timer  ·  25 minute focus countdown", keys: "pomodoro timer focus 25m", action: "timer", actionArg: 1500, timerLabel: "Pomodoro" }
         ]
         if (timerRemaining > 0)
@@ -1743,8 +1954,7 @@ ShellRoot {
 
     Timer {
         id: launcherCloseTimer
-        /* the panel shrink animation runs 240ms */
-        interval: 260
+        interval: Motion.panel + 20 // let the panel finish shrinking
         onTriggered: shell.launcherFinishClose()
     }
 
@@ -1753,7 +1963,7 @@ ShellRoot {
         property int windowId: 0
         /* must outlast the close animation — the overlay holds keyboard
            focus until its window is destroyed */
-        interval: 340
+        interval: Motion.panel + 100
         onTriggered: {
             if (windowId > 0)
                 Quickshell.execDetached(["sh", "-c", `${shell.niriSockInit} exec niri msg action focus-window --id ${windowId}`])
@@ -1926,16 +2136,17 @@ ShellRoot {
     property real lastMpris: 0
     property var visHeights: [0.7, 0.3, 0.9, 0.45, 0.8, 0.35]
 
-    /* synced lyrics for the header, fetched from lrclib.net. lyricsKey is the
-       track the fetched lines belong to, so pausing/resuming never refetches.
-       lyricIndex is -1 whenever no line is live, which keeps the header slot
-       empty instead of showing stale text. */
-    property string lyricsKey: ""
-    property var lyricsQueue: []
-    property var lyricsWanted: null
+    /* lyrics for the header and the Media tab, fetched from lrclib.net and
+       matched by Lyrics.js. lyricsTrack is the track they belong to, so
+       pausing/resuming never refetches. lyricsSynced is false when only the
+       words are known; those show in the Media tab but never in the header.
+       lyricIndex is -1 before the first line. */
+    property var lyricsTrack: null
     property var lyrics: []
+    property bool lyricsSynced: false
+    property int lyricsTries: 0
     property int lyricIndex: -1
-    property string lyricLine: (lyricIndex >= 0 && lyricIndex < lyrics.length) ? lyrics[lyricIndex].text : ""
+    readonly property string lyricLine: (isPlaying && lyricsSynced && lyricIndex >= 0 && lyricIndex < lyrics.length) ? lyrics[lyricIndex].text : ""
 
     function clearAll() {
         const vals = []
@@ -1991,10 +2202,11 @@ ShellRoot {
         if (targetName.length > 0)
             lastActivePlayer = targetName
         if (args[0] === "play-pause" && (targetName.length === 0 || targetName === playerName)) {
-            isPlaying = !isPlaying
-            /* resume drift from here so the lyric does not jump while the
-               next playerctl poll is still 800ms away */
+            /* hold the position reached so far, so the lyric does not jump
+               while the next playerctl poll is still 800ms away */
+            mprisPos = playerPos()
             mprisAt = Date.now()
+            isPlaying = !isPlaying
         }
         lastMpris = Date.now()
         pctlCmd.running = false
@@ -2054,30 +2266,22 @@ ShellRoot {
         }
     }
 
-    /* lyrics follow the player-reported position and drift it forward between
-       the 1s polls, so a line flips at its timestamp without extra polling */
+    /* the player position now: the last polled one, drifted forward while
+       playing so a line flips at its timestamp and not at the next poll */
+    function playerPos() {
+        return mprisPos + (isPlaying ? (Date.now() - mprisAt) / 1000 : 0)
+    }
+
+    /* keeps ticking while paused with the island open, so seeking there still
+       moves the highlighted line */
     Timer {
         id: lyricTick
         interval: 250
-        running: shell.isPlaying && shell.lyrics.length > 0
+        running: shell.lyricsSynced && (shell.isPlaying || shell.islandExpanded)
         repeat: true
         triggeredOnStart: true
-        onRunningChanged: {
-            if (!running)
-                shell.lyricIndex = -1
-        }
-        onTriggered: {
-            /* only a line from the track that is actually playing may show */
-            if (!shell.isPlaying || shell.lyrics.length === 0 || (String(shell.artistName || "") + "\u0000" + String(shell.trackName || "")) !== shell.lyricsKey) {
-                shell.lyricIndex = -1
-                return
-            }
-            /* drift the last sampled position forward so a line flips at its
-               timestamp instead of waiting for the next 1s playerctl poll */
-            const pos = shell.mprisPos + (Date.now() - shell.mprisAt) / 1000
-            /* switch half a second early so the next line can be anticipated */
-            shell.lyricIndex = shell.lyricIndexAt(pos + 0.5)
-        }
+        /* switch half a second early so the next line can be anticipated */
+        onTriggered: shell.lyricIndex = Lyrics.indexAt(shell.lyrics, shell.playerPos() + 0.5)
     }
 
     Process {
@@ -2156,369 +2360,92 @@ ShellRoot {
 
     Process {
         id: lyricsProc
-        /* the key this process was started for; a response is only applied
-           when it still matches shell.lyricsKey, so a slow request for the
-           previous track can never paint over the current one */
-        property string fetchKey: ""
+        /* the track this request was made for; the answer is dropped if the
+           player has moved on, so it can never paint over the current one */
+        property var track: null
+        property bool restart: false
         stdout: StdioCollector {
             onStreamFinished: {
-                const k = lyricsProc.fetchKey
-                let lines = []
-                try {
-                    const data = JSON.parse(this.text)
-                    /* /api/search returns every known recording; /api/get
-                       returns a single best match which is sometimes a
-                       plain-only entry, so prefer the search list and pick a
-                       synced candidate that matches the playing track */
-                    if (Array.isArray(data)) {
-                        const best = shell.pickSynced(data)
-                        if (best)
-                            lines = shell.parseLrc(best.syncedLyrics)
-                    } else if (data && data.syncedLyrics) {
-                        lines = shell.parseLrc(data.syncedLyrics)
-                    }
-                } catch (e) {
-                    lines = [] /* 404 body or transient parse issue — no lyrics */
-                }
-                if (k === shell.lyricsKey) {
-                    if (lines.length > 0) {
-                        shell.lyrics = lines
-                        shell.lyricIndex = -1
-                    } else if (shell.lyricsQueue.length > 1) {
-                        /* the precise query found nothing; retry the looser
-                           free-text search before giving up */
-                        shell.lyricsQueue = shell.lyricsQueue.slice(1)
-                        shell.startLyricsFetch()
-                    } else {
-                        shell.lyrics = []
-                        shell.lyricIndex = -1
-                    }
+                if (lyricsProc.track === null || lyricsProc.track !== shell.lyricsTrack)
+                    return
+                const res = Lyrics.parseResponses(this.text)
+                if (!res.answered) {
+                    /* offline or lrclib is down, which is not "no lyrics" */
+                    if (shell.lyricsTries < 3)
+                        lyricsRetry.restart()
                     return
                 }
-                /* the track changed while this request was in flight: follow
-                   up now that the process is free */
-                if (shell.lyricsKey.length > 0)
-                    shell.startLyricsFetch()
+                const found = Lyrics.pick(lyricsProc.track, res.entries)
+                shell.lyricIndex = -1
+                shell.lyricsSynced = found !== null && found.synced
+                shell.lyrics = found ? found.lines : []
+            }
+        }
+        onExited: {
+            if (restart) {
+                restart = false
+                Qt.callLater(shell.fetchLyrics)
             }
         }
     }
 
-    function startLyricsFetch() {
-        if (lyricsKey.length === 0 || lyricsQueue.length === 0)
+    /* browsers publish a new title before the matching duration, and flick
+       through ads and previews. Every change restarts this, so only a track
+       that has settled is looked up. */
+    Timer {
+        id: lyricsSettle
+        interval: 1500
+        onTriggered: shell.fetchLyrics()
+    }
+
+    Timer {
+        id: lyricsRetry
+        interval: 20000
+        onTriggered: shell.fetchLyrics()
+    }
+
+    function fetchLyrics() {
+        if (lyricsProc.running) {
+            /* a request for the previous track: stop it, onExited comes back */
+            lyricsProc.restart = true
+            lyricsProc.running = false
             return
-        lyricsProc.fetchKey = lyricsKey
-        /* lrclib asks every client to identify itself with a User-Agent; a
-           bare curl UA is a throttling candidate and a throttle reads as
-           "no lyrics" here */
-        lyricsProc.command = [
-            "curl",
-            "-sf",
-            "--max-time",
-            "10",
-            "-H",
-            "User-Agent: vitrina/1.0 (frogix quickshell)",
-            "--",
-            lyricsQueue[0]
-        ]
-        lyricsProc.running = false
+        }
+        const urls = lyricsTrack ? Lyrics.urls(lyricsTrack) : []
+        if (urls.length === 0)
+            return
+        lyricsTries++
+        lyricsProc.track = lyricsTrack
+        /* lrclib asks every client to identify itself with a User-Agent. The
+           newline after each response is what parseResponses() splits on. */
+        lyricsProc.command = ["curl", "-sf", "--retry", "2", "--max-time", "10", "-w", "\n", "-H", "User-Agent: vitrina/1.0 (frogix quickshell)", "--", ...urls]
         lyricsProc.running = true
     }
 
     function scheduleLyrics(player) {
-        /* keyed on artist+title only, so a pause/resume of the same track is a
-           no-op and the fetched lines stay cached; display is gated separately
-           in lyricTick on there being a playing player for this track */
-        const has = player !== null && player !== undefined && String(player.title || "").length > 0
-        const key = has ? String(player.artist || "") + "\u0000" + String(player.title || "") : ""
-        if (key === lyricsKey)
+        const has = player !== null && player.title.length > 0
+        const old = lyricsTrack
+        /* the length is part of the identity: it is what tells recordings
+           apart, and it may be corrected a moment after the title changes */
+        if (has ? (old !== null && old.title === player.title && old.artist === player.artist && Math.abs(old.length - player.length) < 2) : old === null)
             return
-        lyricsKey = key
+        lyricsTrack = has ? { title: player.title, artist: player.artist, album: player.album, length: player.length } : null
         lyrics = []
+        lyricsSynced = false
         lyricIndex = -1
-        lyricsQueue = []
-        lyricsWanted = null
-        if (!has)
-            return
-        const album = String(player.album || "")
-        const len = Number(player.length) || 0
-        const variants = lyricsVariants(player)
-        lyricsWanted = { variants: variants, album: album, length: len }
-        const queue = []
-        const add = url => {
-            if (queue.indexOf(url) < 0)
-                queue.push(url)
-        }
-        /* precise lookups first — one per reading of the metadata — then the
-           free-text search, which is far more forgiving about the exact
-           spelling of either field */
-        for (let i = 0; i < variants.length; i++) {
-            const q = variants[i].query
-            if (q.artist.length > 0)
-                add("https://lrclib.net/api/search?track_name=" + encodeURIComponent(q.title) + "&artist_name=" + encodeURIComponent(q.artist))
-        }
-        for (let i = 0; i < variants.length; i++) {
-            const q = variants[i].query
-            add("https://lrclib.net/api/search?q=" + encodeURIComponent((q.artist.length > 0 ? q.artist + " " : "") + q.title))
-        }
-        lyricsQueue = queue
-        /* if a fetch is already running, its completion handler will pick up
-           the new queue; never restart it mid-flight */
-        if (!lyricsProc.running)
-            startLyricsFetch()
+        lyricsTries = 0
+        lyricsRetry.stop()
+        if (has)
+            lyricsSettle.restart()
+        else
+            lyricsSettle.stop()
     }
 
-    /* the ways this track can be spelled in a database, best first. YouTube
-       and other web players report the upload channel as the artist
-       ("Artist - Topic", "ArtistVEVO") and leave the upload decoration in the
-       title ("(Official Video)", "[4K Remaster]"), and lrclib searches both
-       strings literally — that mismatch is why video sources never matched. */
-    function lyricsVariants(player) {
-        const artist = lyricArtistClean(String(player.artist || ""))
-        const artistNorm = lyricNorm(artist)
-        const title = lyricTitleClean(String(player.title || ""))
-        const out = []
-        const seen = []
-        const add = (t, a) => {
-            const k = t.toLowerCase() + "\u0000" + a.toLowerCase()
-            /* a handful of readings is plenty; the list is only walked until
-               one of them produces a match */
-            if (t.length === 0 || seen.indexOf(k) >= 0 || out.length >= 6)
-                return
-            seen.push(k)
-            out.push({ query: { title: t, artist: a }, title: lyricNorm(t), artist: lyricNorm(a) })
-        }
-        const splitOf = t => t.match(/^(.{2,60}?)\s+[-\u2013\u2014]\s+(.+)$/)
-        const titles = []
-        const addTitle = t => {
-            const v = t.trim()
-            if (v.length > 0 && titles.indexOf(v) < 0 && titles.length < 3)
-                titles.push(v)
-        }
-        /* candidate titles, most literal first: the cleaned title, then the
-           same title with one trailing pipe segment removed at a time
-           ("Song | A COLORS SHOW" -> "Song"), then with trailing bracket
-           groups dropped, so a "(Live on KEXP)" suffix cannot zero out the
-           search. Pipe segments are never searched on their own: upload
-           context such as "A COLORS SHOW" exists in lrclib as a track title
-           and would match another artist's video. */
-        addTitle(title)
-        const parts = title.split(/\s*[|\uff5c]\s*/)
-        while (parts.length > 1) {
-            parts.pop()
-            addTitle(parts.join(" | "))
-        }
-        let core = title
-        while (core.length > 0) {
-            const cut = core.replace(/\s*[([][^)\]]*[)\]]\s*$/, "").trim()
-            if (cut === core)
-                break
-            addTitle(cut)
-            core = cut
-        }
-        /* no artist field at all: all the metadata says is "Artist - Song" */
-        if (artistNorm.length === 0) {
-            for (let i = 0; i < titles.length; i++) {
-                const m = splitOf(titles[i])
-                if (m)
-                    add(m[2], m[1])
-            }
-        }
-        for (let i = 0; i < titles.length; i++)
-            add(titles[i], artist)
-        for (let i = 0; i < titles.length; i++) {
-            const m = splitOf(titles[i])
-            if (m)
-                add(m[2], m[1])
-        }
-        /* the artist field may still be an uploader that is not the performer,
-           so title-only readings are kept as a last fallback */
-        const withArtist = out.slice()
-        for (let i = 0; i < withArtist.length; i++)
-            add(withArtist[i].query.title, "")
-        return out
-    }
-
-    /* drop upload-decoration brackets from a title, keeping the words that
-       select a different recording (live, remix, acoustic, demo, sped up) */
-    function lyricTitleClean(raw) {
-        const cleaned = String(raw || "").replace(/[([][^)\]]*[)\]]/g, all => {
-            const inner = all.toLowerCase().replace(/\./g, "")
-            if (/\b(official|lyrics?|lyric video|audio|video|visuali[sz]er|hd|hq|hdr|4k|8k|mv|m\/v|explicit|clean|remaster(?:ed)?|colou?r coded|eng(?:lish)? sub(?:title)?s?)\b/.test(inner))
-                return " "
-            /* performer credits belong in the artist field, not the title */
-            if (/\b(feat|ft|featuring|prod)\b/.test(inner))
-                return " "
-            return all
-        })
-        return cleaned.replace(/\s+/g, " ").trim()
-    }
-
-    function lyricArtistClean(raw) {
-        let a = String(raw || "")
-        a = a.replace(/\s*[-\u2013\u2014]\s*topic\s*$/i, "")
-        a = a.replace(/\s*\(\s*topic\s*\)\s*$/i, "")
-        a = a.replace(/\s*vevo\s*$/i, "")
-        a = a.replace(/\s*[-\u2013\u2014]\s*official\s*$/i, "")
-        return a.trim()
-    }
-
-    /* lowercase, drop feat./prod. credits and punctuation so that
-       "\u201cWeird Al\u201d Yankovic" and "Weird Al Yankovic" compare equal */
-    function lyricNorm(s) {
-        return String(s || "")
-            .toLowerCase()
-            .replace(/[\u2018\u2019\u02bc']/g, "")
-            .replace(/&/g, " and ")
-            .replace(/[([]\s*(?:feat|ft|featuring|prod)\.?[^)\]]*[)\]]/g, " ")
-            .replace(/[\u0021-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u007e]/g, " ")
-            .replace(/\s+/g, " ")
-            .trim()
-    }
-
-    function lyricTitleMatch(a, b) {
-        if (a.length === 0 || b.length === 0)
-            return 45
-        if (a === b)
-            return 0
-        const at = a.split(" ")
-        const bt = b.split(" ")
-        if (a.indexOf(b) >= 0 || b.indexOf(a) >= 0) {
-            /* one word inside a longer title is the weakest possible signal
-               ("Intro", "Home"), so it needs the artist to back it up */
-            if (Math.min(at.length, bt.length) === 1 && Math.max(at.length, bt.length) > 2)
-                return 18
-            return 5
-        }
-        let hit = 0
-        for (let i = 0; i < at.length; i++) {
-            if (bt.indexOf(at[i]) >= 0)
-                hit++
-        }
-        return Math.round((1 - hit / Math.max(at.length, bt.length)) * 45)
-    }
-
-    function lyricArtistMatch(a, b) {
-        /* an empty side is unknown, not wrong */
-        if (a.length === 0 || b.length === 0)
-            return 10
-        if (a === b)
-            return 0
-        const ap = a.replace(/ /g, "")
-        const bp = b.replace(/ /g, "")
-        if (ap === bp || ap.indexOf(bp) >= 0 || bp.indexOf(ap) >= 0)
-            return 4
-        const at = a.split(" ")
-        const bt = b.split(" ")
-        let hit = 0
-        for (let i = 0; i < at.length; i++) {
-            if (bt.indexOf(at[i]) >= 0)
-                hit++
-        }
-        return hit / Math.max(at.length, bt.length) >= 0.5 ? 9 : 20
-    }
-
-    /* a YouTube upload of the album cut can run tens of seconds off (intro,
-       outro, remaster), so runtime only nudges the ranking instead of
-       eliminating the otherwise-correct candidate */
-    function lyricDurationMatch(a, b) {
-        if (!(a > 0) || !(b > 0))
-            return 0
-        const d = Math.abs(a - b)
-        return d <= 3 ? 0 : Math.min(25, (d - 3) * 0.3)
-    }
-
-    /* score every synced result against the cleaned readings of the track and
-       keep the closest: title and artist decide, runtime and album only break
-       ties. A result whose title only half agrees is rejected unless the
-       artist or the runtime vouches for it, so a fuzzy title match cannot pull
-       in a different song from a popular uploader. */
-    function pickSynced(results) {
-        const want = lyricsWanted
-        if (!want || !Array.isArray(results))
-            return null
-        const variants = want.variants || []
-        const albumKey = lyricNorm(want.album)
-        let best = null
-        let bestScore = Infinity
-        for (let i = 0; i < results.length; i++) {
-            const r = results[i]
-            if (!r || !r.syncedLyrics)
-                continue
-            const rTitle = lyricNorm(r.trackName)
-            const rArtist = lyricNorm(r.artistName)
-            const durScore = lyricDurationMatch(Number(want.length) || 0, Number(r.duration) || 0)
-            let titleScore = 45
-            let artistScore = 20
-            for (let j = 0; j < variants.length; j++) {
-                const v = variants[j]
-                const t = lyricTitleMatch(v.title, rTitle)
-                /* no artist in this reading means unknown, not correct */
-                const a = v.artist.length > 0 ? lyricArtistMatch(v.artist, rArtist) : 10
-                if (t + a < titleScore + artistScore) {
-                    titleScore = t
-                    artistScore = a
-                }
-            }
-            const close = titleScore <= 10 && (artistScore <= 9 || durScore <= 0)
-            if (!close && !(titleScore <= 25 && artistScore <= 9))
-                continue
-            let score = titleScore + artistScore + durScore
-            if (albumKey.length > 0 && lyricNorm(r.albumName) !== albumKey)
-                score += 6
-            if (score < bestScore) {
-                bestScore = score
-                best = r
-            }
-        }
-        return best
-    }
-
-    /* parse LRC into sorted {time, text} pairs; a row may carry several
-       leading [mm:ss.xx] stamps and enhanced-LRC <mm:ss.xx> word tags */
-    function parseLrc(raw) {
-        const out = []
-        const rows = String(raw || "").split("\n")
-        for (let i = 0; i < rows.length; i++) {
-            const row = rows[i]
-            const re = /\[(\d+):(\d+(?:\.\d+)?)\]/g
-            const stamps = []
-            let pos = 0
-            let m
-            while ((m = re.exec(row)) !== null) {
-                if (m.index !== pos)
-                    break
-                stamps.push(parseInt(m[1]) * 60 + parseFloat(m[2]))
-                pos = re.lastIndex
-            }
-            const text = row.slice(pos).replace(/<\d+:\d+(?:\.\d+)?>/g, "").trim()
-            for (let j = 0; j < stamps.length; j++) {
-                if (text.length > 0)
-                    out.push({ time: stamps[j], text: text })
-            }
-        }
-        out.sort((a, b) => a.time - b.time)
-        return out
-    }
-
-    function lyricIndexAt(pos) {
-        const lines = lyrics
-        let idx = -1
-        for (let i = 0; i < lines.length; i++) {
-            if (lines[i].time <= pos)
-                idx = i
-            else
-                break
-        }
-        return idx
-    }
-
-    /* seconds until the next line is displayed. Lines switch 0.5s early, so
-       the deadline is next.time - 0.5 at the current (drifted) position. */
+    /* seconds until the next line is displayed, half a second early */
     function lyricRemaining() {
         if (lyricIndex < 0 || lyricIndex + 1 >= lyrics.length)
             return 0
-        const now = mprisPos + (Date.now() - mprisAt) / 1000 + 0.5
-        return Math.max(0, lyrics[lyricIndex + 1].time - now)
+        return Math.max(0, lyrics[lyricIndex + 1].time - playerPos() - 0.5)
     }
 
     function runPower(cmd) {
@@ -2532,6 +2459,18 @@ ShellRoot {
     }
 
     property bool wifiOn: true
+    property string wifiDev: ""           // empty without a wireless card
+
+    Process {
+        command: ["sh", "-c", "for d in /sys/class/net/*/wireless; do [ -e \"$d\" ] && basename \"$(dirname \"$d\")\" && break; done"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                shell.wifiDev = this.text.trim()
+                wifiNetsProc.running = true
+            }
+        }
+    }
     property string wifiSsid: ""
     property bool btOn: false
     property string connDev: ""
@@ -2654,13 +2593,13 @@ ShellRoot {
 
     function wifiConnect(ssid, pw) {
         wifiAct.running = false
-        wifiAct.command = pw.length > 0 ? ["iwctl", "station", "wlan0", "connect", ssid, "--passphrase", pw] : ["iwctl", "station", "wlan0", "connect", ssid]
+        wifiAct.command = pw.length > 0 ? ["iwctl", "station", shell.wifiDev, "connect", ssid, "--passphrase", pw] : ["iwctl", "station", shell.wifiDev, "connect", ssid]
         wifiAct.running = true
     }
 
     function wifiDisconnect() {
         wifiAct.running = false
-        wifiAct.command = ["iwctl", "station", "wlan0", "disconnect"]
+        wifiAct.command = ["iwctl", "station", shell.wifiDev, "disconnect"]
         wifiAct.running = true
     }
 
@@ -2724,7 +2663,7 @@ ShellRoot {
 
     Process {
         id: wifiNetsProc
-        command: ["sh", "-c", "iwctl station wlan0 get-networks 2>/dev/null; echo '===CONN'; iwctl station wlan0 show 2>/dev/null | grep -i 'connected network'"]
+        command: ["sh", "-c", "[ -n \"$1\" ] || exit 0; iwctl station \"$1\" get-networks 2>/dev/null; echo '===CONN'; iwctl station \"$1\" show 2>/dev/null | grep -i 'connected network'", "sh", shell.wifiDev]
         stdout: StdioCollector {
             onStreamFinished: {
                 const raw = this.text.replace(/\x1b\[[0-9;]*m/g, "")
@@ -2914,13 +2853,25 @@ ShellRoot {
                 left: true
                 right: true
             }
-            implicitHeight: (island.expanded || island.powerOpen || island.trayOpen || shell.calendarOpen) ? modelData.height : (Math.max(morph.height, powerPill.height, trayPill.height) + 6)
-            exclusiveZone: 30
+            /* resizing a layer surface every frame stutters, so it only has two
+               sizes: tall enough for a toast, or the whole screen until a
+               panel has finished closing. the mask keeps the rest click-through */
+            implicitHeight: (island.menuOpen || closeSettle.running) ? modelData.height : 300
+            exclusiveZone: Colors.barHeight
             exclusionMode: ExclusionMode.Normal
             color: "transparent"
             readonly property bool menuOpen: island.expanded || island.powerOpen || island.trayOpen || shell.calendarOpen
+            onMenuOpenChanged: if (!menuOpen) closeSettle.restart()
+
+            Timer {
+                id: closeSettle
+                interval: Motion.panel + 60
+            }
+
             WlrLayershell.keyboardFocus: island.menuOpen ? WlrKeyboardFocus.Exclusive : ((island.connView === "wifi" && island.pendingSsid.length > 0) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
             mask: Region {
+                /* the whole strip, so clicks on the bar never land behind it */
+                Region { item: strip }
                 item: (island.powerOpen || island.trayOpen || island.expanded || shell.calendarOpen) ? outsideCatcher : morph
                 Region {
                     item: wsPill
@@ -2961,13 +2912,6 @@ ShellRoot {
                 shell.calendarOpen = false
             }
 
-            Behavior on implicitHeight {
-                NumberAnimation {
-                    duration: 240
-                    easing.type: Easing.OutCubic
-                }
-            }
-
             SystemClock {
                 id: clk
                 precision: SystemClock.Minutes
@@ -2995,6 +2939,7 @@ ShellRoot {
             property bool powerOpen: false
             property bool trayOpen: false
             property var expandedNotifGroups: ({})
+            property var shownNotifs: ({}) // ids that already slid in, never read by a binding
 
             function isGroupExpanded(key) {
                 return Boolean(expandedNotifGroups[key])
@@ -3053,8 +2998,8 @@ ShellRoot {
             readonly property int panelMaxH: Math.min(690, modelData.height - 80)
             /* calendar morph target: a 280-wide calendar plus 12px side padding,
                and header row + gap + calendar height + bottom padding */
-            readonly property int calW: 304
-            readonly property int calH: calCard.implicitHeight + 48
+            readonly property int calW: 324
+            readonly property int calH: calCard.implicitHeight + Colors.barHeight + 16
             property var trayMenuHandle: null
             property string trayMenuTitle: ""
             property var trayMenuStack: []
@@ -3160,21 +3105,98 @@ ShellRoot {
                 shell.seek(player, sec)
             }
 
+        RectangularShadow {
+            anchors.fill: morph
+            radius: morph.radius
+            offset.y: 10
+            blur: 44
+            color: "#80000000"
+            opacity: morph.open ? 1 : 0
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: Motion.fade }
+            }
+        }
+
+            /* the bar is the top of a frame around the screen. panels grow out
+               of it, so they share its colour and need no edge of their own */
+            Rectangle {
+                id: strip
+                width: parent.width
+                height: Colors.barHeight
+                color: Colors.bg
+            }
+
+            Fillet {
+                atLeft: true
+                x: Colors.frame
+                y: Colors.barHeight
+                size: Colors.frameRadius
+            }
+
+            Fillet {
+                x: parent.width - Colors.frame - size
+                y: Colors.barHeight
+                size: Colors.frameRadius
+            }
+
+            Fillet {
+                anchors.right: morph.left
+                y: Colors.barHeight
+                size: Math.max(0, Math.min(Colors.panelRadius, morph.height - Colors.barHeight))
+            }
+
+            Fillet {
+                atLeft: true
+                anchors.left: morph.right
+                y: Colors.barHeight
+                size: Math.max(0, Math.min(Colors.panelRadius, morph.height - Colors.barHeight))
+            }
+
+            Fillet {
+                anchors.right: trayPill.left
+                y: Colors.barHeight
+                size: Math.max(0, Math.min(Colors.panelRadius, trayPill.height - Colors.barHeight))
+            }
+
+            Fillet {
+                atLeft: true
+                anchors.left: trayPill.right
+                y: Colors.barHeight
+                size: Math.max(0, Math.min(Colors.panelRadius, trayPill.height - Colors.barHeight))
+            }
+
+            Fillet {
+                anchors.right: powerPill.left
+                y: Colors.barHeight
+                size: Math.max(0, Math.min(Colors.panelRadius, powerPill.height - Colors.barHeight))
+            }
+
+            /* the power menu also touches the right side of the frame */
+            Fillet {
+                anchors.right: powerPill.right
+                anchors.top: powerPill.bottom
+                size: Math.max(0, Math.min(Colors.panelRadius, powerPill.height - Colors.barHeight))
+            }
+
         Rectangle {
                         id: morph
                         anchors.top: parent.top
-                        anchors.topMargin: 2
+                        anchors.topMargin: 0
                         anchors.horizontalCenter: parent.horizontalCenter
                         property bool miniPlayerOpen: false
                         readonly property bool notifExpanded: notifRow.active && notifHoverHandler.hovered
                         readonly property bool miniActive: miniPlayerOpen && !island.expanded && !shell.calendarOpen && !notifRow.active && island.hasPlayer
                         readonly property bool open: island.expanded || shell.calendarOpen
-                        width: island.expanded ? 740 : (shell.calendarOpen ? island.calW : (morph.notifExpanded ? 380 : (morph.miniActive ? Math.max(344, headRow.width + 24) : (notifRow.active ? notifRow.width + 24 : headRow.width + 24))))
-                        height: island.expanded ? Math.min(cols.implicitHeight + cols.y + 16, island.panelMaxH) : (shell.calendarOpen ? island.calH : (morph.notifExpanded ? Math.min(notifExpandedCard.implicitHeight + 24, 240) : (morph.miniActive ? 86 : 26)))
-                        radius: morph.open ? 22 : ((morph.notifExpanded || morph.miniActive) ? 18 : 13)
-                        color: Colors.bg
+                        width: island.expanded ? 740 : (shell.calendarOpen ? island.calW : (morph.notifExpanded ? 380 : (morph.miniActive ? Math.max(344, headRow.width + 28) : (notifRow.active ? notifRow.width + 28 : headRow.width + 28))))
+                        height: island.expanded ? Math.min(cols.implicitHeight + cols.y + 20, island.panelMaxH) : (shell.calendarOpen ? island.calH : (morph.notifExpanded ? Math.min(notifExpandedCard.implicitHeight + 24, 240) : (morph.miniActive ? Colors.barHeight + 56 : Colors.barHeight)))
+                        radius: (morph.open || morph.notifExpanded || morph.miniActive) ? Colors.panelRadius : Colors.barHeight / 2
+                        topLeftRadius: 0
+                topRightRadius: 0
+                color: Colors.bg
                         border.width: 1
-                        border.color: Colors.alpha(Colors.accent, "3d")
+                        border.color: Colors.hairline
                         clip: true
 
             HoverHandler {
@@ -3235,38 +3257,39 @@ ShellRoot {
             }
 
             Behavior on width {
-                NumberAnimation {
-                    duration: 240
-                    easing.type: Easing.OutCubic
-                }
+                NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: morph.open ? Motion.swell : Motion.glide }
             }
 
             Behavior on height {
-                NumberAnimation {
-                    duration: 240
-                    easing.type: Easing.OutCubic
-                }
+                NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: morph.open ? Motion.swell : Motion.glide }
             }
 
             Behavior on radius {
-                NumberAnimation {
-                    duration: 200
-                }
+                NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: morph.open ? Motion.swell : Motion.glide }
             }
+
+                Rectangle {
+                    x: (morph.width - width) / 2
+                    y: 3
+                    width: headRow.width + 28
+                    height: Colors.barHeight - 6
+                    radius: height / 2
+                    color: Colors.card
+                    opacity: headHit.containsMouse && !morph.open && !notifRow.active ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Motion.quick } }
+                }
 
             Row {
                 id: headRow
                 x: (morph.width - headRow.width) / 2
                 y: 0
-                height: 26
+                height: Colors.barHeight
                 spacing: 8
-                opacity: notifRow.active ? 0 : 1
+                opacity: notifRow.active || island.expanded ? 0 : 1
                 visible: opacity > 0.01
 
                 Behavior on opacity {
-                    NumberAnimation {
-                        duration: 180
-                    }
+                    NumberAnimation { duration: Motion.fade }
                 }
 
                 ClippingRectangle {
@@ -3275,7 +3298,7 @@ ShellRoot {
                     height: 16
                     radius: 4
                     anchors.verticalCenter: parent.verticalCenter
-                    color: Colors.alpha(Colors.accent, "22")
+                    color: Colors.cardHover
 
                     Image {
                         anchors.fill: parent
@@ -3329,6 +3352,14 @@ ShellRoot {
                             lyricText.x = 0
                     }
 
+                    function showLine() {
+                        lyricText.x = 0
+                        scrollMs = computeScrollMs()
+                        lyricScroll.restart()
+                        if (lyricText.text.length > 0)
+                            lyricEnter.restart()
+                    }
+
                     function computeScrollMs() {
                         if (overflow <= 0)
                             return 0
@@ -3347,9 +3378,10 @@ ShellRoot {
                         height: lyricArea.height
                         verticalAlignment: Text.AlignVCenter
                         text: shell.lyricLine
+                        textFormat: Text.PlainText
                         color: Colors.alpha(Colors.accent, "d9")
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
+                        font.pixelSize: 14
+                        font.weight: Font.Bold
                     }
 
                     /* restart per line (not per text value) so a repeated
@@ -3358,13 +3390,10 @@ ShellRoot {
                     Connections {
                         target: shell
                         function onLyricIndexChanged() {
-                            Qt.callLater(function () {
-                                lyricText.x = 0
-                                lyricArea.scrollMs = lyricArea.computeScrollMs()
-                                lyricScroll.restart()
-                                if (lyricText.text.length > 0)
-                                    lyricEnter.restart()
-                            })
+                            Qt.callLater(lyricArea.showLine)
+                        }
+                        function onIsPlayingChanged() {
+                            Qt.callLater(lyricArea.showLine)
                         }
                     }
 
@@ -3415,10 +3444,20 @@ ShellRoot {
 
                 Text {
                     id: clockText
-                    text: island.expanded ? (Qt.formatDateTime(clk.date, "dddd d MMMM") + " \u00b7 " + Qt.formatDateTime(clk.date, "HH:mm")) : Qt.formatDateTime(clk.date, "HH:mm")
+                    text: Qt.formatDateTime(clk.date, "HH:mm")
                     color: Colors.fg
+                    font.pixelSize: 15
+                    font.weight: Font.Black
+                    height: parent.height
+                    verticalAlignment: Text.AlignVCenter
+                }
+
+                Text {
+                    id: dateText
+                    text: Qt.formatDateTime(clk.date, "ddd d")
+                    color: Colors.muted
                     font.pixelSize: 13
-                    font.weight: Font.DemiBold
+                    font.weight: Font.Bold
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -3426,43 +3465,37 @@ ShellRoot {
                 Text {
                     text: "\uf130"
                     font.family: "Maple Mono NF"
-                    font.pixelSize: 11
-                    color: Colors.accent2
+                    font.pixelSize: 14
+                    color: Colors.danger
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
                     visible: shell.micInUse
                     scale: visible ? 1 : 0
 
                     Behavior on scale {
-                        NumberAnimation {
-                            duration: 180
-                            easing.type: Easing.OutBack
-                        }
+                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.pop }
                     }
                 }
 
                 Text {
                     text: "\uf03d"
                     font.family: "Maple Mono NF"
-                    font.pixelSize: 11
-                    color: Colors.accent2
+                    font.pixelSize: 14
+                    color: Colors.danger
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
                     visible: shell.camInUse
                     scale: visible ? 1 : 0
 
                     Behavior on scale {
-                        NumberAnimation {
-                            duration: 180
-                            easing.type: Easing.OutBack
-                        }
+                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.pop }
                     }
                 }
 
                 Text {
                     text: "\uf1f6"
                     font.family: "Maple Mono NF"
-                    font.pixelSize: 11
+                    font.pixelSize: 14
                     color: Colors.muted
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
@@ -3470,17 +3503,14 @@ ShellRoot {
                     scale: visible ? 1 : 0
 
                     Behavior on scale {
-                        NumberAnimation {
-                            duration: 180
-                            easing.type: Easing.OutBack
-                        }
+                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.pop }
                     }
                 }
 
                 Text {
                     text: "\uf0f4"
                     font.family: "Maple Mono NF"
-                    font.pixelSize: 11
+                    font.pixelSize: 14
                     color: Colors.accent
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
@@ -3488,10 +3518,7 @@ ShellRoot {
                     scale: visible ? 1 : 0
 
                     Behavior on scale {
-                        NumberAnimation {
-                            duration: 180
-                            easing.type: Easing.OutBack
-                        }
+                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.pop }
                     }
                 }
 
@@ -3505,10 +3532,7 @@ ShellRoot {
                     scale: visible ? 1 : 0
 
                     Behavior on scale {
-                        NumberAnimation {
-                            duration: 180
-                            easing.type: Easing.OutBack
-                        }
+                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.pop }
                     }
                 }
 
@@ -3522,7 +3546,7 @@ ShellRoot {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "\uf252"
                         font.family: "Maple Mono NF"
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         color: shell.timerRunning ? Colors.accent : Colors.muted
                     }
 
@@ -3530,8 +3554,8 @@ ShellRoot {
                         anchors.verticalCenter: parent.verticalCenter
                         text: shell.fmtDuration(shell.timerRemaining)
                         font.family: "Maple Mono NF"
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
+                        font.pixelSize: 14
+                        font.weight: Font.Bold
                         color: shell.timerRunning ? Colors.accent : Colors.muted
                     }
                 }
@@ -3541,16 +3565,13 @@ ShellRoot {
                     width: 7
                     height: 7
                     radius: 3.5
-                    color: Colors.accent2
+                    color: Colors.danger
                     anchors.verticalCenter: parent.verticalCenter
                     visible: shell.recording
                     scale: visible ? 1 : 0
 
                     Behavior on scale {
-                        NumberAnimation {
-                            duration: 180
-                            easing.type: Easing.OutBack
-                        }
+                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.pop }
                     }
                 }
             }
@@ -3564,20 +3585,18 @@ ShellRoot {
                     }
                     x: 12
                     y: 0
-                    height: 26
+                    height: Colors.barHeight
                     spacing: 8
                     opacity: active && !morph.notifExpanded ? 1 : 0
                     visible: opacity > 0.01
                     Behavior on opacity {
-                        NumberAnimation {
-                            duration: 150
-                        }
+                        NumberAnimation { duration: Motion.fade }
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "\uf0f3"
                         font.family: "Maple Mono NF"
-                        font.pixelSize: 13
+                        font.pixelSize: 15
                         color: Colors.accent
                     }
                     Text {
@@ -3585,8 +3604,8 @@ ShellRoot {
                         width: Math.min(implicitWidth, 240)
                         elide: Text.ElideRight
                         text: shell.flashNotif ? shell.flashNotif.summary : ""
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
+                        font.pixelSize: 14
+                        font.weight: Font.Bold
                         color: Colors.fg
                     }
                     Text {
@@ -3595,7 +3614,7 @@ ShellRoot {
                         width: Math.min(implicitWidth, 260)
                         elide: Text.ElideRight
                         text: shell.flashNotif && shell.flashNotif.body ? shell.flashNotif.body.replace(/\n/g, " ") : ""
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                         color: Colors.muted
                     }
                 }
@@ -3613,9 +3632,7 @@ ShellRoot {
                     visible: opacity > 0.01
 
                     Behavior on opacity {
-                        NumberAnimation {
-                            duration: 160
-                        }
+                        NumberAnimation { duration: Motion.fade }
                     }
 
                     Item {
@@ -3643,8 +3660,8 @@ ShellRoot {
                                 visible: notifExpandedCard.resolvedIcon.length === 0
                                 text: "\uf0f3"
                                 font.family: "Maple Mono NF"
-                                font.pixelSize: 11
-                                color: shell.flashNotif && shell.flashNotif.urgency === 2 ? Colors.accent2 : Colors.accent
+                                font.pixelSize: 14
+                                color: shell.flashNotif && shell.flashNotif.urgency === 2 ? Colors.danger : Colors.accent
                             }
 
                             Text {
@@ -3652,9 +3669,9 @@ ShellRoot {
                                 width: parent.width - 22
                                 elide: Text.ElideRight
                                 text: shell.flashNotif && shell.flashNotif.appName ? shell.flashNotif.appName : "Notification"
-                                font.pixelSize: 10
-                                font.weight: Font.DemiBold
-                                color: shell.flashNotif && shell.flashNotif.urgency === 2 ? Colors.accent2 : Colors.accent
+                                font.pixelSize: 12
+                                font.weight: Font.Bold
+                                color: shell.flashNotif && shell.flashNotif.urgency === 2 ? Colors.danger : Colors.accent
                             }
                         }
 
@@ -3664,13 +3681,11 @@ ShellRoot {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "\uf00d"
                             font.family: "Maple Mono NF"
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             color: toastCloseHover.containsMouse ? Colors.fg : Colors.muted
 
                             Behavior on color {
-                                ColorAnimation {
-                                    duration: 120
-                                }
+                                ColorAnimation { duration: Motion.quick }
                             }
 
                             MouseArea {
@@ -3691,8 +3706,8 @@ ShellRoot {
                     Text {
                         width: parent.width
                         text: shell.flashNotif ? shell.flashNotif.summary : ""
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
+                        font.pixelSize: 14
+                        font.weight: Font.Bold
                         color: Colors.fg
                         wrapMode: Text.Wrap
                         maximumLineCount: 2
@@ -3703,7 +3718,7 @@ ShellRoot {
                         width: parent.width
                         visible: text.length > 0
                         text: shell.flashNotif && shell.flashNotif.body ? shell.flashNotif.body : ""
-                        font.pixelSize: 11
+                        font.pixelSize: 14
                         lineHeight: 1.2
                         color: Colors.muted
                         wrapMode: Text.Wrap
@@ -3724,15 +3739,13 @@ ShellRoot {
                                 required property var modelData
                                 width: toastActionLabel.implicitWidth + 16
                                 height: 22
-                                radius: 7
-                                color: toastActionHover.containsMouse ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0f")
+                                radius: Colors.controlRadius
+                                color: toastActionHover.containsMouse ? Colors.cardHover : Colors.card
                                 border.width: 1
-                                border.color: toastActionHover.containsMouse ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "1c")
+                                border.color: Colors.hairline
 
                                 Behavior on color {
-                                    ColorAnimation {
-                                        duration: 120
-                                    }
+                                    ColorAnimation { duration: Motion.quick }
                                 }
 
                                 Text {
@@ -3740,7 +3753,7 @@ ShellRoot {
                                     anchors.centerIn: parent
                                     text: modelData.text
                                     color: toastActionHover.containsMouse ? Colors.accent : Colors.fg
-                                    font.pixelSize: 10
+                                    font.pixelSize: 12
                                 }
 
                                 MouseArea {
@@ -3769,7 +3782,7 @@ ShellRoot {
                     height: 2
                     radius: 1
                     width: Math.max(0, (morph.width - morph.radius * 2) * shell.notifProgress)
-                    color: shell.flashNotif && shell.flashNotif.urgency === 2 ? Colors.alpha(Colors.accent2, "cc") : Colors.alpha(Colors.accent, "aa")
+                    color: shell.flashNotif && shell.flashNotif.urgency === 2 ? Colors.alpha(Colors.danger, "cc") : Colors.alpha(Colors.accent, "aa")
                     z: 3
                 }
 
@@ -3806,7 +3819,7 @@ ShellRoot {
                 Item {
                     id: miniPlayerCard
                     x: 12
-                    y: 32
+                    y: Colors.barHeight
                     width: morph.width - 24
                     height: 44
                     z: 2
@@ -3814,9 +3827,7 @@ ShellRoot {
                     visible: opacity > 0.01
 
                     Behavior on opacity {
-                        NumberAnimation {
-                            duration: 150
-                        }
+                        NumberAnimation { duration: Motion.fade }
                     }
 
                     Rectangle {
@@ -3824,7 +3835,7 @@ ShellRoot {
                         y: -4
                         width: parent.width
                         height: 1
-                        color: Colors.alpha(Colors.fg, "12")
+                        color: Colors.hairline
                     }
 
                     /* clicking anywhere on the mini-player background opens the full island */
@@ -3842,8 +3853,8 @@ ShellRoot {
                         id: miniArt
                         width: 40
                         height: 40
-                        radius: 9
-                        color: Colors.alpha(Colors.accent, "22")
+                        radius: Colors.controlRadius
+                        color: Colors.cardHover
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
 
@@ -3861,7 +3872,7 @@ ShellRoot {
                             visible: !island.activePlayer || island.activePlayer.art.length === 0
                             text: "\uf001"
                             font.family: "Maple Mono NF"
-                            font.pixelSize: 16
+                            font.pixelSize: 18
                             color: Colors.accent
                         }
                     }
@@ -3878,8 +3889,8 @@ ShellRoot {
                             width: parent.width
                             text: island.activePlayer ? island.activePlayer.title : ""
                             color: Colors.fg
-                            font.pixelSize: 12
-                            font.weight: Font.DemiBold
+                            font.pixelSize: 14
+                            font.weight: Font.Bold
                             elide: Text.ElideRight
                         }
 
@@ -3887,7 +3898,7 @@ ShellRoot {
                             width: parent.width
                             text: island.activePlayer ? island.activePlayer.artist : ""
                             color: Colors.muted
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             elide: Text.ElideRight
                         }
                     }
@@ -3902,7 +3913,7 @@ ShellRoot {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "\uf048"
                             font.family: "Maple Mono NF"
-                            font.pixelSize: 13
+                            font.pixelSize: 15
                             color: miniPrevHover.containsMouse ? Colors.accent : Colors.fg
 
                             MouseArea {
@@ -3919,14 +3930,11 @@ ShellRoot {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 30
                             height: 30
-                            radius: island.isPlaying ? 9 : 15
+                            radius: island.isPlaying ? Colors.controlRadius : 15
                             color: miniPlayHover.containsMouse ? Colors.alpha(Colors.accent, "d9") : Colors.accent
 
                             Behavior on radius {
-                                NumberAnimation {
-                                    duration: 220
-                                    easing.type: Easing.OutBack
-                                }
+                                NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.pop }
                             }
 
                             Text {
@@ -3934,7 +3942,7 @@ ShellRoot {
                                 leftPadding: island.isPlaying ? 0 : 1
                                 text: island.isPlaying ? "\uf04c" : "\uf04b"
                                 font.family: "Maple Mono NF"
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                                 color: Colors.bg
                             }
 
@@ -3951,7 +3959,7 @@ ShellRoot {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "\uf051"
                             font.family: "Maple Mono NF"
-                            font.pixelSize: 13
+                            font.pixelSize: 15
                             color: miniNextHover.containsMouse ? Colors.accent : Colors.fg
 
                             MouseArea {
@@ -3968,11 +3976,12 @@ ShellRoot {
 
             MouseArea {
                 id: headHit
-                x: (morph.width - headRow.width) / 2
-                y: 0
-                width: headRow.width
-                height: 26
+                x: island.expanded ? hero.x : (morph.width - headRow.width) / 2
+                y: island.expanded ? hero.y : 0
+                width: island.expanded ? hero.width : headRow.width
+                height: island.expanded ? hero.height : Colors.barHeight
                 enabled: !notifRow.active
+                hoverEnabled: true
                 acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                 cursorShape: Qt.PointingHandCursor
                 onClicked: (mouse) => {
@@ -4015,7 +4024,7 @@ ShellRoot {
                     /* the clock morphs the pill into the calendar, but only from
                        the collapsed bar; when expanded the header just collapses */
                     const p = clockText.mapFromItem(headHit, mouse.x, mouse.y)
-                    const onClock = p.x >= 0 && p.x <= clockText.width && p.y >= 0 && p.y <= clockText.height
+                    const onClock = p.x >= 0 && p.x <= clockText.width + 8 + dateText.width && p.y >= 0 && p.y <= clockText.height
                     if (onClock && !island.expanded)
                         shell.toggleCalendar()
                     else
@@ -4038,75 +4047,104 @@ ShellRoot {
             Calendar {
                 id: calCard
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: 34
+                y: Colors.barHeight + 4
                 opacity: shell.calendarOpen ? 1 : 0
                 visible: opacity > 0.01
                 scale: shell.calendarOpen ? 1 : 0.96
 
                 Behavior on opacity {
-                    NumberAnimation {
-                        duration: 140
-                    }
+                    NumberAnimation { duration: Motion.fade }
                 }
 
                 Behavior on scale {
-                    NumberAnimation {
-                        duration: 160
-                        easing.type: Easing.OutCubic
+                    NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.swell }
+                }
+            }
+
+            /* what the pill grows into: the time, large, and the day */
+            Row {
+                id: hero
+                x: 24
+                y: 14
+                spacing: 16
+                opacity: island.expanded ? 1 : 0
+                visible: opacity > 0.01
+                transform: Translate {
+                    x: island.expanded ? 0 : 40
+                    Behavior on x { NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.swell } }
+                }
+
+                Behavior on opacity { NumberAnimation { duration: Motion.fade } }
+
+                Text {
+                    text: Qt.formatDateTime(clk.date, "HH:mm")
+                    color: Colors.accent
+                    font.pixelSize: 46
+                    font.weight: Font.Black
+                    font.letterSpacing: -1
+                }
+
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Text {
+                        text: Qt.formatDateTime(clk.date, "dddd")
+                        color: Colors.fg
+                        font.pixelSize: 18
+                        font.weight: Font.ExtraBold
+                    }
+
+                    Text {
+                        text: Qt.formatDateTime(clk.date, "d MMMM") + (calCard.weatherLoaded ? "  \u00b7  " + calCard.weatherTemp + " " + calCard.weatherDesc.toLowerCase() : "")
+                        color: Colors.muted
+                        font.pixelSize: 14
+                        font.weight: Font.Bold
                     }
                 }
             }
 
             Rectangle {
                 id: tabBar
-                x: 16
-                y: 34
-                width: tabRow.implicitWidth + 6
-                height: 28
-                radius: 10
-                color: Colors.alpha(Colors.fg, "08")
+                x: 740 - width - 20
+                y: 24
+                width: tabRow.implicitWidth + 8
+                height: 40
+                radius: height / 2
+                color: Colors.card
                 border.width: 1
-                border.color: Colors.alpha(Colors.fg, "12")
+                border.color: Colors.hairline
                 visible: island.expanded
                 opacity: island.expanded ? 1 : 0
 
                 Behavior on opacity {
-                    NumberAnimation {
-                        duration: 160
-                    }
+                    NumberAnimation { duration: Motion.fade }
                 }
 
                 Rectangle {
                     id: tabPill
-                    y: 3
-                    height: parent.height - 6
-                    width: tabRepeater.itemAt(island.tabIndex) ? tabRepeater.itemAt(island.tabIndex).width : 0
-                    x: tabRepeater.itemAt(island.tabIndex) ? tabRepeater.itemAt(island.tabIndex).x + 3 : 0
-                    radius: 7
-                    color: Colors.alpha(Colors.accent, "2e")
+                    y: 4
+                    height: parent.height - 8
+                    width: tabRepeater.count > 0 && tabRepeater.itemAt(island.tabIndex) ? tabRepeater.itemAt(island.tabIndex).width : 0
+                    x: tabRepeater.count > 0 && tabRepeater.itemAt(island.tabIndex) ? tabRepeater.itemAt(island.tabIndex).x + 4 : 0
+                    radius: height / 2
+                    color: Colors.selected
                     border.width: 1
-                    border.color: Colors.alpha(Colors.accent, "3d")
+                    border.color: Colors.hairline
 
                     Behavior on x {
-                        NumberAnimation {
-                            duration: 220
-                            easing.type: Easing.OutCubic
-                        }
+                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
                     }
 
                     Behavior on width {
-                        NumberAnimation {
-                            duration: 220
-                            easing.type: Easing.OutCubic
-                        }
+                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
                     }
                 }
 
                 Row {
                     id: tabRow
-                    x: 3
-                    y: 3
-                    height: parent.height - 6
+                    x: 4
+                    y: 4
+                    height: parent.height - 8
                     spacing: 2
 
                     Repeater {
@@ -4125,7 +4163,7 @@ ShellRoot {
                             required property var modelData
                             required property int index
                             height: tabRow.height
-                            width: tabContent.implicitWidth + 20
+                            width: tabContent.implicitWidth + 28
 
                             Row {
                                 id: tabContent
@@ -4136,27 +4174,23 @@ ShellRoot {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.icon
                                     font.family: "Maple Mono NF"
-                                    font.pixelSize: 11
-                                    color: island.tab === modelData.id ? Colors.accent : (tabHover.containsMouse ? Colors.fg : Colors.muted)
+                                    font.pixelSize: 14
+                                    color: island.tab === modelData.id ? Colors.accentText : (tabHover.containsMouse ? Colors.fg : Colors.muted)
 
                                     Behavior on color {
-                                        ColorAnimation {
-                                            duration: 120
-                                        }
+                                        ColorAnimation { duration: Motion.quick }
                                     }
                                 }
 
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.label
-                                    font.pixelSize: 11
-                                    font.weight: island.tab === modelData.id ? Font.DemiBold : Font.Medium
-                                    color: island.tab === modelData.id ? Colors.fg : (tabHover.containsMouse ? Colors.fg : Colors.muted)
+                                    font.pixelSize: 14
+                                    font.weight: island.tab === modelData.id ? Font.Bold : Font.DemiBold
+                                    color: island.tab === modelData.id ? Colors.accentText : (tabHover.containsMouse ? Colors.fg : Colors.muted)
 
                                     Behavior on color {
-                                        ColorAnimation {
-                                            duration: 120
-                                        }
+                                        ColorAnimation { duration: Motion.quick }
                                     }
                                 }
                             }
@@ -4175,22 +4209,45 @@ ShellRoot {
 
             Row {
                 id: cols
-                x: 16
-                y: 74
+                x: 20
+                y: 90
+                transform: Translate {
+                    y: island.expanded ? 0 : -18
+                    Behavior on y { NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide } }
+                }
                 spacing: 16
                 opacity: island.expanded ? 1 : 0
                 visible: opacity > 0.01
 
                 Behavior on opacity {
-                    NumberAnimation {
-                        duration: 160
-                    }
+                    NumberAnimation { duration: Motion.fade }
                 }
 
                     Column {
                         id: leftCol
                         width: 380
                         spacing: 0
+                        transform: Translate { id: viewShift }
+
+                        // forwards into a view or the next tab, backwards out of it
+                        function slide(dir) {
+                            viewEnter.stop()
+                            viewShift.x = dir * 36
+                            leftCol.opacity = 0
+                            viewEnter.start()
+                        }
+
+                        ParallelAnimation {
+                            id: viewEnter
+                            NumberAnimation { target: viewShift; property: "x"; to: 0; duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
+                            NumberAnimation { target: leftCol; property: "opacity"; to: 1; duration: Motion.fade }
+                        }
+
+                        Connections {
+                            target: island
+                            function onTabChanged() { leftCol.slide(island.tab === "settings" ? 1 : -1) }
+                            function onConnViewChanged() { leftCol.slide(island.connView === "" ? -1 : 1) }
+                        }
 
                         Column {
                             id: musicTab
@@ -4228,7 +4285,7 @@ ShellRoot {
 
                                 ClippingRectangle {
                                     anchors.fill: parent
-                                    radius: 14
+                                    radius: Colors.cardRadius
                                     color: Colors.alpha(Colors.fg, "06")
 
                                     Image {
@@ -4282,7 +4339,7 @@ ShellRoot {
                                             id: coverArt
                                             width: 64
                                             height: 64
-                                            radius: 12
+                                            radius: Colors.cardRadius
                                             color: Colors.alpha(Colors.accent, "1f")
                                             anchors.left: parent.left
                                             anchors.verticalCenter: parent.verticalCenter
@@ -4308,7 +4365,7 @@ ShellRoot {
 
                                             Rectangle {
                                                 anchors.fill: parent
-                                                radius: 12
+                                                radius: Colors.cardRadius
                                                 color: "transparent"
                                                 border.width: 1
                                                 border.color: Colors.alpha(Colors.fg, "22")
@@ -4325,12 +4382,12 @@ ShellRoot {
                                             Rectangle {
                                                 width: playerBadgeRow.implicitWidth + 14
                                                 height: 18
-                                                radius: 9
+                                                radius: Colors.controlRadius
                                                 color: (island.players.length > 1 && glyphHover.containsMouse) ? Colors.alpha(Colors.accent, "33") : Colors.alpha(Colors.fg, "14")
                                                 border.width: 1
-                                                border.color: (island.players.length > 1 && glyphHover.containsMouse) ? Colors.alpha(Colors.accent, "55") : Colors.alpha(Colors.fg, "18")
+                                                border.color: Colors.hairline
 
-                                                Behavior on color { ColorAnimation { duration: 120 } }
+                                                Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                 Row {
                                                     id: playerBadgeRow
@@ -4341,15 +4398,15 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: musicCard.glyph
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 9
+                                                        font.pixelSize: 12
                                                         color: Colors.accent
                                                     }
 
                                                     Text {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: musicCard.playerLabel + (island.players.length > 1 ? (" (" + (island.playerIndex + 1) + "/" + island.players.length + ")") : "")
-                                                        font.pixelSize: 9
-                                                        font.weight: Font.DemiBold
+                                                        font.pixelSize: 12
+                                                        font.weight: Font.Bold
                                                         color: Colors.fg
                                                         opacity: 0.9
                                                     }
@@ -4369,7 +4426,7 @@ ShellRoot {
                                                 width: parent.width
                                                 text: musicCard.cur ? musicCard.cur.title : ""
                                                 color: Colors.fg
-                                                font.pixelSize: 13
+                                                font.pixelSize: 15
                                                 font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
@@ -4385,7 +4442,7 @@ ShellRoot {
                                                 }
                                                 color: Colors.fg
                                                 opacity: 0.72
-                                                font.pixelSize: 11
+                                                font.pixelSize: 14
                                                 elide: Text.ElideRight
                                             }
                                         }
@@ -4403,7 +4460,7 @@ ShellRoot {
                                             width: 34
                                             text: island.fmtTime(musicCard.cur ? musicCard.cur.position : 0)
                                             font.family: "Maple Mono NF"
-                                            font.pixelSize: 10
+                                            font.pixelSize: 12
                                             color: Colors.fg
                                             opacity: 0.72
                                         }
@@ -4430,7 +4487,7 @@ ShellRoot {
                                             horizontalAlignment: Text.AlignRight
                                             text: island.fmtTime(musicCard.cur ? musicCard.cur.length : 0)
                                             font.family: "Maple Mono NF"
-                                            font.pixelSize: 10
+                                            font.pixelSize: 12
                                             color: Colors.fg
                                             opacity: 0.72
                                         }
@@ -4447,18 +4504,18 @@ ShellRoot {
                                             anchors.verticalCenter: parent.verticalCenter
                                             width: 32
                                             height: 32
-                                            radius: 10
+                                            radius: Colors.cardRadius
                                             color: island.shuffleOn ? Colors.alpha(Colors.accent, "2e") : (shufBtnHover.containsMouse ? Colors.alpha(Colors.fg, "14") : "transparent")
                                             border.width: 1
-                                            border.color: island.shuffleOn ? Colors.alpha(Colors.accent, "4d") : "transparent"
+                                            border.color: Colors.hairline
 
-                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                            Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                             Text {
                                                 anchors.centerIn: parent
                                                 text: "\uf074"
                                                 font.family: "Maple Mono NF"
-                                                font.pixelSize: 12
+                                                font.pixelSize: 14
                                                 color: island.shuffleOn ? Colors.accent : (shufBtnHover.containsMouse ? Colors.fg : Colors.muted)
                                             }
 
@@ -4475,16 +4532,16 @@ ShellRoot {
                                             anchors.verticalCenter: parent.verticalCenter
                                             width: 34
                                             height: 34
-                                            radius: 10
+                                            radius: Colors.cardRadius
                                             color: prevHover.containsMouse ? Colors.alpha(Colors.fg, "16") : "transparent"
 
-                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                            Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                             Text {
                                                 anchors.centerIn: parent
                                                 text: "\uf048"
                                                 font.family: "Maple Mono NF"
-                                                font.pixelSize: 14
+                                                font.pixelSize: 15
                                                 color: prevHover.containsMouse ? Colors.accent : Colors.fg
                                             }
 
@@ -4506,13 +4563,10 @@ ShellRoot {
                                             color: playHover.containsMouse ? Colors.alpha(Colors.accent, "d9") : Colors.accent
 
                                             Behavior on radius {
-                                                NumberAnimation {
-                                                    duration: 240
-                                                    easing.type: Easing.OutBack
-                                                }
+                                                NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.pop }
                                             }
 
-                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                            Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                             Text {
                                                 anchors.centerIn: parent
@@ -4536,16 +4590,16 @@ ShellRoot {
                                             anchors.verticalCenter: parent.verticalCenter
                                             width: 34
                                             height: 34
-                                            radius: 10
+                                            radius: Colors.cardRadius
                                             color: nextHover.containsMouse ? Colors.alpha(Colors.fg, "16") : "transparent"
 
-                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                            Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                             Text {
                                                 anchors.centerIn: parent
                                                 text: "\uf051"
                                                 font.family: "Maple Mono NF"
-                                                font.pixelSize: 14
+                                                font.pixelSize: 15
                                                 color: nextHover.containsMouse ? Colors.accent : Colors.fg
                                             }
 
@@ -4562,18 +4616,18 @@ ShellRoot {
                                             anchors.verticalCenter: parent.verticalCenter
                                             width: 32
                                             height: 32
-                                            radius: 10
+                                            radius: Colors.cardRadius
                                             color: island.loopState > 0 ? Colors.alpha(Colors.accent, "2e") : (loopBtnHover.containsMouse ? Colors.alpha(Colors.fg, "14") : "transparent")
                                             border.width: 1
-                                            border.color: island.loopState > 0 ? Colors.alpha(Colors.accent, "4d") : "transparent"
+                                            border.color: Colors.hairline
 
-                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                            Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                             Text {
                                                 anchors.centerIn: parent
                                                 text: "\uf079"
                                                 font.family: "Maple Mono NF"
-                                                font.pixelSize: 12
+                                                font.pixelSize: 14
                                                 color: island.loopState > 0 ? Colors.accent : (loopBtnHover.containsMouse ? Colors.fg : Colors.muted)
                                             }
 
@@ -4584,7 +4638,7 @@ ShellRoot {
                                                 anchors.rightMargin: 4
                                                 anchors.bottomMargin: 2
                                                 text: "1"
-                                                font.pixelSize: 8
+                                                font.pixelSize: 12
                                                 font.weight: Font.Bold
                                                 color: Colors.accent
                                             }
@@ -4602,11 +4656,22 @@ ShellRoot {
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    radius: 14
+                                    radius: Colors.cardRadius
                                     color: "transparent"
                                     border.width: 1
                                     border.color: Colors.alpha(Colors.accent, "44")
                                 }
+                            }
+
+                            /* the lyrics belong to the active player, so they hide
+                               while another one is paged in, and make room for
+                               an open device or app list */
+                            LyricsView {
+                                width: parent.width
+                                visible: shell.lyrics.length > 0 && musicCard.cur !== null && musicCard.cur.name === shell.playerName && !island.outOpen && !island.inOpen && !island.appsOpen
+                                lines: shell.lyrics
+                                synced: shell.lyricsSynced
+                                currentLine: shell.lyricIndex
                             }
 
                                                 Row {
@@ -4622,7 +4687,7 @@ ShellRoot {
                                                         verticalAlignment: Text.AlignVCenter
                                                         text: "\uf053"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 9
+                                                        font.pixelSize: 12
                                                         color: pagerPrevHover.containsMouse ? Colors.fg : Colors.alpha(Colors.muted, "99")
 
                                                         MouseArea {
@@ -4664,7 +4729,7 @@ ShellRoot {
                                                         verticalAlignment: Text.AlignVCenter
                                                         text: "\uf054"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 9
+                                                        font.pixelSize: 12
                                                         color: pagerNextHover.containsMouse ? Colors.fg : Colors.alpha(Colors.muted, "99")
 
                                                         MouseArea {
@@ -4681,10 +4746,10 @@ ShellRoot {
                                                     visible: island.players.length === 0
                                                     width: parent.width
                                                     height: 76
-                                                    radius: 14
-                                                    color: Colors.alpha(Colors.fg, "06")
+                                                    radius: Colors.cardRadius
+                                                    color: Colors.card
                                                     border.width: 1
-                                                    border.color: Colors.alpha(Colors.fg, "12")
+                                                    border.color: Colors.hairline
 
                                                     Row {
                                                         anchors.centerIn: parent
@@ -4694,7 +4759,7 @@ ShellRoot {
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             text: "\uf001"
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 16
+                                                            font.pixelSize: 18
                                                             color: Colors.alpha(Colors.muted, "88")
                                                         }
 
@@ -4702,22 +4767,21 @@ ShellRoot {
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             text: "Nothing playing"
                                                             color: Colors.muted
-                                                            font.pixelSize: 11
+                                                            font.pixelSize: 14
                                                         }
                                                     }
                                                 }
                                                 Rectangle {
                                                     width: parent.width
                                                     height: 1
-                                                    color: Colors.alpha(Colors.fg, "14")
+                                                    color: Colors.hairline
                                                 }
 
                                                 Text {
-                                                    text: "AUDIO"
-                                                    color: Colors.muted
-                                                    font.pixelSize: 10
-                                                    font.weight: Font.DemiBold
-                                                    font.letterSpacing: 1.2
+                                                    text: "Audio"
+                                                    color: Colors.fg
+                                                    font.pixelSize: 14
+                                                    font.weight: Font.Bold
                                                 }
 
                                                 Item {
@@ -4729,7 +4793,7 @@ ShellRoot {
                                                         text: Wp.sinkMuted ? "\uf026" : "\uf028"
                                                         color: Wp.sinkMuted ? Colors.muted : Colors.accent
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
+                                                        font.pixelSize: 14
                                                         width: 18
                                                         horizontalAlignment: Text.AlignHCenter
                                                         anchors.left: parent.left
@@ -4747,7 +4811,7 @@ ShellRoot {
                                                         id: volPct
                                                         text: Wp.sinkMuted ? "Muted" : Math.round(Wp.sinkVol * 100) + "%"
                                                         color: Wp.sinkMuted ? Colors.accent : Colors.fg
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                         width: 38
                                                         horizontalAlignment: Text.AlignRight
                                                         anchors.right: parent.right
@@ -4783,7 +4847,7 @@ ShellRoot {
                                                         text: Wp.sourceMuted ? "\uf131" : "\uf130"
                                                         color: Wp.sourceMuted ? Colors.muted : Colors.accent
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
+                                                        font.pixelSize: 14
                                                         width: 18
                                                         horizontalAlignment: Text.AlignHCenter
                                                         anchors.left: parent.left
@@ -4801,7 +4865,7 @@ ShellRoot {
                                                         id: micPct
                                                         text: Wp.sourceMuted ? "Muted" : Math.round(Wp.sourceVol * 100) + "%"
                                                         color: Wp.sourceMuted ? Colors.accent : Colors.fg
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                         width: 38
                                                         horizontalAlignment: Text.AlignRight
                                                         anchors.right: parent.right
@@ -4832,15 +4896,13 @@ ShellRoot {
                                                     id: outDrop
                                                     width: parent.width
                                                     height: 30
-                                                    radius: 9
-                                                    color: outDropHover.containsMouse || island.outOpen ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
+                                                    radius: Colors.controlRadius
+                                                    color: outDropHover.containsMouse || island.outOpen ? Colors.cardHover : Colors.card
                                                     border.width: 1
-                                                    border.color: island.outOpen ? Colors.alpha(Colors.accent, "3d") : Colors.alpha(Colors.fg, "12")
+                                                    border.color: Colors.hairline
 
                                                     Behavior on color {
-                                                        ColorAnimation {
-                                                            duration: 120
-                                                        }
+                                                        ColorAnimation { duration: Motion.quick }
                                                     }
 
                                                     Text {
@@ -4849,10 +4911,11 @@ ShellRoot {
                                                         anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         width: 28
-                                                        text: "OUT"
+                                                        text: "\uf028"
+                                                        font.family: "Maple Mono NF"
                                                         color: Colors.accent
-                                                        font.pixelSize: 10
-                                                        font.weight: Font.DemiBold
+                                                        font.pixelSize: 12
+                                                        font.weight: Font.Bold
                                                     }
 
                                                     Text {
@@ -4865,7 +4928,7 @@ ShellRoot {
                                                             name: "\u2014"
                                                         }).name
                                                         color: Colors.fg
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                         elide: Text.ElideRight
                                                     }
 
@@ -4876,7 +4939,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: island.outOpen ? "\u25b4" : "\u25be"
                                                         color: Colors.muted
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                     }
 
                                                     MouseArea {
@@ -4899,16 +4962,11 @@ ShellRoot {
                                                     clip: true
 
                                                     Behavior on height {
-                                                        NumberAnimation {
-                                                            duration: 160
-                                                            easing.type: Easing.OutCubic
-                                                        }
+                                                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
                                                     }
 
                                                     Behavior on opacity {
-                                                        NumberAnimation {
-                                                            duration: 140
-                                                        }
+                                                        NumberAnimation { duration: Motion.fade }
                                                     }
 
                                                     Repeater {
@@ -4918,8 +4976,8 @@ ShellRoot {
                                                             required property var modelData
                                                             width: parent.width
                                                             height: 24
-                                                            radius: 7
-                                                            color: outHover.containsMouse ? Colors.alpha(Colors.fg, "12") : "transparent"
+                                                            radius: Colors.controlRadius
+                                                            color: outHover.containsMouse ? Colors.cardHover : "transparent"
 
                                                             Rectangle {
                                                                 id: dot
@@ -4941,7 +4999,7 @@ ShellRoot {
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                 text: modelData.name
                                                                 color: modelData.def ? Colors.fg : Colors.muted
-                                                                font.pixelSize: 11
+                                                                font.pixelSize: 14
                                                                 elide: Text.ElideRight
                                                             }
 
@@ -4962,15 +5020,13 @@ ShellRoot {
                                                     id: inDrop
                                                     width: parent.width
                                                     height: 30
-                                                    radius: 9
-                                                    color: inDropHover.containsMouse || island.inOpen ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
+                                                    radius: Colors.controlRadius
+                                                    color: inDropHover.containsMouse || island.inOpen ? Colors.cardHover : Colors.card
                                                     border.width: 1
-                                                    border.color: island.inOpen ? Colors.alpha(Colors.accent, "3d") : Colors.alpha(Colors.fg, "12")
+                                                    border.color: Colors.hairline
 
                                                     Behavior on color {
-                                                        ColorAnimation {
-                                                            duration: 120
-                                                        }
+                                                        ColorAnimation { duration: Motion.quick }
                                                     }
 
                                                     Text {
@@ -4979,10 +5035,11 @@ ShellRoot {
                                                         anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         width: 28
-                                                        text: "IN"
+                                                        text: "\uf130"
+                                                        font.family: "Maple Mono NF"
                                                         color: Colors.accent
-                                                        font.pixelSize: 10
-                                                        font.weight: Font.DemiBold
+                                                        font.pixelSize: 12
+                                                        font.weight: Font.Bold
                                                     }
 
                                                     Text {
@@ -4995,7 +5052,7 @@ ShellRoot {
                                                             name: "\u2014"
                                                         }).name
                                                         color: Colors.fg
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                         elide: Text.ElideRight
                                                     }
 
@@ -5006,7 +5063,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: island.inOpen ? "\u25b4" : "\u25be"
                                                         color: Colors.muted
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                     }
 
                                                     MouseArea {
@@ -5029,16 +5086,11 @@ ShellRoot {
                                                     clip: true
 
                                                     Behavior on height {
-                                                        NumberAnimation {
-                                                            duration: 160
-                                                            easing.type: Easing.OutCubic
-                                                        }
+                                                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
                                                     }
 
                                                     Behavior on opacity {
-                                                        NumberAnimation {
-                                                            duration: 140
-                                                        }
+                                                        NumberAnimation { duration: Motion.fade }
                                                     }
 
                                                     Repeater {
@@ -5048,8 +5100,8 @@ ShellRoot {
                                                             required property var modelData
                                                             width: parent.width
                                                             height: 24
-                                                            radius: 7
-                                                            color: inHover.containsMouse ? Colors.alpha(Colors.fg, "12") : "transparent"
+                                                            radius: Colors.controlRadius
+                                                            color: inHover.containsMouse ? Colors.cardHover : "transparent"
 
                                                             Rectangle {
                                                                 id: inDot
@@ -5071,7 +5123,7 @@ ShellRoot {
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                 text: modelData.name
                                                                 color: modelData.def ? Colors.fg : Colors.muted
-                                                                font.pixelSize: 11
+                                                                font.pixelSize: 14
                                                                 elide: Text.ElideRight
                                                             }
 
@@ -5093,12 +5145,12 @@ ShellRoot {
                                                     visible: Wp.sinkInputs.length > 0
                                                     width: parent.width
                                                     height: 30
-                                                    radius: 9
-                                                    color: appsDropHover.containsMouse || island.appsOpen ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
+                                                    radius: Colors.controlRadius
+                                                    color: appsDropHover.containsMouse || island.appsOpen ? Colors.cardHover : Colors.card
                                                     border.width: 1
-                                                    border.color: island.appsOpen ? Colors.alpha(Colors.accent, "3d") : Colors.alpha(Colors.fg, "12")
+                                                    border.color: Colors.hairline
 
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
+                                                    Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                     Text {
                                                         id: appsBadge
@@ -5106,10 +5158,10 @@ ShellRoot {
                                                         anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         width: 34
-                                                        text: "APPS"
-                                                        color: Colors.accent
-                                                        font.pixelSize: 10
-                                                        font.weight: Font.DemiBold
+                                                        text: "Apps"
+                                                        color: Colors.fg
+                                                        font.pixelSize: 14
+                                                        font.weight: Font.Bold
                                                     }
 
                                                     Text {
@@ -5120,7 +5172,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: Wp.sinkInputs.length === 1 ? Wp.sinkInputs[0].name : (Wp.sinkInputs.length + " active apps")
                                                         color: Colors.fg
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                         elide: Text.ElideRight
                                                     }
 
@@ -5131,7 +5183,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: island.appsOpen ? "\u25b4" : "\u25be"
                                                         color: Colors.muted
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                     }
 
                                                     MouseArea {
@@ -5155,8 +5207,8 @@ ShellRoot {
                                                     spacing: 6
                                                     clip: true
 
-                                                    Behavior on height { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-                                                    Behavior on opacity { NumberAnimation { duration: 140 } }
+                                                    Behavior on height { NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide } }
+                                                    Behavior on opacity { NumberAnimation { duration: Motion.fade } }
 
                                                     Repeater {
                                                         model: Wp.sinkInputs
@@ -5175,7 +5227,7 @@ ShellRoot {
                                                                 horizontalAlignment: Text.AlignHCenter
                                                                 text: modelData.muted ? "\uf026" : "\uf028"
                                                                 font.family: "Maple Mono NF"
-                                                                font.pixelSize: 11
+                                                                font.pixelSize: 14
                                                                 color: modelData.muted ? Colors.muted : Colors.accent
 
                                                                 MouseArea {
@@ -5198,7 +5250,7 @@ ShellRoot {
                                                                     width: parent.width
                                                                     text: modelData.name
                                                                     color: modelData.muted ? Colors.muted : Colors.fg
-                                                                    font.pixelSize: 10
+                                                                    font.pixelSize: 12
                                                                     elide: Text.ElideRight
                                                                 }
 
@@ -5219,7 +5271,7 @@ ShellRoot {
                                                                 horizontalAlignment: Text.AlignRight
                                                                 text: modelData.muted ? "Muted" : Math.round(modelData.vol * 100) + "%"
                                                                 color: modelData.muted ? Colors.accent : Colors.muted
-                                                                font.pixelSize: 10
+                                                                font.pixelSize: 12
                                                             }
                                                         }
                                                     }
@@ -5233,720 +5285,201 @@ ShellRoot {
                             spacing: 10
                             visible: island.tab === "settings"
 
-                                                Text {
-                                                    visible: island.connView === ""
-                                                    text: "CONTROLS"
-                                                    color: Colors.muted
-                                                    font.pixelSize: 10
-                                                    font.weight: Font.DemiBold
-                                                    font.letterSpacing: 1.2
-                                                }
-
-                                                /* tiles with a clear on/off: click toggles, right click opens the
-                                                   options (if any). every other tile opens its view on click */
-                                                Row {
+                                                Column {
+                                                    id: controls
                                                     width: parent.width
                                                     spacing: 8
                                                     visible: island.connView === ""
 
-                                                    Rectangle {
-                                                        width: (parent.width - 8) / 2
-                                                        height: 56
-                                                        radius: 14
-                                                        color: shell.wifiOn ? (wifiTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (wifiTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
-                                                        border.width: 1
-                                                        border.color: shell.wifiOn ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+                                                    Row {
+                                                        spacing: 8
 
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
-                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
-
-                                                        Text {
-                                                            id: wifiIcon
-                                                            x: 12
-                                                            width: 22
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\uf1eb"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 17
-                                                            color: shell.wifiOn ? Colors.accent : Colors.muted
+                                                        Tile {
+                                                            width: (controls.width - 8) / 2
+                                                            order: 0
+                                                            // on a cable the radio is a detail, so it is not the headline
+                                                            readonly property bool wired: /^(en|eth)/.test(shell.connDev)
+                                                            icon: wired ? "\uf0e8" : "\uf1eb"
+                                                            title: wired || shell.wifiDev === "" ? "Network" : "Wi-Fi"
+                                                            subtitle: wired ? "By cable" : (shell.wifiDev === "" ? "Not connected" : shell.wifiOn ? (shell.wifiSsid.length > 0 ? shell.wifiSsid : "Not connected") : "Off")
+                                                            active: wired || (shell.wifiDev !== "" && shell.wifiOn)
+                                                            toggles: !wired && shell.wifiDev !== ""
+                                                            onToggled: shell.toggleWifiRadio()
+                                                            onOpened: island.connView = "wifi"
                                                         }
 
-                                                        Column {
-                                                            anchors.left: wifiIcon.right
-                                                            anchors.leftMargin: 10
-                                                            anchors.right: parent.right
-                                                            anchors.rightMargin: 12
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 2
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: "Wi-Fi"
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.DemiBold
-                                                                color: shell.wifiOn ? Colors.fg : Colors.muted
+                                                        Tile {
+                                                            width: (controls.width - 8) / 2
+                                                            order: 1
+                                                            icon: "\uf293"
+                                                            title: "Bluetooth"
+                                                            subtitle: {
+                                                                if (!shell.btOn)
+                                                                    return "Off"
+                                                                const conns = shell.btDevices.filter(d => d.connected)
+                                                                if (conns.length === 1)
+                                                                    return conns[0].name
+                                                                if (conns.length > 1)
+                                                                    return conns.length + " connected"
+                                                                return "On"
                                                             }
+                                                            active: shell.btOn
+                                                            toggles: true
+                                                            onToggled: shell.toggleBtPower()
+                                                            onOpened: island.connView = "bt"
+                                                        }
+                                                    }
 
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: shell.wifiOn ? (shell.wifiSsid.length > 0 ? shell.wifiSsid : "On") : "Off"
-                                                                font.pixelSize: 10
-                                                                color: Colors.muted
-                                                            }
+                                                    Row {
+                                                        spacing: 8
+
+                                                        Tile {
+                                                            width: (controls.width - 24) / 4
+                                                            order: 2
+                                                            compact: true
+                                                            icon: "\uf186"
+                                                            title: "Night light"
+                                                            active: shell.nightLight
+                                                            toggles: true
+                                                            onToggled: nightLightToggle.running = true
+                                                            onOpened: island.connView = "nightlight"
                                                         }
 
-                                                        MouseArea {
-                                                            id: wifiTileHover
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                                            onClicked: (ev) => {
-                                                                if (ev.button === Qt.RightButton)
-                                                                    island.connView = "wifi"
-                                                                else
-                                                                    shell.toggleWifiRadio()
+                                                        Tile {
+                                                            width: (controls.width - 24) / 4
+                                                            order: 3
+                                                            compact: true
+                                                            icon: "\uf1f6"
+                                                            title: "Quiet"
+                                                            active: shell.dnd
+                                                            toggles: true
+                                                            hasView: false
+                                                            onToggled: shell.setDnd(!shell.dnd)
+                                                        }
+
+                                                        Tile {
+                                                            width: (controls.width - 24) / 4
+                                                            order: 4
+                                                            compact: true
+                                                            icon: "\uf0f4"
+                                                            title: "Stay awake"
+                                                            active: shell.caffeine
+                                                            toggles: true
+                                                            hasView: false
+                                                            onToggled: caffeineToggle.running = true
+                                                        }
+
+                                                        Tile {
+                                                            width: (controls.width - 24) / 4
+                                                            order: 5
+                                                            compact: true
+                                                            status: shell.recording ? shell.fmtDuration(shell.recordSecs) : ""
+                                                            icon: "\uf03d"
+                                                            title: "Record"
+                                                            active: shell.recording
+                                                            alert: true
+                                                            onOpened: island.connView = "recording"
+                                                        }
+                                                    }
+
+                                                    Row {
+                                                        spacing: 8
+
+                                                        Tile {
+                                                            width: (controls.width - 24) / 4
+                                                            order: 6
+                                                            compact: true
+                                                            status: shell.timerRemaining > 0 ? shell.fmtDuration(shell.timerRemaining) : ""
+                                                            icon: "\uf252"
+                                                            title: "Timer"
+                                                            active: shell.timerRemaining > 0
+                                                            onOpened: island.connView = "timer"
+                                                        }
+
+                                                        Tile {
+                                                            width: (controls.width - 24) / 4
+                                                            order: 7
+                                                            compact: true
+                                                            icon: "\uf030"
+                                                            title: "Screenshot"
+                                                            onOpened: island.connView = "capture"
+                                                        }
+
+                                                        Tile {
+                                                            width: (controls.width - 24) / 4
+                                                            order: 8
+                                                            compact: true
+                                                            icon: "\uf249"
+                                                            title: "Notes"
+                                                            onOpened: island.connView = "notes"
+                                                        }
+
+                                                        Tile {
+                                                            id: darkTile
+                                                            width: (controls.width - 24) / 4
+                                                            order: 9
+                                                            compact: true
+                                                            icon: "\uf042"
+                                                            title: "Dark mode"
+                                                            active: shell.riceMode !== "light"
+                                                            toggles: true
+                                                            hasView: false
+                                                            onToggled: {
+                                                                shell.waveFrom(darkTile, { x: width / 2, y: height / 2 })
+                                                                shell.setRiceMode(shell.riceMode === "light" ? "dark" : "light")
                                                             }
                                                         }
                                                     }
 
-                                                    Rectangle {
-                                                        width: (parent.width - 8) / 2
-                                                        height: 56
-                                                        radius: 14
-                                                        color: shell.btOn ? (btTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (btTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
-                                                        border.width: 1
-                                                        border.color: shell.btOn ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+                                                    Row {
+                                                        spacing: 8
 
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
-                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
-
-                                                        Text {
-                                                            id: btIcon
-                                                            x: 12
-                                                            width: 22
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\uf293"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 17
-                                                            color: shell.btOn ? Colors.accent : Colors.muted
+                                                        Tile {
+                                                            width: (controls.width - 8) / 2
+                                                            order: 10
+                                                            icon: "\ue22b"
+                                                            title: "Wallpaper"
+                                                            subtitle: shell.walCycleEnabled && shell.walCycleMins > 0 ? "Changes by itself" : "Stays the same"
+                                                            onOpened: shell.openSettings("appearance")
                                                         }
 
-                                                        Column {
-                                                            anchors.left: btIcon.right
-                                                            anchors.leftMargin: 10
-                                                            anchors.right: parent.right
-                                                            anchors.rightMargin: 12
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 2
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: "Bluetooth"
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.DemiBold
-                                                                color: shell.btOn ? Colors.fg : Colors.muted
-                                                            }
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: {
-                                                                    if (!shell.btOn)
-                                                                        return "Off"
-                                                                    const conns = shell.btDevices.filter(d => d.connected)
-                                                                    if (conns.length === 1)
-                                                                        return conns[0].name
-                                                                    if (conns.length > 1)
-                                                                        return conns.length + " connected"
-                                                                    return "On"
-                                                                }
-                                                                font.pixelSize: 10
-                                                                color: Colors.muted
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            id: btTileHover
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                                            onClicked: (ev) => {
-                                                                if (ev.button === Qt.RightButton)
-                                                                    island.connView = "bt"
-                                                                else
-                                                                    shell.toggleBtPower()
-                                                            }
-                                                        }
-                                                    }
-                                                }
-
-
-                                                Row {
-                                                    width: parent.width
-                                                    spacing: 8
-                                                    visible: island.connView === ""
-
-                                                    Rectangle {
-                                                        width: (parent.width - 8) / 2
-                                                        height: 56
-                                                        radius: 14
-                                                        color: shell.nightLight ? (nlTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (nlTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
-                                                        border.width: 1
-                                                        border.color: shell.nightLight ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
-
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
-                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
-
-                                                        Text {
-                                                            id: nlIcon
-                                                            x: 12
-                                                            width: 22
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\uf186"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 17
-                                                            color: shell.nightLight ? Colors.accent : Colors.muted
-                                                        }
-
-                                                        Column {
-                                                            anchors.left: nlIcon.right
-                                                            anchors.leftMargin: 10
-                                                            anchors.right: parent.right
-                                                            anchors.rightMargin: 12
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 2
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: "Night Light"
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.DemiBold
-                                                                color: shell.nightLight ? Colors.fg : Colors.muted
-                                                            }
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: shell.nightLight ? (shell.nightMode === "auto" ? "Auto" : "On") + " \u00b7 " + shell.nightTemp + "K" : "Off"
-                                                                font.pixelSize: 10
-                                                                color: Colors.muted
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            id: nlTileHover
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                                            onClicked: (ev) => {
-                                                                if (ev.button === Qt.RightButton)
-                                                                    island.connView = "nightlight"
-                                                                else
-                                                                    nightLightToggle.running = true
-                                                            }
+                                                        Tile {
+                                                            width: (controls.width - 8) / 2
+                                                            order: 11
+                                                            icon: "\uf013"
+                                                            title: "Settings"
+                                                            subtitle: "Everything else"
+                                                            onOpened: shell.openSettings("")
                                                         }
                                                     }
 
-                                                    Rectangle {
-                                                        width: (parent.width - 8) / 2
-                                                        height: 56
-                                                        radius: 14
-                                                        color: shell.dnd ? (dndTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (dndTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
-                                                        border.width: 1
-                                                        border.color: shell.dnd ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
-
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
-                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
-
-                                                        Text {
-                                                            id: dndIcon
-                                                            x: 12
-                                                            width: 22
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\uf1f6"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 17
-                                                            color: shell.dnd ? Colors.accent : Colors.muted
-                                                        }
-
-                                                        Column {
-                                                            anchors.left: dndIcon.right
-                                                            anchors.leftMargin: 10
-                                                            anchors.right: parent.right
-                                                            anchors.rightMargin: 12
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 2
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: "Do Not Disturb"
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.DemiBold
-                                                                color: shell.dnd ? Colors.fg : Colors.muted
-                                                            }
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: shell.dnd ? "On" : "Off"
-                                                                font.pixelSize: 10
-                                                                color: Colors.muted
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            id: dndTileHover
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            onClicked: shell.setDnd(!shell.dnd)
-                                                        }
-                                                    }
-                                                }
-                                                Row {
-                                                    width: parent.width
-                                                    spacing: 8
-                                                    visible: island.connView === ""
-
-                                                    Rectangle {
-                                                        width: (parent.width - 8) / 2
-                                                        height: 56
-                                                        radius: 14
-                                                        color: shell.caffeine ? (caffTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (caffTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
-                                                        border.width: 1
-                                                        border.color: shell.caffeine ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
-
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
-                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
-
-                                                        Text {
-                                                            id: caffeineIcon
-                                                            x: 12
-                                                            width: 22
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\uf0f4"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 17
-                                                            color: shell.caffeine ? Colors.accent : Colors.muted
-                                                        }
-
-                                                        Column {
-                                                            anchors.left: caffeineIcon.right
-                                                            anchors.leftMargin: 10
-                                                            anchors.right: parent.right
-                                                            anchors.rightMargin: 12
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 2
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: "Caffeine"
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.DemiBold
-                                                                color: shell.caffeine ? Colors.fg : Colors.muted
-                                                            }
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: shell.caffeine ? "On" : "Off"
-                                                                font.pixelSize: 10
-                                                                color: Colors.muted
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            id: caffTileHover
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            onClicked: caffeineToggle.running = true
-                                                        }
+                                                    Drives {
+                                                        width: controls.width
+                                                        onOpened: island.closeOverlays()
                                                     }
 
-                                                    Rectangle {
-                                                        width: (parent.width - 8) / 2
-                                                        height: 56
-                                                        radius: 14
-                                                        color: shell.recording ? (recTileHover.containsMouse ? Colors.alpha(Colors.accent2, "38") : Colors.alpha(Colors.accent2, "28")) : (recTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
-                                                        border.width: 1
-                                                        border.color: shell.recording ? Colors.alpha(Colors.accent2, "4d") : Colors.alpha(Colors.fg, "12")
-
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
-                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
-
-                                                        Text {
-                                                            id: recIcon
-                                                            x: 12
-                                                            width: 22
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\uf03d"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 17
-                                                            color: shell.recording ? Colors.accent2 : Colors.muted
-                                                        }
-
-                                                        Column {
-                                                            anchors.left: recIcon.right
-                                                            anchors.leftMargin: 10
-                                                            anchors.right: parent.right
-                                                            anchors.rightMargin: 12
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 2
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: "Screen Recording"
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.DemiBold
-                                                                color: shell.recording ? Colors.fg : Colors.muted
-                                                            }
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: shell.recording ? "Recording \u00b7 " + shell.fmtDuration(shell.recordSecs) : "Idle"
-                                                                font.pixelSize: 10
-                                                                color: shell.recording ? Colors.accent2 : Colors.muted
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            id: recTileHover
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            onClicked: island.connView = "recording"
-                                                        }
-                                                    }
-                                                }
-                                                Row {
-                                                    width: parent.width
-                                                    spacing: 8
-                                                    visible: island.connView === ""
-
-                                                    Rectangle {
-                                                        width: (parent.width - 8) / 2
-                                                        height: 56
-                                                        radius: 14
-                                                        color: shell.timerRemaining > 0 ? (timerTileHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "28")) : (timerTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
-                                                        border.width: 1
-                                                        border.color: shell.timerRemaining > 0 ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
-
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
-                                                        Behavior on border.color { ColorAnimation { duration: 120 } }
-
-                                                        Text {
-                                                            id: timerTileIcon
-                                                            x: 12
-                                                            width: 22
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\uf252"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 17
-                                                            color: shell.timerRemaining > 0 ? Colors.accent : Colors.muted
-                                                        }
-
-                                                        Column {
-                                                            anchors.left: timerTileIcon.right
-                                                            anchors.leftMargin: 10
-                                                            anchors.right: parent.right
-                                                            anchors.rightMargin: 12
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 2
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: "Timer"
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.DemiBold
-                                                                color: shell.timerRemaining > 0 ? Colors.fg : Colors.muted
-                                                            }
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: shell.timerRemaining > 0 ? (shell.fmtDuration(shell.timerRemaining) + (shell.timerRunning ? "" : " · Paused")) : "Idle"
-                                                                font.pixelSize: 10
-                                                                color: shell.timerRemaining > 0 ? Colors.accent : Colors.muted
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            id: timerTileHover
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            onClicked: island.connView = "timer"
-                                                        }
-                                                    }
-
-                                                    Rectangle {
-                                                        width: (parent.width - 8) / 2
-                                                        height: 56
-                                                        radius: 14
-                                                        color: capTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
-                                                        border.width: 1
-                                                        border.color: Colors.alpha(Colors.fg, "12")
-
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
-
-                                                        Text {
-                                                            id: capTileIcon
-                                                            x: 12
-                                                            width: 22
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\uf030"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 17
-                                                            color: capTileHover.containsMouse ? Colors.accent : Colors.muted
-                                                        }
-
-                                                        Column {
-                                                            anchors.left: capTileIcon.right
-                                                            anchors.leftMargin: 10
-                                                            anchors.right: parent.right
-                                                            anchors.rightMargin: 12
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 2
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: "Capture"
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.DemiBold
-                                                                color: Colors.fg
-                                                            }
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: "Shot · Picker"
-                                                                font.pixelSize: 10
-                                                                color: Colors.muted
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            id: capTileHover
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            onClicked: island.connView = "capture"
-                                                        }
+                                                    // only turns up when something needs doing
+                                                    Tile {
+                                                        visible: health.trouble
+                                                        width: controls.width
+                                                        order: 12
+                                                        icon: "\uf071"
+                                                        title: health.verdict
+                                                        subtitle: "See what is using it"
+                                                        active: true
+                                                        alert: true
+                                                        onOpened: shell.openSettings("computer")
                                                     }
                                                 }
 
-                                                Row {
-                                                    width: parent.width
-                                                    spacing: 8
-                                                    visible: island.connView === ""
-
-                                                    Rectangle {
-                                                        width: (parent.width - 8) / 2
-                                                        height: 56
-                                                        radius: 14
-                                                        color: appTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
-                                                        border.width: 1
-                                                        border.color: Colors.alpha(Colors.fg, "12")
-
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
-
-                                                        Text {
-                                                            id: appTileIcon
-                                                            x: 12
-                                                            width: 22
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\ue22b"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 17
-                                                            color: appTileHover.containsMouse ? Colors.accent : Colors.muted
-                                                        }
-
-                                                        Column {
-                                                            anchors.left: appTileIcon.right
-                                                            anchors.leftMargin: 10
-                                                            anchors.right: parent.right
-                                                            anchors.rightMargin: 12
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 2
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: "Appearance"
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.DemiBold
-                                                                color: Colors.fg
-                                                            }
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: (shell.riceChoice === "auto" ? "Auto" : (shell.riceMode === "light" ? "Light" : "Dark")) + " \u00b7 " + (shell.walCycleEnabled && shell.walCycleMins > 0 ? (shell.walCycleMins >= 60 ? (Math.round(shell.walCycleMins / 60) + "h") : (shell.walCycleMins + "m")) : "Static")
-                                                                font.pixelSize: 10
-                                                                color: Colors.muted
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            id: appTileHover
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            onClicked: {
-                                                                walCycleStatusProc.running = true
-                                                                if (shell.wallpapers.length === 0)
-                                                                    wallpapersProc.running = true
-                                                                island.connView = "appearance"
-                                                            }
-                                                        }
-                                                    }
-
-                                                    Rectangle {
-                                                        width: (parent.width - 8) / 2
-                                                        height: 56
-                                                        radius: 14
-                                                        color: noteTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
-                                                        border.width: 1
-                                                        border.color: Colors.alpha(Colors.fg, "12")
-
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
-
-                                                        Text {
-                                                            id: noteTileIcon
-                                                            x: 12
-                                                            width: 22
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\uf249"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 17
-                                                            color: noteTileHover.containsMouse ? Colors.accent : Colors.muted
-                                                        }
-
-                                                        Column {
-                                                            anchors.left: noteTileIcon.right
-                                                            anchors.leftMargin: 10
-                                                            anchors.right: parent.right
-                                                            anchors.rightMargin: 12
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            spacing: 2
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: "Scratchpad"
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.DemiBold
-                                                                color: Colors.fg
-                                                            }
-
-                                                            Text {
-                                                                width: parent.width
-                                                                elide: Text.ElideRight
-                                                                text: shell.scratchNote.trim().length > 0 ? shell.scratchNote.trim().split("\n")[0] : "Quick note"
-                                                                font.pixelSize: 10
-                                                                color: Colors.muted
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            id: noteTileHover
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            onClicked: island.connView = "notes"
-                                                        }
-                                                    }
-                                                }
-
-                                                Rectangle {
-                                                    visible: island.connView === ""
-                                                    width: parent.width
-                                                    height: 40
-                                                    radius: 12
-                                                    color: dispTileHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08")
-                                                    border.width: 1
-                                                    border.color: Colors.alpha(Colors.fg, "12")
-
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
-
-                                                    Text {
-                                                        id: dispTileIcon
-                                                        x: 12
-                                                        width: 22
-                                                        horizontalAlignment: Text.AlignHCenter
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: "\uf108"
-                                                        font.family: "Maple Mono NF"
-                                                        font.pixelSize: 14
-                                                        color: dispTileHover.containsMouse ? Colors.accent : Colors.muted
-                                                    }
-
-                                                    Text {
-                                                        anchors.left: dispTileIcon.right
-                                                        anchors.leftMargin: 10
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: "Displays"
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.DemiBold
-                                                        color: Colors.fg
-                                                    }
-
-                                                    Text {
-                                                        anchors.right: parent.right
-                                                        anchors.rightMargin: 12
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: Quickshell.screens.length + (Quickshell.screens.length === 1 ? " monitor  \uf054" : " monitors  \uf054")
-                                                        font.family: "Maple Mono NF"
-                                                        font.pixelSize: 10
-                                                        color: Colors.muted
-                                                    }
-
-                                                    MouseArea {
-                                                        id: dispTileHover
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: {
-                                                            displaysProc.running = false
-                                                            displaysProc.running = true
-                                                            island.connView = "displays"
-                                                        }
-                                                    }
-                                                }
-
-                                                /* Night light subview */
                                                 Rectangle {
                                                     visible: island.connView === "nightlight"
                                                     width: parent.width
                                                     height: 32
-                                                    radius: 9
-                                                    color: nlBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+                                                    radius: Colors.controlRadius
+                                                    color: nlBackHover.containsMouse ? Colors.card : "transparent"
 
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
+                                                    Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                     Text {
                                                         id: nlBack
@@ -5955,7 +5488,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf060"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
+                                                        font.pixelSize: 14
                                                         color: nlBackHover.containsMouse ? Colors.accent : Colors.muted
                                                     }
 
@@ -5964,8 +5497,8 @@ ShellRoot {
                                                         anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Night Light"
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.DemiBold
+                                                        font.pixelSize: 14
+                                                        font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
 
@@ -5995,19 +5528,19 @@ ShellRoot {
                                                             readonly property bool selected: shell.nightMode === modelData.id
                                                             width: (settingsTab.width - 12) / 3
                                                             height: 28
-                                                            radius: 8
-                                                            color: selected ? Colors.alpha(Colors.accent, "2e") : (nlModeHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
+                                                            radius: Colors.controlRadius
+                                                            color: selected ? Colors.selected : (nlModeHover.containsMouse ? Colors.cardHover : Colors.card)
                                                             border.width: 1
-                                                            border.color: selected ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "12")
+                                                            border.color: Colors.hairline
 
-                                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                                            Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                             Text {
                                                                 anchors.centerIn: parent
                                                                 text: modelData.label
-                                                                font.pixelSize: 10
-                                                                font.weight: selected ? Font.DemiBold : Font.Normal
-                                                                color: selected ? Colors.accent : Colors.muted
+                                                                font.pixelSize: 12
+                                                                font.weight: selected ? Font.Bold : Font.Normal
+                                                                color: selected ? Colors.accentText : Colors.muted
                                                             }
 
                                                             MouseArea {
@@ -6032,7 +5565,7 @@ ShellRoot {
                                                         text: "\uf2c9"
                                                         color: shell.nightLight ? Colors.accent : Colors.muted
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 13
+                                                        font.pixelSize: 15
                                                         width: 18
                                                         horizontalAlignment: Text.AlignHCenter
                                                         anchors.left: parent.left
@@ -6043,7 +5576,7 @@ ShellRoot {
                                                         id: nlTempLabel
                                                         text: shell.nightTemp + "K"
                                                         color: Colors.fg
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                         width: 42
                                                         horizontalAlignment: Text.AlignRight
                                                         anchors.right: parent.right
@@ -6063,328 +5596,15 @@ ShellRoot {
                                                     }
                                                 }
 
-                                                /* Appearance subview */
-                                                Rectangle {
-                                                    visible: island.connView === "appearance"
-                                                    width: parent.width
-                                                    height: 32
-                                                    radius: 9
-                                                    color: appearBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
-
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
-
-                                                    Text {
-                                                        id: appearBack
-                                                        anchors.left: parent.left
-                                                        anchors.leftMargin: 8
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: "\uf060"
-                                                        font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
-                                                        color: appearBackHover.containsMouse ? Colors.accent : Colors.muted
-                                                    }
-
-                                                    Text {
-                                                        anchors.left: appearBack.right
-                                                        anchors.leftMargin: 10
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: "Appearance"
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.DemiBold
-                                                        color: Colors.fg
-                                                    }
-
-                                                    MouseArea {
-                                                        id: appearBackHover
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: island.connView = ""
-                                                    }
-                                                }
-
-                                                Row {
-                                                    visible: island.connView === "appearance"
-                                                    width: parent.width
-                                                    spacing: 8
-
-                                                    Repeater {
-                                                        model: [
-                                                            { id: "dark", label: "Dark", icon: "\uf186" },
-                                                            { id: "light", label: "Light", icon: "\uf185" },
-                                                            { id: "auto", label: "Auto", icon: "\uf042" }
-                                                        ]
-
-                                                        delegate: Rectangle {
-                                                            required property var modelData
-                                                            readonly property bool active: shell.riceChoice === modelData.id
-                                                            width: (settingsTab.width - 16) / 3
-                                                            height: 34
-                                                            radius: 10
-                                                            color: active ? Colors.alpha(Colors.accent, "2c") : (modeBtnHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
-                                                            border.width: 1
-                                                            border.color: active ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "12")
-
-                                                            Behavior on color { ColorAnimation { duration: 120 } }
-
-                                                            Row {
-                                                                anchors.centerIn: parent
-                                                                spacing: 7
-
-                                                                Text {
-                                                                    anchors.verticalCenter: parent.verticalCenter
-                                                                    text: modelData.icon
-                                                                    font.family: "Maple Mono NF"
-                                                                    font.pixelSize: 12
-                                                                    color: active ? Colors.accent : Colors.muted
-                                                                }
-
-                                                                Text {
-                                                                    anchors.verticalCenter: parent.verticalCenter
-                                                                    text: modelData.label
-                                                                    font.pixelSize: 11
-                                                                    font.weight: Font.DemiBold
-                                                                    color: active ? Colors.fg : Colors.muted
-                                                                }
-                                                            }
-
-                                                            MouseArea {
-                                                                id: modeBtnHover
-                                                                anchors.fill: parent
-                                                                hoverEnabled: true
-                                                                cursorShape: Qt.PointingHandCursor
-                                                                onClicked: shell.setRiceMode(modelData.id)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-
-                                                Item {
-                                                    visible: island.connView === "appearance"
-                                                    width: parent.width
-                                                    height: 20
-
-                                                    Text {
-                                                        anchors.left: parent.left
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: "WALLPAPER CLOCK"
-                                                        color: Colors.muted
-                                                        font.pixelSize: 9
-                                                        font.weight: Font.DemiBold
-                                                        font.letterSpacing: 1.2
-                                                    }
-
-                                                    Rectangle {
-                                                        anchors.right: parent.right
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        width: shufLbl.implicitWidth + 14
-                                                        height: 20
-                                                        radius: 8
-                                                        color: shufHover.containsMouse ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0a")
-                                                        border.width: 1
-                                                        border.color: shufHover.containsMouse ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "14")
-
-                                                        Text {
-                                                            id: shufLbl
-                                                            anchors.centerIn: parent
-                                                            text: "\uf074  Shuffle"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 9
-                                                            color: shufHover.containsMouse ? Colors.accent : Colors.fg
-                                                        }
-
-                                                        MouseArea {
-                                                            id: shufHover
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            onClicked: Quickshell.execDetached(["vitrina-walcycle", "next"])
-                                                        }
-                                                    }
-                                                }
-
-                                                Row {
-                                                    visible: island.connView === "appearance"
-                                                    width: parent.width
-                                                    spacing: 6
-
-                                                    Repeater {
-                                                        model: [
-                                                            { label: "Off", mins: 0 },
-                                                            { label: "5m", mins: 5 },
-                                                            { label: "15m", mins: 15 },
-                                                            { label: "30m", mins: 30 },
-                                                            { label: "1h", mins: 60 },
-                                                            { label: "2h", mins: 120 }
-                                                        ]
-
-                                                        delegate: Rectangle {
-                                                            required property var modelData
-                                                            readonly property bool selected: (modelData.mins === 0 && (!shell.walCycleEnabled || shell.walCycleMins === 0)) || (shell.walCycleEnabled && shell.walCycleMins === modelData.mins)
-                                                            width: (settingsTab.width - 30) / 6
-                                                            height: 28
-                                                            radius: 8
-                                                            color: selected ? Colors.alpha(Colors.accent, "2e") : (cycHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
-                                                            border.width: 1
-                                                            border.color: selected ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "12")
-
-                                                            Behavior on color { ColorAnimation { duration: 120 } }
-
-                                                            Text {
-                                                                anchors.centerIn: parent
-                                                                text: modelData.label
-                                                                font.pixelSize: 10
-                                                                font.weight: selected ? Font.DemiBold : Font.Normal
-                                                                color: selected ? Colors.accent : Colors.muted
-                                                            }
-
-                                                            MouseArea {
-                                                                id: cycHover
-                                                                anchors.fill: parent
-                                                                hoverEnabled: true
-                                                                cursorShape: Qt.PointingHandCursor
-                                                                onClicked: shell.setWalCycle(modelData.mins)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-
-                                                Text {
-                                                    visible: island.connView === "appearance"
-                                                    text: "WALLPAPERS"
-                                                    color: Colors.muted
-                                                    font.pixelSize: 9
-                                                    font.weight: Font.DemiBold
-                                                    font.letterSpacing: 1.2
-                                                }
-
-                                                Item {
-                                                    id: wallViewport
-                                                    visible: island.connView === "appearance"
-                                                    width: parent.width
-                                                    height: 186
-                                                    readonly property bool scrollable: wallFlick.contentHeight > wallFlick.height
-                                                    readonly property real maxScrollY: Math.max(0, wallFlick.contentHeight - wallFlick.height)
-
-                                                    Flickable {
-                                                        id: wallFlick
-                                                        anchors.fill: parent
-                                                        contentHeight: wallGrid.implicitHeight
-                                                        contentWidth: width
-                                                        clip: true
-                                                        boundsBehavior: Flickable.StopAtBounds
-                                                        interactive: wallViewport.scrollable
-
-                                                        WheelHandler {
-                                                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                                                            onWheel: (event) => {
-                                                                if (!wallViewport.scrollable)
-                                                                    return
-                                                                const d = event.pixelDelta.y !== 0 ? event.pixelDelta.y * 1.6 : (event.angleDelta.y / 120) * 100
-                                                                wallFlick.contentY = Math.max(0, Math.min(wallViewport.maxScrollY, wallFlick.contentY - d))
-                                                                event.accepted = true
-                                                            }
-                                                        }
-
-                                                        Grid {
-                                                            id: wallGrid
-                                                            width: wallFlick.width - (wallViewport.scrollable ? 10 : 0)
-                                                            columns: 3
-                                                            spacing: 6
-
-                                                            Repeater {
-                                                                model: island.connView === "appearance" ? shell.wallpapers : []
-
-                                                                delegate: ClippingRectangle {
-                                                                    required property string modelData
-                                                                    width: (wallGrid.width - 12) / 3
-                                                                    height: 62
-                                                                    radius: 9
-                                                                    color: Colors.alpha(Colors.fg, "0a")
-
-                                                                    Image {
-                                                                        anchors.fill: parent
-                                                                        source: "file://" + modelData
-                                                                        sourceSize: Qt.size(160, 100)
-                                                                        fillMode: Image.PreserveAspectCrop
-                                                                        asynchronous: true
-                                                                    }
-
-                                                                    Rectangle {
-                                                                        anchors.fill: parent
-                                                                        radius: 9
-                                                                        color: "transparent"
-                                                                        border.width: wallThumbHover.containsMouse ? 2 : 1
-                                                                        border.color: wallThumbHover.containsMouse ? Colors.accent : Colors.alpha(Colors.fg, "18")
-                                                                    }
-
-                                                                    MouseArea {
-                                                                        id: wallThumbHover
-                                                                        anchors.fill: parent
-                                                                        hoverEnabled: true
-                                                                        cursorShape: Qt.PointingHandCursor
-                                                                        onClicked: shell.applyWallpaper(modelData)
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-
-                                                    Rectangle {
-                                                        id: wallScrollTrack
-                                                        visible: wallViewport.scrollable
-                                                        anchors.top: parent.top
-                                                        anchors.bottom: parent.bottom
-                                                        anchors.right: parent.right
-                                                        width: 4
-                                                        radius: 2
-                                                        color: Colors.alpha(Colors.fg, "0e")
-
-                                                        readonly property real thumbH: Math.max(24, (wallFlick.height / Math.max(1, wallFlick.contentHeight)) * height)
-                                                        readonly property real scrollRatio: wallViewport.maxScrollY > 0 ? Math.max(0, Math.min(1, wallFlick.contentY / wallViewport.maxScrollY)) : 0
-
-                                                        Rectangle {
-                                                            width: parent.width
-                                                            height: wallScrollTrack.thumbH
-                                                            y: wallScrollTrack.scrollRatio * (wallScrollTrack.height - height)
-                                                            radius: 2
-                                                            color: (wallScrollMouse.containsMouse || wallScrollMouse.pressed) ? Colors.alpha(Colors.accent, "aa") : Colors.alpha(Colors.fg, "3d")
-
-                                                            Behavior on color { ColorAnimation { duration: 120 } }
-                                                        }
-
-                                                        MouseArea {
-                                                            id: wallScrollMouse
-                                                            anchors.fill: parent
-                                                            anchors.leftMargin: -4
-                                                            anchors.rightMargin: -2
-                                                            hoverEnabled: true
-                                                            cursorShape: Qt.PointingHandCursor
-
-                                                            function jumpTo(my) {
-                                                                const range = Math.max(1, wallScrollTrack.height - wallScrollTrack.thumbH)
-                                                                const ratio = Math.max(0, Math.min(1, (my - wallScrollTrack.thumbH / 2) / range))
-                                                                wallFlick.contentY = ratio * wallViewport.maxScrollY
-                                                            }
-
-                                                            onPressed: (mouse) => jumpTo(mouse.y)
-                                                            onPositionChanged: (mouse) => {
-                                                                if (pressed)
-                                                                    jumpTo(mouse.y)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-
                                                 /* Scratchpad subview */
                                                 Rectangle {
                                                     visible: island.connView === "notes"
                                                     width: parent.width
                                                     height: 32
-                                                    radius: 9
-                                                    color: notesBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+                                                    radius: Colors.controlRadius
+                                                    color: notesBackHover.containsMouse ? Colors.card : "transparent"
 
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
+                                                    Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                     MouseArea {
                                                         id: notesBackHover
@@ -6401,7 +5621,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf060"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
+                                                        font.pixelSize: 14
                                                         color: notesBackHover.containsMouse ? Colors.accent : Colors.muted
                                                     }
 
@@ -6409,9 +5629,9 @@ ShellRoot {
                                                         anchors.left: notesBack.right
                                                         anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
-                                                        text: "Scratchpad"
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.DemiBold
+                                                        text: "Notes"
+                                                        font.pixelSize: 14
+                                                        font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
 
@@ -6423,15 +5643,15 @@ ShellRoot {
                                                         z: 1
                                                         width: noteClrLbl.implicitWidth + 14
                                                         height: 20
-                                                        radius: 8
-                                                        color: noteClrHover.containsMouse ? Colors.alpha(Colors.accent2, "2e") : Colors.alpha(Colors.fg, "0a")
+                                                        radius: Colors.controlRadius
+                                                        color: noteClrHover.containsMouse ? Colors.alpha(Colors.danger, "2e") : Colors.card
 
                                                         Text {
                                                             id: noteClrLbl
                                                             anchors.centerIn: parent
                                                             text: "Clear"
-                                                            font.pixelSize: 10
-                                                            color: noteClrHover.containsMouse ? Colors.accent2 : Colors.muted
+                                                            font.pixelSize: 12
+                                                            color: noteClrHover.containsMouse ? Colors.danger : Colors.muted
                                                         }
 
                                                         MouseArea {
@@ -6451,10 +5671,10 @@ ShellRoot {
                                                     visible: island.connView === "notes"
                                                     width: parent.width
                                                     height: 220
-                                                    radius: 12
-                                                    color: Colors.alpha(Colors.fg, "08")
+                                                    radius: Colors.cardRadius
+                                                    color: Colors.card
                                                     border.width: 1
-                                                    border.color: scratchEdit.activeFocus ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "14")
+                                                    border.color: Colors.hairline
 
                                                     Flickable {
                                                         id: scratchFlick
@@ -6469,7 +5689,7 @@ ShellRoot {
                                                             visible: scratchEdit.text.length === 0
                                                             text: "Jot something down\u2026"
                                                             color: Colors.muted
-                                                            font.pixelSize: 11
+                                                            font.pixelSize: 14
                                                         }
 
                                                         TextEdit {
@@ -6480,127 +5700,10 @@ ShellRoot {
                                                             color: Colors.fg
                                                             selectionColor: Colors.accent
                                                             selectedTextColor: Colors.bg
-                                                            font.pixelSize: 11
+                                                            font.pixelSize: 14
                                                             wrapMode: TextEdit.Wrap
                                                             selectByMouse: true
                                                             onTextChanged: shell.updateScratchNote(text)
-                                                        }
-                                                    }
-                                                }
-
-                                                /* Displays subview */
-                                                Rectangle {
-                                                    visible: island.connView === "displays"
-                                                    width: parent.width
-                                                    height: 32
-                                                    radius: 9
-                                                    color: dispBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
-
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
-
-                                                    Text {
-                                                        id: dispBack
-                                                        anchors.left: parent.left
-                                                        anchors.leftMargin: 8
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: "\uf060"
-                                                        font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
-                                                        color: dispBackHover.containsMouse ? Colors.accent : Colors.muted
-                                                    }
-
-                                                    Text {
-                                                        anchors.left: dispBack.right
-                                                        anchors.leftMargin: 10
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: "Displays"
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.DemiBold
-                                                        color: Colors.fg
-                                                    }
-
-                                                    MouseArea {
-                                                        id: dispBackHover
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: island.connView = ""
-                                                    }
-                                                }
-
-                                                Column {
-                                                    visible: island.connView === "displays"
-                                                    width: parent.width
-                                                    spacing: 8
-
-                                                    Repeater {
-                                                        model: shell.displaysList
-
-                                                        delegate: Rectangle {
-                                                            required property var modelData
-                                                            width: parent.width
-                                                            height: 54
-                                                            radius: 12
-                                                            color: Colors.alpha(Colors.fg, "08")
-                                                            border.width: 1
-                                                            border.color: modelData.isMain ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
-
-                                                            Column {
-                                                                anchors.left: parent.left
-                                                                anchors.leftMargin: 12
-                                                                anchors.right: parent.right
-                                                                anchors.rightMargin: 12
-                                                                anchors.verticalCenter: parent.verticalCenter
-                                                                spacing: 3
-
-                                                                Row {
-                                                                    width: parent.width
-                                                                    spacing: 8
-
-                                                                    Text {
-                                                                        anchors.verticalCenter: parent.verticalCenter
-                                                                        text: modelData.name
-                                                                        font.pixelSize: 11
-                                                                        font.weight: Font.DemiBold
-                                                                        color: modelData.isMain ? Colors.accent : Colors.fg
-                                                                    }
-
-                                                                    Rectangle {
-                                                                        visible: modelData.isMain
-                                                                        width: primLbl.implicitWidth + 10
-                                                                        height: 15
-                                                                        radius: 7.5
-                                                                        color: Colors.alpha(Colors.accent, "24")
-                                                                        anchors.verticalCenter: parent.verticalCenter
-
-                                                                        Text {
-                                                                            id: primLbl
-                                                                            anchors.centerIn: parent
-                                                                            text: "Primary"
-                                                                            font.pixelSize: 9
-                                                                            font.weight: Font.DemiBold
-                                                                            color: Colors.accent
-                                                                        }
-                                                                    }
-
-                                                                    Text {
-                                                                        anchors.verticalCenter: parent.verticalCenter
-                                                                        text: modelData.model
-                                                                        font.pixelSize: 10
-                                                                        color: Colors.muted
-                                                                        elide: Text.ElideRight
-                                                                    }
-                                                                }
-
-                                                                Text {
-                                                                    width: parent.width
-                                                                    text: modelData.res + (modelData.scale.length > 0 ? "  \u00b7  " + modelData.scale : "") + (modelData.transform.length > 0 ? "  \u00b7  " + modelData.transform + "\u00b0" : "")
-                                                                    font.family: "Maple Mono NF"
-                                                                    font.pixelSize: 10
-                                                                    color: Colors.muted
-                                                                    elide: Text.ElideRight
-                                                                }
-                                                            }
                                                         }
                                                     }
                                                 }
@@ -6613,11 +5716,10 @@ ShellRoot {
                                                     spacing: 6
 
                                                     Text {
-                                                        text: "DISPLAY"
-                                                        color: Colors.muted
-                                                        font.pixelSize: 10
-                                                        font.weight: Font.DemiBold
-                                                        font.letterSpacing: 1.2
+                                                        text: "Display"
+                                                        color: Colors.fg
+                                                        font.pixelSize: 14
+                                                        font.weight: Font.Bold
                                                     }
 
                                                     Item {
@@ -6629,7 +5731,7 @@ ShellRoot {
                                                             text: "\uf185"
                                                             color: Colors.accent
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 13
+                                                            font.pixelSize: 15
                                                             width: 18
                                                             horizontalAlignment: Text.AlignHCenter
                                                             anchors.left: parent.left
@@ -6640,7 +5742,7 @@ ShellRoot {
                                                             id: brightPct
                                                             text: Math.round(shell.brightVal * 100) + "%"
                                                             color: Colors.fg
-                                                            font.pixelSize: 11
+                                                            font.pixelSize: 14
                                                             width: 38
                                                             horizontalAlignment: Text.AlignRight
                                                             anchors.right: parent.right
@@ -6665,10 +5767,10 @@ ShellRoot {
                                                     visible: island.connView === "timer"
                                                     width: parent.width
                                                     height: 32
-                                                    radius: 9
-                                                    color: timerBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+                                                    radius: Colors.controlRadius
+                                                    color: timerBackHover.containsMouse ? Colors.card : "transparent"
 
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
+                                                    Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                     Text {
                                                         id: timerBack
@@ -6677,10 +5779,10 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf060"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
+                                                        font.pixelSize: 14
                                                         color: timerBackHover.containsMouse ? Colors.accent : Colors.muted
 
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on color { ColorAnimation { duration: Motion.quick } }
                                                     }
 
                                                     Text {
@@ -6688,8 +5790,8 @@ ShellRoot {
                                                         anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Timer"
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.DemiBold
+                                                        font.pixelSize: 14
+                                                        font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
 
@@ -6706,16 +5808,16 @@ ShellRoot {
                                                     visible: island.connView === "timer"
                                                     width: parent.width
                                                     height: 70
-                                                    radius: 12
-                                                    color: Colors.alpha(Colors.fg, "08")
+                                                    radius: Colors.cardRadius
+                                                    color: Colors.card
                                                     border.width: 1
-                                                    border.color: shell.timerRemaining > 0 ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+                                                    border.color: Colors.hairline
 
                                                     Text {
                                                         anchors.centerIn: parent
                                                         text: shell.timerRemaining > 0 ? shell.fmtDuration(shell.timerRemaining) : "00:00"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 24
+                                                        font.pixelSize: 22
                                                         font.weight: Font.Bold
                                                         color: shell.timerRemaining > 0 ? (shell.timerRunning ? Colors.accent : Colors.fg) : Colors.muted
                                                     }
@@ -6738,18 +5840,18 @@ ShellRoot {
                                                             required property var modelData
                                                             width: (parent.width - 24) / 4
                                                             height: 34
-                                                            radius: 10
-                                                            color: presetHover.containsMouse ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0a")
+                                                            radius: Colors.cardRadius
+                                                            color: presetHover.containsMouse ? Colors.cardHover : Colors.card
                                                             border.width: 1
-                                                            border.color: presetHover.containsMouse ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "14")
+                                                            border.color: Colors.hairline
 
-                                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                                            Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                             Text {
                                                                 anchors.centerIn: parent
                                                                 text: modelData.label
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.DemiBold
+                                                                font.pixelSize: 14
+                                                                font.weight: Font.Bold
                                                                 color: presetHover.containsMouse ? Colors.accent : Colors.fg
                                                             }
 
@@ -6772,17 +5874,17 @@ ShellRoot {
                                                     Rectangle {
                                                         width: (parent.width - 8) / 2
                                                         height: 36
-                                                        radius: 10
-                                                        color: Colors.alpha(Colors.accent, "28")
+                                                        radius: Colors.cardRadius
+                                                        color: Colors.selected
                                                         border.width: 1
-                                                        border.color: Colors.alpha(Colors.accent, "4d")
+                                                        border.color: Colors.hairline
 
                                                         Text {
                                                             anchors.centerIn: parent
                                                             text: shell.timerRunning ? "\uf04c  Pause" : "\uf04b  Resume"
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 11
-                                                            color: Colors.accent
+                                                            font.pixelSize: 14
+                                                            color: Colors.accentText
                                                         }
 
                                                         MouseArea {
@@ -6795,16 +5897,16 @@ ShellRoot {
                                                     Rectangle {
                                                         width: (parent.width - 8) / 2
                                                         height: 36
-                                                        radius: 10
-                                                        color: Colors.alpha(Colors.fg, "0a")
+                                                        radius: Colors.cardRadius
+                                                        color: Colors.card
                                                         border.width: 1
-                                                        border.color: Colors.alpha(Colors.fg, "18")
+                                                        border.color: Colors.hairline
 
                                                         Text {
                                                             anchors.centerIn: parent
                                                             text: "\uf00d  Cancel"
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 11
+                                                            font.pixelSize: 14
                                                             color: Colors.muted
                                                         }
 
@@ -6821,10 +5923,10 @@ ShellRoot {
                                                     visible: island.connView === "capture"
                                                     width: parent.width
                                                     height: 32
-                                                    radius: 9
-                                                    color: capBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+                                                    radius: Colors.controlRadius
+                                                    color: capBackHover.containsMouse ? Colors.card : "transparent"
 
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
+                                                    Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                     Text {
                                                         id: capBack
@@ -6833,19 +5935,19 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf060"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
+                                                        font.pixelSize: 14
                                                         color: capBackHover.containsMouse ? Colors.accent : Colors.muted
 
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on color { ColorAnimation { duration: Motion.quick } }
                                                     }
 
                                                     Text {
                                                         anchors.left: capBack.right
                                                         anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
-                                                        text: "Capture"
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.DemiBold
+                                                        text: "Screenshot"
+                                                        font.pixelSize: 14
+                                                        font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
 
@@ -6876,13 +5978,13 @@ ShellRoot {
                                                             required property var modelData
                                                             width: (settingsTab.width - 8) / 2
                                                             height: 54
-                                                            radius: 14
-                                                            color: capActHover.containsMouse ? Colors.alpha(Colors.accent, "28") : Colors.alpha(Colors.fg, "08")
+                                                            radius: Colors.cardRadius
+                                                            color: capActHover.containsMouse ? Colors.cardHover : Colors.card
                                                             border.width: 1
-                                                            border.color: capActHover.containsMouse ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+                                                            border.color: Colors.hairline
 
-                                                            Behavior on color { ColorAnimation { duration: 120 } }
-                                                            Behavior on border.color { ColorAnimation { duration: 120 } }
+                                                            Behavior on color { ColorAnimation { duration: Motion.quick } }
+                                                            Behavior on border.color { ColorAnimation { duration: Motion.quick } }
 
                                                             Text {
                                                                 id: capActIcon
@@ -6892,7 +5994,7 @@ ShellRoot {
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                 text: modelData.icon
                                                                 font.family: "Maple Mono NF"
-                                                                font.pixelSize: 16
+                                                                font.pixelSize: 18
                                                                 color: capActHover.containsMouse ? Colors.accent : Colors.muted
                                                             }
 
@@ -6908,8 +6010,8 @@ ShellRoot {
                                                                     width: parent.width
                                                                     elide: Text.ElideRight
                                                                     text: modelData.label
-                                                                    font.pixelSize: 11
-                                                                    font.weight: Font.DemiBold
+                                                                    font.pixelSize: 14
+                                                                    font.weight: Font.Bold
                                                                     color: Colors.fg
                                                                 }
 
@@ -6917,7 +6019,7 @@ ShellRoot {
                                                                     width: parent.width
                                                                     elide: Text.ElideRight
                                                                     text: modelData.sub
-                                                                    font.pixelSize: 10
+                                                                    font.pixelSize: 12
                                                                     color: Colors.muted
                                                                 }
                                                             }
@@ -6937,10 +6039,10 @@ ShellRoot {
                                                     visible: island.connView === "recording"
                                                     width: parent.width
                                                     height: 32
-                                                    radius: 9
-                                                    color: recBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+                                                    radius: Colors.controlRadius
+                                                    color: recBackHover.containsMouse ? Colors.card : "transparent"
 
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
+                                                    Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                     Text {
                                                         id: recBack
@@ -6949,10 +6051,10 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf060"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
+                                                        font.pixelSize: 14
                                                         color: recBackHover.containsMouse ? Colors.accent : Colors.muted
 
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on color { ColorAnimation { duration: Motion.quick } }
                                                     }
 
                                                     Text {
@@ -6960,8 +6062,8 @@ ShellRoot {
                                                         anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Screen Recording"
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.DemiBold
+                                                        font.pixelSize: 14
+                                                        font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
 
@@ -6977,10 +6079,10 @@ ShellRoot {
                                                     visible: island.connView === "recording"
                                                     width: parent.width
                                                     height: 72
-                                                    radius: 12
-                                                    color: Colors.alpha(Colors.fg, "0a")
+                                                    radius: Colors.cardRadius
+                                                    color: Colors.card
                                                     border.width: 1
-                                                    border.color: shell.recording ? Colors.alpha(Colors.accent2, "66") : Colors.alpha(Colors.fg, "14")
+                                                    border.color: Colors.hairline
 
                                                     Rectangle {
                                                         id: recDot
@@ -6989,7 +6091,7 @@ ShellRoot {
                                                         width: 10
                                                         height: 10
                                                         radius: 5
-                                                        color: shell.recording ? Colors.accent2 : Colors.alpha(Colors.muted, "55")
+                                                        color: shell.recording ? Colors.danger : Colors.alpha(Colors.muted, "55")
                                                     }
 
                                                     Column {
@@ -7000,15 +6102,15 @@ ShellRoot {
 
                                                         Text {
                                                             text: shell.recording ? "Recording" : "Idle"
-                                                            font.pixelSize: 12
-                                                            font.weight: Font.DemiBold
-                                                            color: shell.recording ? Colors.accent2 : Colors.muted
+                                                            font.pixelSize: 14
+                                                            font.weight: Font.Bold
+                                                            color: shell.recording ? Colors.danger : Colors.muted
                                                         }
 
                                                         Text {
                                                             text: shell.fmtDuration(shell.recordSecs)
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 16
+                                                            font.pixelSize: 18
                                                             color: shell.recording ? Colors.fg : Colors.muted
                                                         }
                                                     }
@@ -7021,7 +6123,7 @@ ShellRoot {
                                                         horizontalAlignment: Text.AlignRight
                                                         text: shell.recordFile.length > 0 ? shell.recordFile.split("/").pop() : "Saves to ~/Videos"
                                                         elide: Text.ElideMiddle
-                                                        font.pixelSize: 9
+                                                        font.pixelSize: 12
                                                         color: Colors.muted
                                                     }
                                                 }
@@ -7029,10 +6131,10 @@ ShellRoot {
                                                     visible: island.connView === "recording" && !shell.recording
                                                     width: parent.width
                                                     height: 36
-                                                    radius: 10
-                                                    color: shell.recordMic ? Colors.alpha(Colors.accent, "22") : Colors.alpha(Colors.fg, "08")
+                                                    radius: Colors.cardRadius
+                                                    color: shell.recordMic ? Colors.selected : Colors.card
                                                     border.width: 1
-                                                    border.color: shell.recordMic ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "12")
+                                                    border.color: Colors.hairline
 
                                                     Text {
                                                         id: recMicIcon
@@ -7040,8 +6142,8 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf130"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 13
-                                                        color: shell.recordMic ? Colors.accent : Colors.muted
+                                                        font.pixelSize: 15
+                                                        color: shell.recordMic ? Colors.accentText : Colors.muted
                                                     }
 
                                                     Text {
@@ -7049,8 +6151,8 @@ ShellRoot {
                                                         anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Microphone"
-                                                        font.pixelSize: 11
-                                                        color: shell.recordMic ? Colors.fg : Colors.muted
+                                                        font.pixelSize: 14
+                                                        color: shell.recordMic ? Colors.accentText : Colors.muted
                                                     }
 
                                                     Text {
@@ -7058,8 +6160,8 @@ ShellRoot {
                                                         anchors.rightMargin: 12
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: shell.recordMic ? "On" : "Off"
-                                                        font.pixelSize: 10
-                                                        color: shell.recordMic ? Colors.accent : Colors.muted
+                                                        font.pixelSize: 12
+                                                        color: shell.recordMic ? Colors.accentText : Colors.muted
                                                     }
 
                                                     MouseArea {
@@ -7071,17 +6173,17 @@ ShellRoot {
                                                     visible: island.connView === "recording"
                                                     width: parent.width
                                                     height: 40
-                                                    radius: 12
-                                                    color: shell.recording ? Colors.alpha(Colors.accent2, "33") : Colors.alpha(Colors.accent, "33")
+                                                    radius: Colors.cardRadius
+                                                    color: shell.recording ? Colors.danger : Colors.selected
                                                     border.width: 1
-                                                    border.color: shell.recording ? Colors.alpha(Colors.accent2, "66") : Colors.alpha(Colors.accent, "66")
+                                                    border.color: Colors.hairline
 
                                                     Text {
                                                         anchors.centerIn: parent
                                                         text: shell.recording ? "\uf04d  Stop recording" : "\uf111  Start recording"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
-                                                        color: shell.recording ? Colors.accent2 : Colors.accent
+                                                        font.pixelSize: 14
+                                                        color: shell.recording ? Colors.dangerText : Colors.accentText
                                                     }
 
                                                     MouseArea {
@@ -7093,10 +6195,10 @@ ShellRoot {
                                                     visible: island.connView === "wifi"
                                                     width: parent.width
                                                     height: 32
-                                                    radius: 9
-                                                    color: wifiBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+                                                    radius: Colors.controlRadius
+                                                    color: wifiBackHover.containsMouse ? Colors.card : "transparent"
 
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
+                                                    Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                     MouseArea {
                                                         id: wifiBackHover
@@ -7116,10 +6218,10 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf060"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
+                                                        font.pixelSize: 14
                                                         color: wifiBackHover.containsMouse ? Colors.accent : Colors.muted
 
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on color { ColorAnimation { duration: Motion.quick } }
                                                     }
 
                                                     Text {
@@ -7127,8 +6229,8 @@ ShellRoot {
                                                         anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Wi-Fi"
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.DemiBold
+                                                        font.pixelSize: 14
+                                                        font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
 
@@ -7139,18 +6241,18 @@ ShellRoot {
                                                         z: 1
                                                         width: wifiToggleLbl.implicitWidth + 16
                                                         height: 22
-                                                        radius: 11
-                                                        color: shell.wifiOn ? Colors.alpha(Colors.accent, "28") : Colors.alpha(Colors.fg, "0c")
+                                                        radius: Colors.cardRadius
+                                                        color: shell.wifiOn ? Colors.selected : Colors.card
                                                         border.width: 1
-                                                        border.color: shell.wifiOn ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "18")
+                                                        border.color: Colors.hairline
 
                                                         Text {
                                                             id: wifiToggleLbl
                                                             anchors.centerIn: parent
                                                             text: shell.wifiOn ? "On" : "Off"
-                                                            font.pixelSize: 10
-                                                            font.weight: Font.DemiBold
-                                                            color: shell.wifiOn ? Colors.accent : Colors.muted
+                                                            font.pixelSize: 12
+                                                            font.weight: Font.Bold
+                                                            color: shell.wifiOn ? Colors.accentText : Colors.muted
                                                         }
 
                                                         MouseArea {
@@ -7163,11 +6265,10 @@ ShellRoot {
 
                                             Text {
                                                 visible: island.connView === "wifi" && shell.wifiOn && shell.wifiNets.length > 0
-                                                text: "WIFI NETWORKS"
-                                                color: Colors.muted
-                                                font.pixelSize: 9
-                                                font.weight: Font.DemiBold
-                                                font.letterSpacing: 1.2
+                                                text: "Wi-Fi networks"
+                                                color: Colors.fg
+                                                font.pixelSize: 14
+                                                font.weight: Font.Bold
                                             }
 
                                                 Column {
@@ -7182,8 +6283,8 @@ ShellRoot {
                                                             required property var modelData
                                                             width: parent.width
                                                             height: 24
-                                                            radius: 7
-                                                            color: wHover.containsMouse ? Colors.alpha(Colors.fg, "12") : "transparent"
+                                                            radius: Colors.controlRadius
+                                                            color: wHover.containsMouse ? Colors.cardHover : "transparent"
 
                                                             Text {
                                                                 id: wSig
@@ -7192,7 +6293,7 @@ ShellRoot {
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                 text: modelData.signal
                                                                 font.family: "Maple Mono NF"
-                                                                font.pixelSize: 9
+                                                                font.pixelSize: 12
                                                                 color: modelData.connected ? Colors.accent : Colors.muted
                                                             }
 
@@ -7203,7 +6304,7 @@ ShellRoot {
                                                                 anchors.rightMargin: 6
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                 text: modelData.ssid
-                                                                font.pixelSize: 10
+                                                                font.pixelSize: 12
                                                                 color: modelData.connected ? Colors.fg : Colors.muted
                                                                 elide: Text.ElideRight
                                                             }
@@ -7215,7 +6316,7 @@ ShellRoot {
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                 text: modelData.secured ? "\uf023" : ""
                                                                 font.family: "Maple Mono NF"
-                                                                font.pixelSize: 9
+                                                                font.pixelSize: 12
                                                                 color: Colors.muted
                                                             }
 
@@ -7226,7 +6327,7 @@ ShellRoot {
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                 text: modelData.connected ? "\uf00c" : ""
                                                                 font.family: "Maple Mono NF"
-                                                                font.pixelSize: 9
+                                                                font.pixelSize: 12
                                                                 color: Colors.accent
                                                             }
 
@@ -7253,10 +6354,10 @@ ShellRoot {
                                                     visible: island.connView === "wifi" && island.pendingSsid.length > 0
                                                     width: parent.width
                                                     height: 30
-                                                    radius: 8
-                                                    color: Colors.alpha(Colors.fg, "0a")
+                                                    radius: Colors.controlRadius
+                                                    color: Colors.card
                                                     border.width: 1
-                                                    border.color: Colors.alpha(Colors.accent, "44")
+                                                    border.color: Colors.hairline
 
                                                     Text {
                                                         id: pwBack
@@ -7265,7 +6366,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf060"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                         color: pwBackHover.containsMouse ? Colors.accent : Colors.muted
 
                                                         MouseArea {
@@ -7285,7 +6386,7 @@ ShellRoot {
                                                         anchors.verticalCenter: pwInput.verticalCenter
                                                         visible: pwInput.text.length === 0
                                                         text: "Password for " + island.pendingSsid
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                         color: Colors.muted
                                                         elide: Text.ElideRight
                                                         width: pwInput.width
@@ -7301,7 +6402,7 @@ ShellRoot {
                                                         height: 20
                                                         verticalAlignment: TextInput.AlignVCenter
                                                         echoMode: TextInput.Password
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                         color: Colors.fg
                                                         clip: true
                                                         selectByMouse: true
@@ -7319,7 +6420,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf061"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 14
                                                         color: pwGoHover.containsMouse ? Colors.accent : Colors.muted
 
                                                         MouseArea {
@@ -7340,10 +6441,10 @@ ShellRoot {
                                                     visible: island.connView === "bt"
                                                     width: parent.width
                                                     height: 32
-                                                    radius: 9
-                                                    color: btBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+                                                    radius: Colors.controlRadius
+                                                    color: btBackHover.containsMouse ? Colors.card : "transparent"
 
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
+                                                    Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                     MouseArea {
                                                         id: btBackHover
@@ -7360,10 +6461,10 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "\uf060"
                                                         font.family: "Maple Mono NF"
-                                                        font.pixelSize: 12
+                                                        font.pixelSize: 14
                                                         color: btBackHover.containsMouse ? Colors.accent : Colors.muted
 
-                                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                        Behavior on color { ColorAnimation { duration: Motion.quick } }
                                                     }
 
                                                     Text {
@@ -7371,8 +6472,8 @@ ShellRoot {
                                                         anchors.leftMargin: 10
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Bluetooth"
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.DemiBold
+                                                        font.pixelSize: 14
+                                                        font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
 
@@ -7383,18 +6484,18 @@ ShellRoot {
                                                         z: 1
                                                         width: btToggleLbl.implicitWidth + 16
                                                         height: 22
-                                                        radius: 11
-                                                        color: shell.btOn ? Colors.alpha(Colors.accent, "28") : Colors.alpha(Colors.fg, "0c")
+                                                        radius: Colors.cardRadius
+                                                        color: shell.btOn ? Colors.selected : Colors.card
                                                         border.width: 1
-                                                        border.color: shell.btOn ? Colors.alpha(Colors.accent, "44") : Colors.alpha(Colors.fg, "18")
+                                                        border.color: Colors.hairline
 
                                                         Text {
                                                             id: btToggleLbl
                                                             anchors.centerIn: parent
                                                             text: shell.btOn ? "On" : "Off"
-                                                            font.pixelSize: 10
-                                                            font.weight: Font.DemiBold
-                                                            color: shell.btOn ? Colors.accent : Colors.muted
+                                                            font.pixelSize: 12
+                                                            font.weight: Font.Bold
+                                                            color: shell.btOn ? Colors.accentText : Colors.muted
                                                         }
 
                                                         MouseArea {
@@ -7407,11 +6508,10 @@ ShellRoot {
 
                                                 Text {
                                                     visible: island.connView === "bt" && shell.btOn && shell.btDevices.length > 0
-                                                    text: "BLUETOOTH DEVICES"
-                                                    color: Colors.muted
-                                                    font.pixelSize: 9
-                                                    font.weight: Font.DemiBold
-                                                    font.letterSpacing: 1.2
+                                                    text: "Bluetooth devices"
+                                                    color: Colors.fg
+                                                    font.pixelSize: 14
+                                                    font.weight: Font.Bold
                                                 }
 
                                                 Column {
@@ -7426,8 +6526,8 @@ ShellRoot {
                                                             required property var modelData
                                                             width: parent.width
                                                             height: 24
-                                                            radius: 7
-                                                            color: bHover.containsMouse ? Colors.alpha(Colors.fg, "12") : "transparent"
+                                                            radius: Colors.controlRadius
+                                                            color: bHover.containsMouse ? Colors.cardHover : "transparent"
 
                                                             Text {
                                                                 id: bIcon
@@ -7436,7 +6536,7 @@ ShellRoot {
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                 text: modelData.connected ? "\uf293" : "\uf294"
                                                                 font.family: "Maple Mono NF"
-                                                                font.pixelSize: 10
+                                                                font.pixelSize: 12
                                                                 color: modelData.connected ? Colors.accent : Colors.muted
                                                             }
 
@@ -7447,7 +6547,7 @@ ShellRoot {
                                                                 anchors.rightMargin: 6
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                 text: modelData.name
-                                                                font.pixelSize: 10
+                                                                font.pixelSize: 12
                                                                 color: modelData.connected ? Colors.fg : Colors.muted
                                                                 elide: Text.ElideRight
                                                             }
@@ -7458,7 +6558,7 @@ ShellRoot {
                                                                 anchors.rightMargin: 6
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                 text: modelData.connected ? (modelData.battery >= 0 ? ("connected \u00b7 " + modelData.battery + "%") : "connected") : ""
-                                                                font.pixelSize: 9
+                                                                font.pixelSize: 12
                                                                 color: Colors.accent
                                                             }
 
@@ -7472,88 +6572,12 @@ ShellRoot {
                                                     }
                                                 }
 
-                                                Rectangle {
-                                                    width: parent.width
-                                                    height: 1
-                                                    color: Colors.alpha(Colors.fg, "12")
-                                                }
-
-                                                Rectangle {
-                                                    width: parent.width
-                                                    height: 26
-                                                    radius: 8
-                                                    color: statsHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
-
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
-
-                                                    Row {
-                                                        anchors.left: parent.left
-                                                        anchors.leftMargin: 6
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        spacing: 8
-
-                                                        Text {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "\uf201"
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 11
-                                                            color: statsHover.containsMouse ? Colors.accent : Colors.muted
-                                                        }
-
-                                                        Text {
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "CPU " + shell.sysCpu + "%  \u00b7  RAM " + shell.sysRam + "%" + (shell.sysTemp !== "-" ? ("  \u00b7  " + shell.sysTemp + "\u00b0C") : "")
-                                                            font.family: "Maple Mono NF"
-                                                            font.pixelSize: 10
-                                                            color: statsHover.containsMouse ? Colors.fg : Colors.muted
-                                                        }
-                                                    }
-
-                                                    MouseArea {
-                                                        id: statsHover
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: {
-                                                            island.closeOverlays()
-                                                            shell.launchDetached(["kitty", "-e", "sh", "-c", "command -v btop >/dev/null 2>&1 && exec btop || exec top"])
-                                                        }
-                                                    }
-                                                }
-
-                                                Row {
-                                                    width: parent.width
-                                                    spacing: 6
-
-                                                    Text {
-                                                        id: connIcon
-                                                        text: "\uf6ff"
-                                                        font.family: "Maple Mono NF"
-                                                        font.pixelSize: 11
-                                                        color: Colors.muted
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                    }
-
-                                                    Text {
-                                                        text: {
-                                                            let t = shell.connDev.length > 0 ? shell.connDev + " \u00b7 " + shell.connAddr : "No connection"
-                                                            if (shell.tsIp.length > 0)
-                                                                t += " \u00b7 ts " + shell.tsIp
-                                                            return t
-                                                        }
-                                                        font.pixelSize: 10
-                                                        color: Colors.muted
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        elide: Text.ElideRight
-                                                        width: parent.width - 20
-                                                    }
-                                                }
                                             }
                         }
 
                 Column {
                     id: rightCol
-                    width: 312
+                    width: 304
                     spacing: 10
 
                     Item {
@@ -7561,11 +6585,10 @@ ShellRoot {
                         height: 18
 
                         Text {
-                            text: "NOTIFICATIONS"
-                            color: Colors.muted
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
-                            font.letterSpacing: 1.2
+                            text: "Notifications"
+                            color: Colors.fg
+                            font.pixelSize: 14
+                            font.weight: Font.Bold
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -7579,17 +6602,17 @@ ShellRoot {
                                 visible: ns.trackedNotifications.values.length > 0
                                 width: Math.max(18, notifCountText.implicitWidth + 10)
                                 height: 16
-                                radius: 8
-                                color: Colors.alpha(Colors.accent, "24")
+                                radius: Colors.controlRadius
+                                color: Colors.selected
                                 anchors.verticalCenter: parent.verticalCenter
 
                                 Text {
                                     id: notifCountText
                                     anchors.centerIn: parent
                                     text: ns.trackedNotifications.values.length
-                                    color: Colors.accent
-                                    font.pixelSize: 10
-                                    font.weight: Font.DemiBold
+                                    color: Colors.accentText
+                                    font.pixelSize: 12
+                                    font.weight: Font.Bold
                                 }
                             }
 
@@ -7597,14 +6620,12 @@ ShellRoot {
                                 visible: ns.trackedNotifications.values.length > 0
                                 text: "Clear"
                                 color: clearHover.containsMouse ? Colors.fg : Colors.muted
-                                font.pixelSize: 10
-                                font.weight: Font.Medium
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
                                 anchors.verticalCenter: parent.verticalCenter
 
                                 Behavior on color {
-                                    ColorAnimation {
-                                        duration: 120
-                                    }
+                                    ColorAnimation { duration: Motion.quick }
                                 }
 
                                 MouseArea {
@@ -7622,7 +6643,7 @@ ShellRoot {
                     Item {
                         id: notifViewport
                         width: parent.width
-                        height: Math.min(Math.max(notifCol.implicitHeight, 120), island.panelMaxH - cols.y - 16 - 18 - 10)
+                        height: Math.min(Math.max(notifCol.implicitHeight, 120), island.panelMaxH - cols.y - 20 - 18 - 10)
                         readonly property bool scrollable: notifFlick.contentHeight > notifFlick.height
                         readonly property real maxScrollY: Math.max(0, notifFlick.contentHeight - notifFlick.height)
                         property real scrollTargetY: 0
@@ -7701,7 +6722,27 @@ ShellRoot {
                                         readonly property string groupKey: modelData.groupKey
                                         readonly property var groupItems: modelData.groupItems
                                         width: notifCol.width
-                                        height: ncard.height + (stacked ? 5 : 0)
+                                        property real reveal: 1
+                                        height: (ncard.height + (stacked ? 5 : 0)) * reveal
+                                        opacity: reveal
+                                        transform: Translate { x: (1 - ncardWrap.reveal) * 48 }
+
+                                        NumberAnimation on reveal {
+                                            id: ncardEnter
+                                            running: false
+                                            from: 0
+                                            to: 1
+                                            duration: Motion.panel
+                                            easing.type: Easing.BezierSpline
+                                            easing.bezierCurve: Motion.glide
+                                        }
+
+                                        Component.onCompleted: {
+                                            if (!notif || island.shownNotifs[notif.id])
+                                                return
+                                            island.shownNotifs[notif.id] = true
+                                            ncardEnter.start()
+                                        }
 
                                         function vanish(delay) {
                                             ncard.vanish(delay)
@@ -7714,10 +6755,10 @@ ShellRoot {
                                             y: ncard.height - 4
                                             width: parent.width - 16
                                             height: 8
-                                            radius: 6
-                                            color: Colors.alpha(Colors.fg, "06")
+                                            radius: Colors.controlRadius
+                                            color: Colors.card
                                             border.width: 1
-                                            border.color: Colors.alpha(Colors.fg, "10")
+                                            border.color: Colors.hairline
                                         }
 
                                         Rectangle {
@@ -7728,14 +6769,14 @@ ShellRoot {
                                             property int vanishDelay: 0
                                             width: parent.width
                                             height: cardCol.implicitHeight + 18
-                                            radius: 12
-                                            color: ncardHover.containsMouse ? Colors.alpha(Colors.fg, "10") : Colors.alpha(Colors.fg, "08")
+                                            radius: Colors.cardRadius
+                                            color: ncardHover.containsMouse ? Colors.cardHover : Colors.card
                                             border.width: 1
-                                            border.color: notif && notif.urgency === 2 ? Colors.alpha(Colors.accent2, "77") : (ncardHover.containsMouse ? Colors.alpha(Colors.fg, "1f") : Colors.alpha(Colors.fg, "12"))
+                                            border.color: Colors.hairline
                                             clip: true
 
-                                            Behavior on color { ColorAnimation { duration: 120 } }
-                                            Behavior on border.color { ColorAnimation { duration: 120 } }
+                                            Behavior on color { ColorAnimation { duration: Motion.quick } }
+                                            Behavior on border.color { ColorAnimation { duration: Motion.quick } }
 
                                             function vanish(delay) {
                                                 vanishDelay = delay || 0
@@ -7821,9 +6862,9 @@ ShellRoot {
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             width: parent.width - (cardCol.resolvedIcon.length > 0 ? 18 : 0)
                                                             text: ncard.notif ? ncard.notif.appName : ""
-                                                            color: ncard.notif && ncard.notif.urgency === 2 ? Colors.accent2 : Colors.accent
-                                                            font.pixelSize: 10
-                                                            font.weight: Font.DemiBold
+                                                            color: ncard.notif && ncard.notif.urgency === 2 ? Colors.danger : Colors.accent
+                                                            font.pixelSize: 12
+                                                            font.weight: Font.Bold
                                                             elide: Text.ElideRight
                                                         }
                                                     }
@@ -7839,16 +6880,16 @@ ShellRoot {
                                                             width: stackBadgeText.implicitWidth + 10
                                                             height: 15
                                                             radius: 7.5
-                                                            color: stackBadgeHover.containsMouse ? Colors.alpha(Colors.accent, "38") : Colors.alpha(Colors.accent, "22")
+                                                            color: Colors.selected
                                                             anchors.verticalCenter: parent.verticalCenter
 
                                                             Text {
                                                                 id: stackBadgeText
                                                                 anchors.centerIn: parent
                                                                 text: ncardWrap.stacked ? ("+" + (ncardWrap.stackCount - 1) + " more") : "Collapse"
-                                                                font.pixelSize: 9
-                                                                font.weight: Font.DemiBold
-                                                                color: Colors.accent
+                                                                font.pixelSize: 12
+                                                                font.weight: Font.Bold
+                                                                color: Colors.accentText
                                                             }
 
                                                             MouseArea {
@@ -7865,8 +6906,8 @@ ShellRoot {
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             text: ncard.notif && shell.isAppMuted(ncard.notif.appName) ? "\uf1f6" : "\uf0f3"
                                                             font.family: "Maple Mono NF"
-                                                            font.pixelSize: 9
-                                                            color: (ncard.notif && shell.isAppMuted(ncard.notif.appName)) ? Colors.accent2 : (muteAppHover.containsMouse ? Colors.fg : Colors.alpha(Colors.muted, "99"))
+                                                            font.pixelSize: 12
+                                                            color: (ncard.notif && shell.isAppMuted(ncard.notif.appName)) ? Colors.danger : (muteAppHover.containsMouse ? Colors.fg : Colors.alpha(Colors.muted, "99"))
 
                                                             MouseArea {
                                                                 id: muteAppHover
@@ -7885,7 +6926,7 @@ ShellRoot {
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             text: ncard.notif ? shell.fmtAge(ncard.notif.id, shell.nowTick) : ""
                                                             color: Colors.muted
-                                                            font.pixelSize: 9
+                                                            font.pixelSize: 12
                                                             opacity: 0.8
                                                         }
                                                     }
@@ -7894,8 +6935,8 @@ ShellRoot {
                                                 Text {
                                                     text: ncard.notif ? ncard.notif.summary : ""
                                                     color: Colors.fg
-                                                    font.pixelSize: 11
-                                                    font.weight: Font.Medium
+                                                    font.pixelSize: 14
+                                                    font.weight: Font.DemiBold
                                                     wrapMode: Text.Wrap
                                                     width: parent.width
                                                 }
@@ -7904,7 +6945,7 @@ ShellRoot {
                                                     visible: ncard.notif && ncard.notif.body.length > 0
                                                     text: ncard.notif ? ncard.notif.body : ""
                                                     color: Colors.muted
-                                                    font.pixelSize: 10
+                                                    font.pixelSize: 12
                                                     lineHeight: 1.18
                                                     wrapMode: Text.Wrap
                                                     width: parent.width
@@ -7923,19 +6964,19 @@ ShellRoot {
                                                             required property var modelData
                                                             width: actionLabel.implicitWidth + 16
                                                             height: 22
-                                                            radius: 7
-                                                            color: actionHover.containsMouse ? Colors.alpha(Colors.accent, "2e") : Colors.alpha(Colors.fg, "0f")
+                                                            radius: Colors.controlRadius
+                                                            color: actionHover.containsMouse ? Colors.cardHover : Colors.card
                                                             border.width: 1
-                                                            border.color: actionHover.containsMouse ? Colors.alpha(Colors.accent, "4d") : Colors.alpha(Colors.fg, "1c")
+                                                            border.color: Colors.hairline
 
-                                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                                            Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                                                             Text {
                                                                 id: actionLabel
                                                                 anchors.centerIn: parent
                                                                 text: modelData.text
                                                                 color: actionHover.containsMouse ? Colors.accent : Colors.fg
-                                                                font.pixelSize: 10
+                                                                font.pixelSize: 12
                                                             }
 
                                                             MouseArea {
@@ -7974,7 +7015,7 @@ ShellRoot {
                                             anchors.horizontalCenter: parent.horizontalCenter
                                             text: "No notifications"
                                             color: Colors.muted
-                                            font.pixelSize: 11
+                                            font.pixelSize: 14
                                         }
                                     }
                                 }
@@ -7991,7 +7032,7 @@ ShellRoot {
                             anchors.right: parent.right
                             width: 4
                             radius: 2
-                            color: Colors.alpha(Colors.fg, "0e")
+                            color: Colors.card
 
                             readonly property real thumbH: Math.max(24, (notifFlick.height / Math.max(1, notifFlick.contentHeight)) * height)
                             readonly property real scrollRatio: notifViewport.maxScrollY > 0 ? Math.max(0, Math.min(1, notifFlick.contentY / notifViewport.maxScrollY)) : 0
@@ -8005,9 +7046,7 @@ ShellRoot {
                                 color: (notifScrollMouse.containsMouse || notifScrollMouse.pressed) ? Colors.alpha(Colors.accent, "aa") : Colors.alpha(Colors.fg, "3d")
 
                                 Behavior on color {
-                                    ColorAnimation {
-                                        duration: 120
-                                    }
+                                    ColorAnimation { duration: Motion.quick }
                                 }
                             }
 
@@ -8040,132 +7079,72 @@ ShellRoot {
             }
         }
 
-        Rectangle {
-            id: wsPill
-            x: 8
-            y: 2
-            width: Math.min(wsRow.width + 20, 184)
-            height: 26
-            radius: 13
-            color: Colors.bg
-            border.width: 1
-            border.color: Colors.alpha(Colors.accent, "3d")
+            Workspaces {
+                id: wsPill
+                x: Colors.frame + 4
+                y: (Colors.barHeight - height) / 2
+                list: mainWs ? mainWs.list : []
+                onPicked: (idx) => shell.focusWorkspace(idx)
 
-            MouseArea {
-                anchors.fill: parent
-            }
-
-            WheelHandler {
-                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                onWheel: (event) => {
-                    if (event.angleDelta.y === 0)
-                        return
-                    shell.stepWorkspace(event.angleDelta.y < 0)
-                    event.accepted = true
+                WheelHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: (event) => {
+                        if (event.angleDelta.y === 0)
+                            return
+                        shell.stepWorkspace(event.angleDelta.y < 0)
+                        event.accepted = true
+                    }
                 }
             }
-
-            Row {
-                id: wsRow
-                x: 10
-                height: parent.height
-                spacing: 7
-
-                Repeater {
-                    model: mainWs ? mainWs.list : []
-
-                    delegate: Rectangle {
-                        required property var modelData
-                        width: modelData.active ? 18 : 8
-                        height: 8
-                        radius: 4
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: modelData.active ? Colors.accent : (modelData.urgent ? Colors.accent2 : (wsDotHover.containsMouse ? Colors.alpha(Colors.fg, "55") : Colors.alpha(Colors.muted, "44")))
-                        border.width: (modelData.active || modelData.urgent) ? 0 : 1
-                        border.color: Colors.alpha(Colors.muted, "88")
-
-                        Behavior on width {
-                            NumberAnimation {
-                                duration: 180
-                                easing.type: Easing.OutCubic
-                            }
-                        }
-
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: 150
-                            }
-                        }
-
-                        SequentialAnimation on opacity {
-                            running: modelData.urgent && !modelData.active
-                            loops: Animation.Infinite
-                            NumberAnimation { to: 0.35; duration: 600; easing.type: Easing.InOutSine }
-                            NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
-                        }
-
-            MouseArea {
-                id: wsDotHover
-                anchors.fill: parent
-                anchors.margins: -4
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: shell.focusWorkspace(modelData.idx)
-            }
-        }
-    }
-}
-}
 
         Rectangle {
             id: appPill
             anchors.left: wsPill.right
-            anchors.leftMargin: 6
-            y: 2
-            visible: shell.activeAppName.length > 0
-            width: Math.min(appPillRow.implicitWidth + 18, 196)
-            height: 26
-            radius: 13
-            color: appPillHover.containsMouse ? Colors.alpha(Colors.bg, "f0") : Colors.bg
+            anchors.leftMargin: 10
+            y: 3
+            opacity: shell.activeAppName.length > 0 ? 1 : 0
+            visible: opacity > 0.01
+            scale: appPillHover.pressed ? 0.95 : 1
+            Behavior on opacity { NumberAnimation { duration: Motion.fade } }
+            Behavior on scale { NumberAnimation { duration: Motion.quick } }
+            width: Math.min(appPillRow.implicitWidth + 24, 236)
+            height: Colors.barHeight - 6
+            radius: height / 2
+            color: appPillHover.containsMouse ? Colors.card : "transparent"
             border.width: 1
-            border.color: appPillHover.containsMouse ? Colors.alpha(Colors.accent, "66") : Colors.alpha(Colors.accent, "3d")
+            border.color: Colors.hairline
             clip: true
 
             Behavior on width {
-                NumberAnimation {
-                    duration: 180
-                    easing.type: Easing.OutCubic
-                }
+                NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
             }
 
             Behavior on border.color {
-                ColorAnimation {
-                    duration: 120
-                }
+                ColorAnimation { duration: Motion.quick }
             }
 
             Row {
                 id: appPillRow
-                x: 9
+                x: 12
                 height: parent.height
-                spacing: 6
+                spacing: 8
 
                 IconImage {
                     visible: shell.activeAppIcon.length > 0
-                    width: 14
-                    height: 14
-                    implicitSize: 14
+                    width: 18
+                    height: 18
+                    implicitSize: 18
                     anchors.verticalCenter: parent.verticalCenter
                     source: shell.activeAppIcon
                 }
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, 152)
+                    width: Math.min(implicitWidth, 186)
                     text: shell.activeAppName
                     color: Colors.fg
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
+                    font.pixelSize: 14
+                    font.weight: Font.Bold
                     elide: Text.ElideRight
                 }
             }
@@ -8181,35 +7160,29 @@ ShellRoot {
 
         Rectangle {
             id: trayPill
-            anchors.right: powerPill.left
-            anchors.rightMargin: 6
-            y: 2
-            width: trayOpen ? (trayMenuHandle !== null ? 252 : 176) : 26
-            height: trayOpen ? (trayCol.implicitHeight + 12) : 26
-            radius: trayOpen ? 14 : 13
-            color: Colors.bg
+            anchors.right: battery.left
+            anchors.rightMargin: 0
+            y: 0
+            width: trayOpen ? (trayMenuHandle !== null ? 290 : 230) : Colors.barHeight
+            height: trayOpen ? (trayCol.implicitHeight + 20) : Colors.barHeight
+            radius: trayOpen ? Colors.cardRadius : Colors.barHeight / 2
+                topLeftRadius: 0
+                topRightRadius: 0
+                color: Colors.bg
             border.width: 1
-            border.color: Colors.alpha(Colors.accent, "3d")
+            border.color: Colors.hairline
             clip: true
 
             Behavior on width {
-                NumberAnimation {
-                    duration: 200
-                    easing.type: Easing.OutCubic
-                }
+                NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: trayOpen ? Motion.swell : Motion.glide }
             }
 
             Behavior on height {
-                NumberAnimation {
-                    duration: 200
-                    easing.type: Easing.OutCubic
-                }
+                NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: trayOpen ? Motion.swell : Motion.glide }
             }
 
             Behavior on radius {
-                NumberAnimation {
-                    duration: 160
-                }
+                NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: trayOpen ? Motion.swell : Motion.glide }
             }
 
             HoverHandler {
@@ -8238,13 +7211,22 @@ ShellRoot {
                 onClicked: trayClose()
             }
 
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: Colors.barHeight - 6
+                    height: width
+                    radius: width / 2
+                    color: trayHover.containsMouse && trayHover.enabled ? Colors.card : "transparent"
+                    Behavior on color { ColorAnimation { duration: Motion.quick } }
+                }
+
             Text {
                 id: trayChevron
                 anchors.fill: parent
                 text: "\uf078"
                 font.family: "Maple Mono NF"
-                font.pixelSize: 12
-                color: trayHover.containsMouse ? Colors.accent2 : Colors.accent
+                font.pixelSize: 14
+                color: trayHover.containsMouse ? Colors.fg : Colors.accent
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 rightPadding: 2
@@ -8252,9 +7234,7 @@ ShellRoot {
                 visible: !trayOpen
 
                 Behavior on color {
-                    ColorAnimation {
-                        duration: 120
-                    }
+                    ColorAnimation { duration: Motion.quick }
                 }
             }
 
@@ -8276,27 +7256,25 @@ ShellRoot {
 
             Column {
                 id: trayCol
-                x: 6
-                y: 6
-                width: parent.width - 12
+                x: 10
+                y: 10
+                width: parent.width - 20
                 spacing: 2
                 visible: trayOpen
                 opacity: trayOpen ? 1 : 0
 
                 Behavior on opacity {
-                    NumberAnimation {
-                        duration: 140
-                    }
+                    NumberAnimation { duration: Motion.fade }
                 }
 
                 Rectangle {
                     visible: island.trayMenuHandle !== null
                     width: parent.width
-                    height: 30
-                    radius: 8
-                    color: trayMenuBackHover.containsMouse ? Colors.alpha(Colors.fg, "0f") : "transparent"
+                    height: 34
+                    radius: Colors.controlRadius
+                    color: trayMenuBackHover.containsMouse ? Colors.card : "transparent"
 
-                    Behavior on color { ColorAnimation { duration: 120 } }
+                    Behavior on color { ColorAnimation { duration: Motion.quick } }
 
                     Text {
                         id: trayMenuBack
@@ -8305,10 +7283,10 @@ ShellRoot {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "\uf060"
                         font.family: "Maple Mono NF"
-                        font.pixelSize: 11
+                        font.pixelSize: 14
                         color: trayMenuBackHover.containsMouse ? Colors.accent : Colors.muted
 
-                        Behavior on color { ColorAnimation { duration: 120 } }
+                        Behavior on color { ColorAnimation { duration: Motion.quick } }
                     }
 
                     Text {
@@ -8318,8 +7296,8 @@ ShellRoot {
                         anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         text: island.trayMenuTitle
-                        font.pixelSize: 10
-                        font.weight: Font.DemiBold
+                        font.pixelSize: 12
+                        font.weight: Font.Bold
                         color: Colors.fg
                         elide: Text.ElideRight
                     }
@@ -8344,9 +7322,9 @@ ShellRoot {
                     delegate: Rectangle {
                         required property var modelData
                         width: parent.width
-                        height: modelData.isSeparator ? 9 : 24
-                        radius: 6
-                        color: !modelData.isSeparator && tEntryHover.containsMouse ? Colors.alpha(Colors.fg, "12") : "transparent"
+                        height: modelData.isSeparator ? 9 : 32
+                        radius: Colors.controlRadius
+                        color: !modelData.isSeparator && tEntryHover.containsMouse ? Colors.cardHover : "transparent"
 
                         Rectangle {
                             visible: modelData.isSeparator
@@ -8354,7 +7332,7 @@ ShellRoot {
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - 8
                             height: 1
-                            color: Colors.alpha(Colors.fg, "1f")
+                            color: Colors.hairline
                         }
 
                         Text {
@@ -8365,7 +7343,7 @@ ShellRoot {
                             anchors.rightMargin: 16
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.text
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             color: !modelData.enabled ? Colors.alpha(Colors.muted, "66") : (tEntryHover.containsMouse ? Colors.fg : Colors.muted)
                             elide: Text.ElideRight
                         }
@@ -8377,7 +7355,7 @@ ShellRoot {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "\uf054"
                             font.family: "Maple Mono NF"
-                            font.pixelSize: 9
+                            font.pixelSize: 12
                             color: Colors.muted
                         }
 
@@ -8404,8 +7382,8 @@ ShellRoot {
                     height: 26
                     leftPadding: 8
                     verticalAlignment: Text.AlignVCenter
-                    text: "No tray items"
-                    font.pixelSize: 11
+                    text: "No background apps"
+                    font.pixelSize: 14
                     color: Colors.muted
                 }
 
@@ -8416,17 +7394,17 @@ ShellRoot {
                         required property var modelData
                         width: parent.width
                         height: 26
-                        radius: 7
-                        color: tinHover.containsMouse ? Colors.alpha(Colors.fg, "12") : "transparent"
+                        radius: Colors.controlRadius
+                        color: tinHover.containsMouse ? Colors.cardHover : "transparent"
 
                         Image {
                             id: tinIcon
-                            x: 6
-                            width: 14
-                            height: 14
+                            x: 12
+                            width: 18
+                            height: 18
                             anchors.verticalCenter: parent.verticalCenter
                             source: modelData.icon
-                            sourceSize: Qt.size(14, 14)
+                            sourceSize: Qt.size(36, 36)
                             smooth: true
                         }
 
@@ -8437,7 +7415,7 @@ ShellRoot {
                             anchors.rightMargin: 6
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.title.length > 0 ? modelData.title : modelData.id
-                            font.pixelSize: 11
+                            font.pixelSize: 14
                             color: tinHover.containsMouse ? Colors.fg : Colors.muted
                             elide: Text.ElideRight
                         }
@@ -8464,18 +7442,26 @@ ShellRoot {
             }
         }
 
+        Battery {
+            id: battery
+            anchors.right: powerPill.left
+        }
+
         Rectangle {
                         id: powerPill
                         property string confirmLabel: ""
                         anchors.right: parent.right
-                        anchors.rightMargin: 8
-                        y: 2
-                        width: powerOpen ? (confirmLabel.length > 0 ? 184 : 150) : 26
-                        height: powerOpen ? (powerCol.implicitHeight + 12) : 26
-                        radius: powerOpen ? 14 : 13
-                        color: Colors.bg
+                        anchors.rightMargin: Colors.frame
+                        y: 0
+                        width: powerOpen ? (confirmLabel.length > 0 ? 236 : 190) : Colors.barHeight
+                        height: powerOpen ? (powerCol.implicitHeight + 20) : Colors.barHeight
+                        radius: powerOpen ? Colors.cardRadius : Colors.barHeight / 2
+                        topLeftRadius: 0
+                topRightRadius: 0
+                bottomRightRadius: 0
+                color: Colors.bg
                         border.width: 1
-                        border.color: Colors.alpha(Colors.accent, "3d")
+                        border.color: Colors.hairline
                         clip: true
 
                         Timer {
@@ -8516,41 +7502,40 @@ ShellRoot {
                         }
 
             Behavior on width {
-                NumberAnimation {
-                    duration: 200
-                    easing.type: Easing.OutCubic
-                }
+                NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: powerOpen ? Motion.swell : Motion.glide }
             }
 
             Behavior on height {
-                NumberAnimation {
-                    duration: 200
-                    easing.type: Easing.OutCubic
-                }
+                NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: powerOpen ? Motion.swell : Motion.glide }
             }
 
             Behavior on radius {
-                NumberAnimation {
-                    duration: 160
-                }
+                NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: powerOpen ? Motion.swell : Motion.glide }
             }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: Colors.barHeight - 6
+                    height: width
+                    radius: width / 2
+                    color: powerHover.containsMouse && powerHover.enabled ? Colors.card : "transparent"
+                    Behavior on color { ColorAnimation { duration: Motion.quick } }
+                }
 
             Text {
                 id: powerIcon
                 anchors.fill: parent
                 text: "\uf011"
                 font.family: "Maple Mono NF"
-                font.pixelSize: 12
-                color: powerHover.containsMouse ? Colors.accent2 : Colors.accent
+                font.pixelSize: 14
+                color: powerHover.containsMouse ? Colors.danger : Colors.accent
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 rightPadding: 4
                 visible: !powerOpen
 
                 Behavior on color {
-                    ColorAnimation {
-                        duration: 120
-                    }
+                    ColorAnimation { duration: Motion.quick }
                 }
             }
 
@@ -8570,67 +7555,61 @@ ShellRoot {
 
             Column {
                 id: powerCol
-                x: 6
-                y: 6
-                width: parent.width - 12
+                x: 10
+                y: 10
+                width: parent.width - 20
                 spacing: 2
                 visible: powerOpen
                 opacity: powerOpen ? 1 : 0
 
                 Behavior on opacity {
-                    NumberAnimation {
-                        duration: 140
-                    }
+                    NumberAnimation { duration: Motion.fade }
                 }
 
                 Repeater {
                     model: [
                         { icon: "\uf023", label: "Lock", confirm: false, cmd: ["hyprlock", "--grace", "0"] },
-                        { icon: "\uf2f5", label: "Logout", confirm: true, cmd: ["niri", "msg", "action", "quit", "--skip-confirmation"] },
-                        { icon: "\uf186", label: "Suspend", confirm: false, cmd: ["vitrina-lock-suspend"] },
-                        { icon: "\uf021", label: "Reboot", confirm: true, cmd: ["systemctl", "reboot"] },
-                        { icon: "\uf011", label: "Shutdown", confirm: true, cmd: ["systemctl", "poweroff"] }
+                        { icon: "\uf2f5", label: "Log out", confirm: true, cmd: ["niri", "msg", "action", "quit", "--skip-confirmation"] },
+                        { icon: "\uf186", label: "Sleep", confirm: false, cmd: ["vitrina-lock-suspend"] },
+                        { icon: "\uf021", label: "Restart", confirm: true, cmd: ["systemctl", "reboot"] },
+                        { icon: "\uf011", label: "Shut down", confirm: true, cmd: ["systemctl", "poweroff"] }
                     ]
 
                     delegate: Rectangle {
                         required property var modelData
                         readonly property bool armed: powerPill.confirmLabel === modelData.label
                         width: parent.width
-                        height: 28
-                        radius: 7
-                        color: armed ? Colors.alpha(Colors.accent2, "2e") : (pRowHover.containsMouse ? Colors.alpha(Colors.fg, "12") : "transparent")
+                        height: 40
+                        radius: Colors.controlRadius
+                        color: armed ? Colors.danger : (pRowHover.containsMouse ? Colors.cardHover : "transparent")
 
                         Behavior on color {
-                            ColorAnimation {
-                                duration: 120
-                            }
+                            ColorAnimation { duration: Motion.quick }
                         }
 
                         Text {
                             id: pIcon
-                            x: 6
+                            x: 14
                             width: 16
                             horizontalAlignment: Text.AlignHCenter
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.icon
                             font.family: "Maple Mono NF"
-                            font.pixelSize: 11
-                            color: armed ? Colors.accent2 : Colors.accent
+                            font.pixelSize: 16
+                            color: armed ? Colors.dangerText : Colors.accent
                         }
 
                         Text {
                             anchors.left: pIcon.right
-                            anchors.leftMargin: 8
+                            anchors.leftMargin: 12
                             anchors.verticalCenter: parent.verticalCenter
                             text: armed ? ("Confirm " + modelData.label + "?") : modelData.label
-                            font.pixelSize: 11
-                            font.weight: armed ? Font.DemiBold : Font.Normal
-                            color: armed ? Colors.accent2 : (pRowHover.containsMouse ? Colors.fg : Colors.muted)
+                            font.pixelSize: 14
+                            font.weight: Font.Bold
+                            color: armed ? Colors.dangerText : Colors.fg
 
                             Behavior on color {
-                                ColorAnimation {
-                                    duration: 120
-                                }
+                                ColorAnimation { duration: Motion.quick }
                             }
                         }
 
@@ -8658,6 +7637,74 @@ ShellRoot {
     }
     }
 
+    /* sides and bottom of the frame. the two sides and the bottom each reserve
+       their own strip, so tiled windows stay inside and scroll under it */
+    Variants {
+        model: {
+            const out = []
+            for (const s of Quickshell.screens.filter(s => s === shell.mainScreen))
+                for (const edge of ["left", "right", "bottom"])
+                    out.push({ screen: s, edge: edge })
+            return out
+        }
+
+        PanelWindow {
+            id: frameEdge
+            required property var modelData
+            readonly property string edge: modelData.edge
+            screen: modelData.screen
+            anchors {
+                top: frameEdge.edge !== "bottom"
+                bottom: true
+                left: frameEdge.edge !== "right"
+                right: frameEdge.edge !== "left"
+            }
+            implicitWidth: Colors.frame
+            implicitHeight: Colors.frame
+            exclusiveZone: Colors.frame
+            color: Colors.bg
+            mask: Region {}
+        }
+    }
+
+    Variants {
+        model: Quickshell.screens.filter(s => s === shell.mainScreen)
+
+        PanelWindow {
+            required property var modelData
+            screen: modelData
+            anchors {
+                bottom: true
+                left: true
+                right: true
+            }
+            implicitHeight: Colors.frame + Colors.frameRadius
+            exclusiveZone: -1
+            color: "transparent"
+            mask: Region {}
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: Colors.frame
+                color: Colors.bg
+            }
+
+            Fillet {
+                atLeft: true
+                atBottom: true
+                x: Colors.frame
+                size: Colors.frameRadius
+            }
+
+            Fillet {
+                atBottom: true
+                x: parent.width - Colors.frame - size
+                size: Colors.frameRadius
+            }
+        }
+    }
+
     Variants {
         model: sideScreens
 
@@ -8669,23 +7716,14 @@ ShellRoot {
                 top: true
                 left: true
             }
-            implicitWidth: 200
-            implicitHeight: 30
+            implicitWidth: 420
+            implicitHeight: 72
             exclusiveZone: -1
             color: "transparent"
-            mask: Region {
-                item: flashHit
-            }
+            mask: Region {}
 
             property bool flash: false
 
-            Item {
-                id: flashHit
-                x: 8
-                y: 2
-                width: flash ? flashPill.width : 0
-                height: flash ? 26 : 0
-            }
             readonly property real changedAt: {
                 const st = wsByOutput[wsFlash.modelData.name]
                 return st ? st.changedAt : 0
@@ -8704,60 +7742,39 @@ ShellRoot {
 
             Rectangle {
                 id: flashPill
-                x: 8
-                y: 2
-                width: Math.min(flashRow.width + 20, 184)
-                height: 26
-                radius: 13
+                x: Colors.panelRadius
+                width: flashRow.width + 20
+                height: flash ? Colors.barHeight + 4 : 0
+                radius: Math.min(20, height / 2)
+                topLeftRadius: 0
+                topRightRadius: 0
                 color: Colors.bg
-                border.width: 1
-                border.color: Colors.alpha(Colors.accent, "3d")
-                opacity: flash ? 1 : 0
-                visible: opacity > 0.01
+                clip: true
+                visible: height > 0.5
 
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: 120
-                    }
+                Behavior on height {
+                    NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: flash ? Motion.swell : Motion.glide }
                 }
 
-                Row {
+                Workspaces {
                     id: flashRow
                     x: 10
-                    height: parent.height
-                    spacing: 7
-
-                    Repeater {
-                        model: {
-                            const st = wsByOutput[wsFlash.modelData.name]
-                            return st ? st.list : []
-                        }
-
-                        delegate: Rectangle {
-                            required property var modelData
-                            width: modelData.active ? 18 : 8
-                            height: 8
-                            radius: 4
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: modelData.active ? Colors.accent : Colors.alpha(Colors.muted, "44")
-                            border.width: modelData.active ? 0 : 1
-                            border.color: Colors.alpha(Colors.muted, "88")
-
-                            Behavior on width {
-                                NumberAnimation {
-                                    duration: 180
-                                    easing.type: Easing.OutCubic
-                                }
-                            }
-
-                            Behavior on color {
-                                ColorAnimation {
-                                    duration: 150
-                                }
-                            }
-                        }
-                    }
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 8
+                    interactive: false
+                    list: wsByOutput[wsFlash.modelData.name] ? wsByOutput[wsFlash.modelData.name].list : []
                 }
+            }
+
+            Fillet {
+                anchors.right: flashPill.left
+                size: Math.min(20, flashPill.height)
+            }
+
+            Fillet {
+                atLeft: true
+                anchors.left: flashPill.right
+                size: Math.min(20, flashPill.height)
             }
         }
     }
@@ -8790,28 +7807,25 @@ ShellRoot {
 
             Rectangle {
                 id: osdPill
-                anchors.centerIn: parent
-                width: shell.osdKind === "toggle" ? Math.max(180, osdToggleRow.implicitWidth + 44) : 232
-                height: shell.osdKind === "toggle" ? 50 : 62
-                radius: 20
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                width: shell.osdKind === "toggle" ? Math.max(200, osdToggleRow.implicitWidth + 60) : 360
+                height: shell.osdVisible ? 64 : 0
+                radius: Math.min(Colors.panelRadius, height / 2)
+                bottomLeftRadius: 0
+                bottomRightRadius: 0
+                clip: true
                 color: Colors.bg
                 border.width: 1
-                border.color: Colors.alpha(Colors.accent, "3d")
-                opacity: shell.osdVisible ? 1 : 0
-                scale: shell.osdVisible ? 1 : 0.94
-                visible: opacity > 0.01
+                border.color: Colors.hairline
+                visible: height > 0.5
 
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: 150
-                    }
+                Behavior on height {
+                    NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: shell.osdVisible ? Motion.swell : Motion.glide }
                 }
 
-                Behavior on scale {
-                    NumberAnimation {
-                        duration: 170
-                        easing.type: Easing.OutCubic
-                    }
+                Behavior on width {
+                    NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.swell }
                 }
 
                 Row {
@@ -8833,8 +7847,8 @@ ShellRoot {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: shell.osdLabel
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
+                        font.pixelSize: 14
+                        font.weight: Font.Bold
                         color: shell.osdMuted ? Colors.muted : Colors.fg
                     }
                 }
@@ -8846,46 +7860,57 @@ ShellRoot {
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 24
+                        width: 28
                         horizontalAlignment: Text.AlignHCenter
                         text: shell.osdKind === "bright" ? "\uf185" : (shell.osdMuted ? "\uf026" : (shell.osdValue > 0.5 ? "\uf028" : "\uf027"))
                         font.family: "Maple Mono NF"
-                        font.pixelSize: 20
+                        font.pixelSize: 24
                         color: shell.osdKind === "bright" ? Colors.accent : (shell.osdMuted ? Colors.muted : Colors.accent)
                     }
 
-                    Column {
+                    Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 7
+                        width: 200
+                        height: 14
+                        radius: 7
+                        color: Colors.alpha(Colors.muted, "40")
 
                         Rectangle {
-                            width: 140
-                            height: 6
-                            radius: 3
-                            color: Colors.alpha(Colors.muted, "40")
+                            width: Math.round(parent.width * (shell.osdMuted ? 0 : shell.osdValue))
+                            height: parent.height
+                            radius: 7
+                            color: shell.osdKind === "bright" || !shell.osdMuted ? Colors.accent : Colors.muted
 
-                            Rectangle {
-                                width: Math.round(parent.width * (shell.osdMuted ? 0 : shell.osdValue))
-                                height: parent.height
-                                radius: 3
-                                color: shell.osdKind === "bright" || !shell.osdMuted ? Colors.accent : Colors.muted
-
-                                Behavior on width {
-                                    NumberAnimation {
-                                        duration: 120
-                                    }
-                                }
+                            Behavior on width {
+                                NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
                             }
                         }
+                    }
 
-                        Text {
-                            text: shell.osdMuted ? "Muted" : Math.round(shell.osdValue * 100) + "%"
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            color: shell.osdMuted ? Colors.muted : Colors.fg
-                        }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 50
+                        text: shell.osdMuted ? "Muted" : Math.round(shell.osdValue * 100) + "%"
+                        font.pixelSize: 17
+                        font.weight: Font.Black
+                        color: shell.osdMuted ? Colors.muted : Colors.fg
                     }
                 }
+            }
+
+            Fillet {
+                atBottom: true
+                anchors.right: osdPill.left
+                anchors.bottom: parent.bottom
+                size: Math.min(Colors.panelRadius, osdPill.height)
+            }
+
+            Fillet {
+                atLeft: true
+                atBottom: true
+                anchors.left: osdPill.right
+                anchors.bottom: parent.bottom
+                size: Math.min(Colors.panelRadius, osdPill.height)
             }
         }
     }
@@ -8926,9 +7951,7 @@ ShellRoot {
                 focus: shell.hotkeysVisible
 
                 Behavior on opacity {
-                    NumberAnimation {
-                        duration: 140
-                    }
+                    NumberAnimation { duration: Motion.fade }
                 }
 
                 MouseArea {
@@ -8953,17 +7976,14 @@ ShellRoot {
                     anchors.centerIn: parent
                     width: Math.min(modelData.width - 80, Math.max(hotkeyRow.implicitWidth, hotkeyHeader.implicitWidth) + 48)
                     height: Math.min(modelData.height - 120, hotkeyContent.implicitHeight + 44)
-                    radius: 22
+                    radius: Colors.panelRadius
                     color: Colors.bg
                     border.width: 1
-                    border.color: Colors.alpha(Colors.accent, "3d")
+                    border.color: Colors.hairline
                     scale: shell.hotkeysVisible ? 1 : 0.96
 
                     Behavior on scale {
-                        NumberAnimation {
-                            duration: 160
-                            easing.type: Easing.OutCubic
-                        }
+                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.swell }
                     }
 
                     property string tab: "apps"
@@ -8991,12 +8011,10 @@ ShellRoot {
                             spacing: 16
 
                             Text {
-                                text: "HOTKEYS"
-                                font.family: "Maple Mono NF"
-                                font.pixelSize: 14
+                                text: "Shortcuts"
+                                font.pixelSize: 15
                                 font.weight: Font.Bold
-                                font.letterSpacing: 2.5
-                                color: Colors.accent
+                                color: Colors.fg
                                 anchors.verticalCenter: parent.verticalCenter
                             }
 
@@ -9004,24 +8022,24 @@ ShellRoot {
                                 id: hkTabBar
                                 width: hkTabRow.implicitWidth + 6
                                 height: 28
-                                radius: 10
-                                color: Colors.alpha(Colors.fg, "08")
+                                radius: Colors.cardRadius
+                                color: Colors.card
                                 border.width: 1
-                                border.color: Colors.alpha(Colors.fg, "14")
+                                border.color: Colors.hairline
                                 anchors.verticalCenter: parent.verticalCenter
 
                                 Rectangle {
                                     id: hkTabPill
                                     height: 22
-                                    radius: 7
+                                    radius: Colors.controlRadius
                                     y: 3
-                                    width: hkTabRepeater.itemAt(hotkeyCard.tabIndex) ? hkTabRepeater.itemAt(hotkeyCard.tabIndex).width : 0
-                                    x: hkTabRepeater.itemAt(hotkeyCard.tabIndex) ? hkTabRepeater.itemAt(hotkeyCard.tabIndex).x + 3 : 0
-                                    color: Colors.alpha(Colors.accent, "2e")
+                                    width: hkTabRepeater.count > 0 && hkTabRepeater.itemAt(hotkeyCard.tabIndex) ? hkTabRepeater.itemAt(hotkeyCard.tabIndex).width : 0
+                                    x: hkTabRepeater.count > 0 && hkTabRepeater.itemAt(hotkeyCard.tabIndex) ? hkTabRepeater.itemAt(hotkeyCard.tabIndex).x + 3 : 0
+                                    color: Colors.selected
                                     border.width: 1
-                                    border.color: Colors.alpha(Colors.accent, "3d")
-                                    Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-                                    Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                                    border.color: Colors.hairline
+                                    Behavior on x { NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide } }
+                                    Behavior on width { NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide } }
                                 }
 
                                 Row {
@@ -9051,16 +8069,13 @@ ShellRoot {
                                                 id: tabLabel
                                                 anchors.centerIn: parent
                                                 text: modelData.label
-                                                font.pixelSize: 10
-                                                font.weight: Font.DemiBold
-                                                font.letterSpacing: 1.5
-                                                font.capitalization: Font.AllUppercase
-                                                color: hotkeyCard.tab === modelData.id ? Colors.accent : (hkTabHover.containsMouse ? Colors.fg : Colors.muted)
+                                                font.pixelSize: 12
+                                                font.weight: Font.Bold
+                                                font.capitalization: Font.Capitalize
+                                                color: hotkeyCard.tab === modelData.id ? Colors.accentText : (hkTabHover.containsMouse ? Colors.fg : Colors.muted)
 
                                                 Behavior on color {
-                                                    ColorAnimation {
-                                                        duration: 120
-                                                    }
+                                                    ColorAnimation { duration: Motion.quick }
                                                 }
                                             }
                                         }
@@ -9088,10 +8103,10 @@ ShellRoot {
                                             spacing: 12
 
                                             Rectangle {
-                                                radius: 7
-                                                color: Colors.alpha(Colors.fg, "10")
+                                                radius: Colors.controlRadius
+                                                color: Colors.cardHover
                                                 border.width: 1
-                                                border.color: Colors.alpha(Colors.fg, "22")
+                                                border.color: Colors.hairline
                                                 width: keyText.implicitWidth + 18
                                                 height: 24
                                                 anchors.verticalCenter: parent.verticalCenter
@@ -9101,7 +8116,7 @@ ShellRoot {
                                                     anchors.centerIn: parent
                                                     text: modelData.key
                                                     font.family: "Maple Mono NF"
-                                                    font.pixelSize: 11
+                                                    font.pixelSize: 14
                                                     color: Colors.fg
                                                 }
                                             }
@@ -9109,7 +8124,7 @@ ShellRoot {
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 text: modelData.label
-                                                font.pixelSize: 12
+                                                font.pixelSize: 14
                                                 color: Colors.fg
                                                 opacity: 0.85
                                             }
@@ -9121,7 +8136,7 @@ ShellRoot {
 
                         Text {
                             text: "Tab to switch  \u00b7  Esc to close"
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             color: Colors.muted
                             opacity: 0.8
                         }
@@ -9140,6 +8155,7 @@ ShellRoot {
         PanelWindow {
             id: launcherWin
             required property var modelData
+            readonly property int dropY: modelData === shell.mainScreen ? Colors.barHeight : 0
             screen: modelData
             anchors {
                 top: true
@@ -9162,26 +8178,51 @@ ShellRoot {
                 onClicked: shell.closeLauncher()
             }
 
+            Item {
+                /* keeps the shadow off the bar */
+                y: launcherWin.dropY
+                width: parent.width
+                height: parent.height - y
+                clip: true
+
+                RectangularShadow {
+                    x: launcherPanel.x
+                    width: launcherPanel.width
+                    height: launcherPanel.height
+                    radius: launcherPanel.radius
+                    offset.y: 10
+                    blur: 44
+                    color: "#80000000"
+                    opacity: launcherPanel.shown ? 1 : 0
+                    visible: opacity > 0.01
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: Motion.fade }
+                    }
+                }
+            }
+
             Rectangle {
                 id: launcherPanel
                 property bool shown: false
                 property bool closing: shell.launcherClosing
                 readonly property int openWidth: 740
-                readonly property int openHeight: Math.min(500, launcherWin.height - 80)
+                readonly property int openHeight: Math.min(560, launcherWin.height - 100)
 
                 onClosingChanged: launcherPanel.shown = !launcherPanel.closing
 
                 x: (launcherWin.width - launcherPanel.width) / 2
-                y: 2
-                width: shown ? openWidth : 220
-                height: shown ? openHeight : 26
-                radius: shown ? 22 : 13
+                y: launcherWin.dropY
+                width: shown ? openWidth : openWidth * 0.8
+                height: shown ? openHeight : 0
+                radius: Math.min(Colors.panelRadius, height / 2)
+                topLeftRadius: 0
+                topRightRadius: 0
+                visible: height > 0.5
                 color: Colors.bg
                 border.width: 1
-                border.color: Colors.alpha(Colors.accent, "3d")
-                /* clip so the panel's content never spills outside the
-                   shrinking close overlay while it morphs back to the pill */
-                clip: true
+                border.color: Colors.hairline
+                        clip: true
 
                 Component.onCompleted: openTimer.restart()
 
@@ -9192,23 +8233,11 @@ ShellRoot {
                 }
 
                 Behavior on width {
-                    NumberAnimation {
-                        duration: 240
-                        easing.type: Easing.OutCubic
-                    }
+                    NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: launcherPanel.shown ? Motion.swell : Motion.glide }
                 }
 
                 Behavior on height {
-                    NumberAnimation {
-                        duration: 240
-                        easing.type: Easing.OutCubic
-                    }
-                }
-
-                Behavior on radius {
-                    NumberAnimation {
-                        duration: 200
-                    }
+                    NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: launcherPanel.shown ? Motion.swell : Motion.glide }
                 }
 
                 /* swallow clicks inside the panel so they don't fall
@@ -9226,7 +8255,26 @@ ShellRoot {
                     width: launcherPanel.openWidth
                     height: launcherPanel.openHeight
                     host: shell
+                    opacity: launcherPanel.shown ? 1 : 0
+                    transform: Translate {
+                        y: launcherPanel.shown ? 0 : -18
+                        Behavior on y { NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide } }
+                    }
+                    Behavior on opacity { NumberAnimation { duration: Motion.fade } }
                 }
+            }
+
+            Fillet {
+                anchors.right: launcherPanel.left
+                y: launcherWin.dropY
+                size: Math.min(Colors.panelRadius, launcherPanel.height)
+            }
+
+            Fillet {
+                atLeft: true
+                anchors.left: launcherPanel.right
+                y: launcherWin.dropY
+                size: Math.min(Colors.panelRadius, launcherPanel.height)
             }
         }
     }

@@ -6,14 +6,98 @@
 }:
 let
   cfg = config.frogix.pywal;
+  look = config.frogix.look;
+  px = toString;
+  apps = import ./pywal-apps.nix { inherit config lib pkgs; };
   walCache = "${config.home.homeDirectory}/.cache/wal";
+  # where set-wal prepares a palette before anything can see it
+  walNext = "${walCache}-next";
 
-  pywal16-full = pkgs.pywal16.override {
-    withColorthief = true;
-    withColorz = true;
-    withFastColorthief = true;
-    withHaishoku = true;
-    withModernColorthief = true;
+  # frogix's own backend, see the header of pywal-frogix.py. pywal only loads
+  # backends from inside its package and has no plugin path, hence the patch.
+  # It also caches palettes per backend name, so the cache version carries the
+  # file's hash: otherwise an edited engine keeps serving its old palettes.
+  frogixBackend = ./pywal-frogix.py;
+
+  # Colours with one job each, on top of pywal's 16; pywal-frogix.py documents
+  # them. Every backend gets them, and any template can use them by name.
+  roles = [
+    "sunken"
+    "line"
+    "raised"
+    "overlay"
+    "border"
+    "selection"
+    "on_selection"
+    "subtle"
+    "faint"
+    "accent"
+    "on_accent"
+    "accent_soft"
+    "second"
+    "on_second"
+    "second_bg"
+    "on_second_bg"
+    "third"
+    "error"
+    "on_error"
+    "warning"
+    "on_warning"
+    "success"
+    "on_success"
+    "info"
+    "on_info"
+  ];
+  rolesJson = lib.concatMapStrings (name: ",\n        \"${name}\": \"{${name}}\"") roles;
+
+  pywal16-full =
+    (pkgs.pywal16.override {
+      withColorthief = true;
+      withColorz = true;
+      withFastColorthief = true;
+      withHaishoku = true;
+      withModernColorthief = true;
+    }).overrideAttrs
+      (old: {
+        postPatch = (old.postPatch or "") + ''
+          cp ${frogixBackend} pywal/backends/frogix.py
+          substituteInPlace pywal/settings.py --replace-fail \
+            '__cache_version__ = "' \
+            '__cache_version__ = "${builtins.substring 0 8 (builtins.hashFile "sha256" frogixBackend)}-'
+          # keep the roles a backend returns ...
+          substituteInPlace pywal/colors.py --replace-fail \
+            '        colors = colors_to_dict(colors, img)' \
+            '        roles = getattr(colors, "roles", {})
+                  colors = colors_to_dict(colors, img)
+                  colors["special"].update(roles)'
+          # ... derive them for backends that return none ...
+          substituteInPlace pywal/export.py --replace-fail \
+            '    all_colors = {' \
+            '    from .backends.frogix import with_roles
+              colors = with_roles(colors)
+              all_colors = {'
+          # ... and save them where wal -R and vitrina read the palette
+          substituteInPlace pywal/templates/colors.json --replace-fail \
+            '"cursor": "{cursor}"' ${lib.escapeShellArg ''"cursor": "{cursor}"${rolesJson}''}
+        '';
+        propagatedBuildInputs = (old.propagatedBuildInputs or [ ]) ++ [
+          pkgs.python3.pkgs.numpy
+          pkgs.python3.pkgs.pillow
+        ];
+      });
+
+  backends = [
+    "wal"
+    "colorthief"
+    "fast_colorthief"
+    "modern_colorthief"
+    "haishoku"
+    "colorz"
+    "frogix"
+  ];
+  backendAssertion = name: {
+    assertion = builtins.elem cfg.${name} backends;
+    message = "frogix.pywal.${name}: '${cfg.${name}}' is not a backend pywal16-full ships (${lib.concatStringsSep ", " backends})";
   };
 
   # niri exits on a missing `include` — this lands in ${walCache}/niri-colors.kdl
@@ -52,6 +136,7 @@ let
   # wallpaper across login, unlock, and DPMS resume.
   riceWallpaperFile = "${config.home.homeDirectory}/.config/rice/wallpaper";
 
+  # For every light backend but frogix, which sets its own contrast.
   # pywal's -l palette gets the background/foreground right but keeps the
   # wallpaper's original accent hues, which were picked to sit on a dark
   # background. On a near-white bg the pale ones drop to ~1.3:1 (measured on
@@ -113,6 +198,10 @@ let
     for name in accents:
         data["colors"][name] = raise_to(data["colors"][name], 3.5, "#000000")
 
+    # the roles came from the unfixed colours; wal -R derives them again
+    keep = ("background", "foreground", "cursor")
+    data["special"] = {k: data["special"][k] for k in keep}
+
     with open(path, "w") as f:
         json.dump(data, f, indent=4)
   '';
@@ -137,17 +226,28 @@ let
     custom_palette=true
     color_scheme_path=${config.home.homeDirectory}/.config/${name}/colors/pywal.conf
     [Fonts]
-    general="Maple Mono NF,10,-1,5,50,0,0,0,0,0"
-    fixed="Maple Mono NF,10,-1,5,50,0,0,0,0,0"
+    general="${look.uiFont},11,-1,5,57,0,0,0,0,0"
+    fixed="${look.monoFont},10,-1,5,50,0,0,0,0,0"
   '';
 
   # rice-sync: make GTK and Qt match the mode file. Runs from set-wal and from
   # activation (the wal cache is wiped on impermanent hosts).
+  # see the header of wallpaper/pick.py
+  wal-pick = pkgs.writeShellApplication {
+    name = "wal-pick";
+    text = ''
+      export FROGIX_WALLPAPERS="''${FROGIX_WALLPAPERS_DIR:-${toString config.frogix.wallpapersDir}}"
+      export FROGIX_MATCH_MODE=${if cfg.matchMode then "1" else "0"}
+      exec ${pkgs.python3.withPackages (ps: [ ps.pillow ])}/bin/python3 ${./wallpaper/pick.py} "$@"
+    '';
+  };
+
   rice-sync = pkgs.writeShellApplication {
     name = "rice-sync";
     runtimeInputs = with pkgs; [
       coreutils
       dconf
+      findutils
       gnused
     ];
     text = ''
@@ -163,6 +263,59 @@ let
       fi
 
       mkdir -p "${walCache}"
+
+      # folder icons in the accent. toolkits only re-read an icon theme when its
+      # name changes, so two names take turns; the same palette keeps its theme.
+      if [ -r "${walCache}/roles.sh" ]; then
+        # shellcheck disable=SC1091
+        . "${walCache}/roles.sh"
+        current="" stamp=""
+        if [ -r "${walCache}/icons/current" ]; then
+          read -r current stamp < "${walCache}/icons/current" || true
+        fi
+        # shellcheck disable=SC2154
+        want="$accent$on_accent$icons-${builtins.baseNameOf apps.folderIcons}"
+        if [ "$want" != "$stamp" ] || [ ! -d "${walCache}/icons/$current" ]; then
+          if [ "$current" = "frogix-a" ]; then current="frogix-b"; else current="frogix-a"; fi
+          dir="${walCache}/icons/$current"
+          rm -rf "''${dir:?}"
+          mkdir -p "$dir"
+          cp -r --no-preserve=mode ${apps.folderIcons}/. "$dir"
+          back="$(printf '#%02x%02x%02x' $((16#''${accent:1:2} * 76 / 100)) $((16#''${accent:3:2} * 76 / 100)) $((16#''${accent:5:2} * 76 / 100)))"
+          find "$dir" -type f -exec sed -i -e "s/@front@/$accent/g" -e "s/@back@/$back/g" \
+            -e "s/@glyph@/$on_accent/g" -e "s/@paper@/#e4e4e4/g" \
+            -e "s/@name@/$current/" -e "s/@base@/$icons/" {} +
+          printf '%s %s\n' "$current" "$want" > "${walCache}/icons/current"
+        fi
+        icons="$current"
+      fi
+
+      # same trick for GTK: running apps read a theme again when its name changes,
+      # but never their own gtk.css. so the colours are part of the theme.
+      if [ -r "${walCache}/gtk-colors.css" ]; then
+        current="" stamp=""
+        if [ -r "${walCache}/themes/current" ]; then
+          read -r current stamp < "${walCache}/themes/current" || true
+        fi
+        want="$(md5sum < "${walCache}/gtk-colors.css" | cut -c1-32)-$gtk_theme"
+        if [ "$want" != "$stamp" ] || [ ! -d "${walCache}/themes/$current" ]; then
+          if [ "$current" = "frogix-a" ]; then current="frogix-b"; else current="frogix-a"; fi
+          dir="${walCache}/themes/$current"
+          mkdir -p "$dir/gtk-3.0" "$dir/gtk-4.0"
+          printf '[Desktop Entry]\nType=X-GNOME-Metatheme\nName=%s\n' "$current" > "$dir/index.theme"
+          for v in 3.0 4.0; do
+            cp "${walCache}/gtk-colors.css" "$dir/gtk-$v/colors.css"
+            # GTK asks for gtk-dark.css when an app prefers dark
+            for css in gtk.css gtk-dark.css; do
+              printf '@import url("file://%s/gtk-%s/gtk.css");\n@import url("colors.css");\n' \
+                "${pkgs.adw-gtk3}/share/themes/$gtk_theme" "$v" > "$dir/gtk-$v/$css"
+            done
+          done
+          printf '%s %s\n' "$current" "$want" > "${walCache}/themes/current"
+        fi
+        gtk_theme="$current"
+      fi
+
       render() {
         sed -e "s/adw-gtk3-dark/$gtk_theme/" -e "s/Papirus-Dark/$icons/" \
           -e "s/^\(gtk-application-prefer-dark-theme\)=.*/\1=$prefer_dark/" \
@@ -179,6 +332,31 @@ let
         if [ -d "$dir" ]; then
           touch "$dir/.rice-sync" && rm -f "$dir/.rice-sync"
         fi
+      done
+
+      # these two only load themes from their own folder, and watch it, so they
+      # get a copy instead of a link. pick "frogix" once in the app's settings.
+      if [ -d "${config.xdg.configHome}/herdr-app" ] && [ -r "${walCache}/herdr.json" ]; then
+        mkdir -p "${config.xdg.configHome}/herdr-app/themes"
+        cat "${walCache}/herdr.json" > "${config.xdg.configHome}/herdr-app/themes/frogix.json"
+      fi
+      if [ -d "${config.xdg.configHome}/feishin" ] && [ -r "${walCache}/feishin.json" ]; then
+        mkdir -p "${config.xdg.configHome}/feishin/Themes"
+        sed "s/@mode@/$mode/" "${walCache}/feishin.json" > "${config.xdg.configHome}/feishin/Themes/frogix.json"
+      fi
+
+      # Firefox names its profile folders itself, so the links can't be
+      # home.file entries. a stylesheet someone wrote by hand is left alone.
+      for prefs in "$HOME"/.mozilla/firefox/*/prefs.js "${config.xdg.configHome}"/mozilla/firefox/*/prefs.js; do
+        [ -e "$prefs" ] || continue
+        chrome="$(dirname "$prefs")/chrome"
+        mkdir -p "$chrome"
+        for part in Chrome Content; do
+          css="$chrome/user$part.css"
+          if [ ! -e "$css" ] && [ ! -L "$css" ]; then
+            ln -s "${walCache}/firefox-''${part,,}.css" "$css"
+          fi
+        done
       done
 
       # activation can run without a session bus address; dconf needs one to
@@ -198,73 +376,81 @@ let
     '';
   };
 
-  set-wal = (
-    pkgs.writeShellApplication {
-      name = "set-wal";
-      runtimeInputs =
-        with pkgs;
-        [
-          pywal16-full
-          awww
-          procps
-          pywalfox-native
-          glib # gsettings/glib runtime (kept for the pywalfox path)
-          rice-sync
-          python3
-          coreutils
-          gnused
-        ]
-        ++ lib.optionals config.frogix.niri.enable [ niri ]
-        ++ lib.optionals config.frogix.tmux.enable [ tmux ]
-        ++ lib.optionals config.frogix.emacs.enable [ config.programs.doom-emacs.emacs ];
-      text = ''
-        set -euo pipefail
-
-        if [ "$#" -lt 1 ]; then
-          echo "usage: set-wal <image-or-pywal-args...>" >&2
-          exit 2
+  # finds niri for scripts that run outside its session (timers, activation)
+  niriSocket = ''
+    if [ -z "''${NIRI_SOCKET:-}" ]; then
+      for s in "''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/niri.*.sock; do
+        if [ -S "$s" ]; then
+          export NIRI_SOCKET="$s"
+          break
         fi
+      done
+    fi
+  '';
 
-        if [ -f "$1" ]; then
-          wall_file="${riceWallpaperFile}"
-          mkdir -p "$(dirname "$wall_file")"
-          printf '%s\n' "$1" > "$wall_file"
-        fi
+  # rice-apply: move the palette set-wal prepared into place and tell every
+  # running app. Visible the moment it starts, so it is short and does nothing
+  # that can be done beforehand; vitrina hides it behind a picture of the screen.
+  rice-apply = pkgs.writeShellApplication {
+    name = "rice-apply";
+    runtimeInputs =
+      with pkgs;
+      [
+        awww
+        coreutils
+        findutils
+        procps
+        pywalfox-native
+        rice-sync
+        util-linux
+      ]
+      ++ lib.optionals config.frogix.niri.enable [ niri ]
+      ++ lib.optionals config.frogix.tmux.enable [ tmux ]
+      ++ lib.optionals config.frogix.emacs.enable [ config.programs.doom-emacs.emacs ];
+    text = ''
+      [ -r "${walNext}/colors.json" ] || exit 1
+      mkdir -p "${walCache}"
 
-        mode_file="${riceModeFile}"
-        mode="dark"
-        if [ -r "$mode_file" ]; then
-          mode="$(tr -d '[:space:]' < "$mode_file")"
-        fi
-        if [ "$mode" != "light" ]; then
-          mode="dark"
-        fi
+      # wait for a palette that is still being written
+      exec 9> "${walNext}/lock"
+      flock -w 2 9 || true
+      find "${walNext}" -maxdepth 1 -type f ! -name lock -exec cp -t "${walCache}" {} +
+      flock -u 9
 
-        # dark palettes come from the k-means backend (frogix.pywal.darkBackend);
-        # wal's background darkening muddies bright wallpapers. light mode always
-        # uses wal — its derived background behaves there and modeFix expects it.
-        if [ "$mode" = "light" ]; then
-          wal_args=(--backend wal -l -n)
-        else
-          wal_args=(--backend ${cfg.darkBackend} -n)
-        fi
-        wal "''${wal_args[@]}" -i "$@" || true
-
-        if [ "$mode" = "light" ]; then
-          python3 ${modeFix} "$HOME/.cache/wal/colors.json" || true
-          # -R re-exports every template (kitty, niri, gtk, qt, emacs, ...) from
-          # the contrast-patched palette; -n leaves the wallpaper alone.
-          wal -R -n -q || true
-        fi
-
-        # Fire independent consumer reloads in parallel so wallpaper / mode
-        # switches feel immediate instead of serializing on qutebrowser IPC.
-        pids=()
-        (rice-sync || true) &
+      pids=()
+      # each app gets a moment, but none can hold up the rest
+      tell() {
+        (timeout 1.5 "$@" > /dev/null 2>&1 || true) &
         pids+=($!)
+      }
 
-        (awww img "$1" --transition-type any --transition-duration 2 --transition-fps 180 || true) &
+      tell rice-sync
+      # the wave or the fade over the screen is the transition
+      if [ -s "${walCache}/wal" ]; then
+        (awww img "$(head -n1 "${walCache}/wal")" --transition-type none || true) &
         pids+=($!)
+      fi
+      # the login screen wears the last theme (modules/system/display.nix). it
+      # can't read a home folder, so it gets copies
+      login="/var/lib/frogix-login"
+      if [ -w "$login" ] && [ -r "${walCache}/login.conf" ]; then
+        (
+          cp "$(head -n1 "${walCache}/wal")" "$login/.picture" && chmod 644 "$login/.picture" && mv "$login/.picture" "$login/picture"
+          install -m 644 "${walCache}/login.conf" "$login/.theme.conf" && mv "$login/.theme.conf" "$login/theme.conf"
+        ) > /dev/null 2>&1 &
+        pids+=($!)
+      fi
+      # open terminals, kitty and X resources, the way pywal does it itself
+      tell ${pkgs.python3.interpreter} ${pkgs.writeText "wal-reload.py" ''
+        import sys
+
+        sys.path.insert(0, "${pywal16-full}/${pkgs.python3.sitePackages}")
+        from pywal import reload, sequences, theme
+        from pywal.settings import CACHE_DIR
+
+        sequences.send(theme.file(CACHE_DIR + "/colors.json"))
+        reload.env(tty_reload=False)
+      ''}
 
         ${lib.optionalString config.frogix.qutebrowser.enable ''
           # a running qutebrowser watches this file and applies just the changed
@@ -274,28 +460,12 @@ let
 
         ${lib.optionalString config.frogix.niri.enable ''
           # niri only auto-reloads on config.kdl edits, not on this include.
-          (
-            niri_sock="''${NIRI_SOCKET:-}"
-            if [ -z "$niri_sock" ]; then
-              niri_dir="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-              for s in "$niri_dir"/niri.*.sock; do
-                if [ -S "$s" ]; then
-                  niri_sock="$s"
-                  break
-                fi
-              done
-            fi
-            if [ -n "$niri_sock" ]; then
-              NIRI_SOCKET="$niri_sock" niri msg action reload-config >/dev/null 2>&1 || true
-            fi
-          ) &
-          pids+=($!)
+          ${niriSocket}
+          tell niri msg action reload-config
         ''}
 
-        # pywalfox only has a target when firefox exists; never abort set-wal
-        # over it (set -e is on).
-        (pywalfox update || true) &
-        pids+=($!)
+        # only has a target when Firefox runs with the pywalfox extension
+        tell pywalfox update
 
         ${lib.optionalString config.frogix.vesktop.enable ''
           # Vencord watches ~/.config/vesktop/themes/ with fs.watch (inotify),
@@ -314,12 +484,9 @@ let
           pids+=($!)
         ''}
 
-        (
-          if command -v emacsclient >/dev/null 2>&1; then
-            emacsclient --eval '(load-file "~/.config/emacs/pywal.el")' >/dev/null 2>&1 || true
-          fi
-        ) &
-        pids+=($!)
+        if command -v emacsclient > /dev/null 2>&1; then
+          tell emacsclient --eval '(load-file "~/.config/emacs/pywal.el")'
+        fi
 
         ${lib.optionalString config.frogix.tmux.enable ''
           # reload tmux's config so its run-shell re-sources the colors.sh wal
@@ -338,9 +505,86 @@ let
         for pid in "''${pids[@]}"; do
           wait "$pid" || true
         done
-      '';
-    }
-  );
+    '';
+  };
+
+  # set-wal <image>: works out the palette on the side, then changes the whole
+  # desktop in one go. RICE_STYLE=fade is for changes nobody asked for.
+  set-wal = pkgs.writeShellApplication {
+    name = "set-wal";
+    runtimeInputs =
+      with pkgs;
+      [
+        coreutils
+        python3
+        pywal16-full
+        rice-apply
+        util-linux
+      ]
+      ++ lib.optionals config.frogix.niri.enable [ niri ]
+      ++ lib.optionals config.frogix.vitrina.enable [ quickshell ];
+    text = ''
+      if [ "$#" -lt 1 ]; then
+        echo "usage: set-wal <image-or-pywal-args...>" >&2
+        exit 2
+      fi
+
+      if [ -f "$1" ]; then
+        wall_file="${riceWallpaperFile}"
+        mkdir -p "$(dirname "$wall_file")"
+        printf '%s\n' "$1" > "$wall_file"
+      fi
+
+      mode="dark"
+      if [ -r "${riceModeFile}" ]; then
+        mode="$(tr -d '[:space:]' < "${riceModeFile}")"
+      fi
+
+      # frogix.pywal.darkBackend / lightBackend. -s -t -e: rice-apply does the
+      # telling, once everything is ready.
+      if [ "$mode" = "light" ]; then
+        wal_args=(--backend ${cfg.lightBackend} -l)
+      else
+        mode="dark"
+        wal_args=(--backend ${cfg.darkBackend})
+      fi
+
+      # palettes already worked out are shared with plain `wal`
+      mkdir -p "${walNext}" "${walCache}/schemes"
+      ln -sfn "${walCache}/schemes" "${walNext}/schemes"
+      export PYWAL_CACHE_DIR="${walNext}"
+
+      exec 9> "${walNext}/lock"
+      flock 9
+      if ! wal "''${wal_args[@]}" -n -s -t -e -q -i "$@"; then
+        echo "set-wal: no palette for $1, keeping the current colours" >&2
+        # still show the picture that was asked for
+        if [ -f "$1" ]; then printf '%s' "$1" > "${walNext}/wal"; fi
+      ${lib.optionalString (cfg.lightBackend != "frogix") ''
+        elif [ "$mode" = "light" ]; then
+          # the second run renders every template from the repaired palette
+          python3 ${modeFix} "${walNext}/colors.json" && wal -R -n -s -t -e -q || true
+      ''}
+      fi
+      flock -u 9
+      exec 9>&-
+      unset PYWAL_CACHE_DIR
+
+      ${lib.optionalString config.frogix.vitrina.enable ''
+        # see vitrina/ThemeWave.qml. it runs rice-apply when the screen is covered
+        if [ "$(timeout 2 quickshell ipc --any-display -p "${config.xdg.configHome}/vitrina" call vitrina retheme \
+          "''${RICE_STYLE:-wave}" "$(command -v rice-apply)" 2> /dev/null)" = "ok" ]; then
+          exit 0
+        fi
+      ''}
+      ${lib.optionalString config.frogix.niri.enable ''
+        # no shell running: niri can at least hold the screen and cross-fade
+        ${niriSocket}
+        niri msg action do-screen-transition --delay-ms 400 > /dev/null 2>&1 || true
+      ''}
+      rice-apply
+    '';
+  };
 
   # rice-mode [light|dark|auto|toggle] — no argument prints the current mode.
   # Flips the marker and re-derives the palette from the wallpaper on screen.
@@ -410,8 +654,10 @@ let
         wall="$(sed -n 's/.*"wallpaper": *"\(.*\)",*$/\1/p' "$HOME/.cache/wal/colors.json" 2>/dev/null | head -n1)"
       fi
       if [ -z "$wall" ] || [ ! -f "$wall" ]; then
-        wall="$(find ${lib.escapeShellArg (toString config.frogix.wallpapersDir)} -type f | shuf -n 1)"
+        wall="$(wal-pick || true)"
       fi
+      # sunrise and sunset are not something you clicked
+      if [ "$action" = "sync" ]; then export RICE_STYLE=fade; fi
       set-wal "$wall"
 
       echo "rice mode: $want"
@@ -435,11 +681,13 @@ let
       gnused
       rice-mode
       set-wal
+      wal-pick
     ];
     text = ''
       set -euo pipefail
 
       mode="''${1:-login}"
+      export RICE_STYLE=fade
 
       shuffle_enabled() {
         # Static Nix knob: 0 disables periodic shuffle completely.
@@ -479,7 +727,7 @@ let
       }
 
       random_wallpaper() {
-        find ${lib.escapeShellArg (toString config.frogix.wallpapersDir)} -type f | shuf -n 1
+        wal-pick || true
       }
 
       case "$mode" in
@@ -529,16 +777,41 @@ in
 
   options.frogix.pywal.darkBackend = lib.mkOption {
     type = lib.types.str;
-    default = "colorz";
+    default = "frogix";
     description = ''
-      Backend pywal uses to extract dark-mode palettes. Light mode always uses wal.
+      Backend pywal uses to extract dark-mode palettes.
 
-      wal derives the background by darkening the darkest quantized colour, which
-      on bright or pastel wallpapers lands on murky desaturated tones (measured
-      `#1f2921` on the bundled wallpaper, 2026-11-17). The k-means backends keep the
-      background anchored near-black with bolder accents, so dark mode defaults to
-      colorz. Must name a backend pywal16-full ships: wal, colorthief,
-      fast_colorthief, modern_colorthief, haishoku or colorz.
+      frogix is this repo's own engine. It takes only the hues from the wallpaper
+      and sets lightness itself: the background is equally dark for every
+      wallpaper, everything is readable, and the terminal gets 12 different
+      colours that match their names, so red is always a red.
+
+      The others follow the wallpaper more literally. The k-means ones, such as
+      colorz, keep the background near black; wal can turn murky on bright or
+      pastel wallpapers.
+
+      Must name a backend pywal16-full ships: wal, colorthief, fast_colorthief,
+      modern_colorthief, haishoku, colorz or frogix.
+    '';
+  };
+
+  options.frogix.pywal.lightBackend = lib.mkOption {
+    type = lib.types.str;
+    default = "frogix";
+    description = ''
+      Backend pywal uses to extract light-mode palettes. Takes the same names as
+      `frogix.pywal.darkBackend`. Accents from every backend but frogix are
+      darkened afterwards until they are readable on the light background.
+    '';
+  };
+
+  options.frogix.pywal.matchMode = lib.mkOption {
+    type = lib.types.bool;
+    default = true;
+    description = ''
+      shuffle to wallpapers that suit the current mode: darker pictures in dark
+      mode, brighter ones in light mode. Wallpapers you pick yourself are never
+      affected
     '';
   };
 
@@ -550,26 +823,21 @@ in
 
   config = lib.mkIf cfg.enable {
 
-    # the knob must name a backend this module's pywal16-full actually provides;
+    # the knobs must name a backend this module's pywal16-full actually provides;
     # anything else would fail silently inside set-wal's `|| true` and leave a
     # stale palette behind
     assertions = [
-      {
-        assertion = builtins.elem cfg.darkBackend [
-          "wal"
-          "colorthief"
-          "fast_colorthief"
-          "modern_colorthief"
-          "haishoku"
-          "colorz"
-        ];
-        message = "frogix.pywal.darkBackend: '${cfg.darkBackend}' is not a backend pywal16-full ships (wal, colorthief, fast_colorthief, modern_colorthief, haishoku, colorz)";
-      }
+      (backendAssertion "darkBackend")
+      (backendAssertion "lightBackend")
     ];
 
     home.packages = [
+      # shadows the plain pywal16 from frogix.packages, which knows neither the
+      # frogix backend nor the roles the templates below use
+      pywal16-full
       set-wal
       rice-mode
+      wal-pick
       wal-restore
     ];
 
@@ -604,13 +872,13 @@ in
             name = "wal-cycle";
             runtimeInputs = [
               pkgs.coreutils
-              pkgs.findutils
               set-wal
+              wal-pick
             ];
             text = ''
-              wall="$(find ${lib.escapeShellArg (toString config.frogix.wallpapersDir)} -type f | shuf -n 1)"
+              wall="$(wal-pick || true)"
               [ -n "$wall" ] || exit 0
-              exec set-wal "$wall"
+              RICE_STYLE=fade exec set-wal "$wall"
             '';
           }
         );
@@ -645,14 +913,11 @@ in
       gtk-theme-name = config.gtk.theme.name;
       gtk-icon-theme-name = config.gtk.iconTheme.name;
     };
-    gtk.gtk3.extraCss = ''
-      @import url("file://${walCache}/gtk-colors.css");
-    '';
     gtk.gtk4.extraCss = ''
       @import url("file://${walCache}/gtk-colors.css");
     '';
 
-    xdg.configFile = {
+    xdg.configFile = apps.templates // {
       "gtk-3.0/settings.ini" = lib.mkIf config.frogix.gtk.enable {
         source = lib.mkForce (config.lib.file.mkOutOfStoreSymlink "${walCache}/gtk3-settings.ini");
       };
@@ -671,100 +936,113 @@ in
         @define-color theme_fg_color {foreground};
         @define-color theme_base_color {background};
         @define-color theme_text_color {foreground};
-        @define-color theme_selected_bg_color {color1};
-        @define-color theme_selected_fg_color {foreground};
-        @define-color insensitive_bg_color {color0};
-        @define-color insensitive_fg_color {color8};
-        @define-color insensitive_base_color {color0};
+        @define-color theme_selected_bg_color {accent};
+        @define-color theme_selected_fg_color {on_accent};
+        @define-color insensitive_bg_color {line};
+        @define-color insensitive_fg_color {faint};
+        @define-color insensitive_base_color {line};
         @define-color theme_unfocused_bg_color {background};
-        @define-color theme_unfocused_fg_color {color8};
-        @define-color theme_unfocused_base_color {color0};
-        @define-color theme_unfocused_selected_bg_color {color8};
-        @define-color borders {color8};
-        @define-color unfocused_borders {color0};
-        @define-color warning_color {color3};
-        @define-color error_color {color1};
-        @define-color success_color {color2};
+        @define-color theme_unfocused_fg_color {subtle};
+        @define-color theme_unfocused_base_color {background};
+        @define-color theme_unfocused_selected_bg_color {selection};
+        @define-color theme_unfocused_selected_fg_color {on_selection};
+        @define-color borders {border};
+        @define-color unfocused_borders {border};
 
         /* libadwaita / adw-gtk3 vars */
-        @define-color accent_bg_color {color1};
-        @define-color accent_fg_color {background};
-        @define-color accent_color {color1};
+        @define-color accent_bg_color {accent};
+        @define-color accent_fg_color {on_accent};
+        @define-color accent_color {accent};
+        @define-color error_bg_color {error};
+        @define-color error_fg_color {on_error};
+        @define-color error_color {error};
+        @define-color destructive_bg_color {error};
+        @define-color destructive_fg_color {on_error};
+        @define-color destructive_color {error};
+        @define-color warning_bg_color {warning};
+        @define-color warning_fg_color {on_warning};
+        @define-color warning_color {warning};
+        @define-color success_bg_color {success};
+        @define-color success_fg_color {on_success};
+        @define-color success_color {success};
         @define-color window_bg_color {background};
         @define-color window_fg_color {foreground};
         @define-color view_bg_color {background};
         @define-color view_fg_color {foreground};
-        @define-color headerbar_bg_color {background};
+        @define-color headerbar_bg_color {raised};
         @define-color headerbar_fg_color {foreground};
-        @define-color headerbar_border_color {color8};
-        @define-color card_bg_color {color0};
+        @define-color headerbar_backdrop_color {background};
+        @define-color headerbar_border_color {border};
+        @define-color card_bg_color {raised};
         @define-color card_fg_color {foreground};
-        @define-color popover_bg_color {color0};
+        @define-color popover_bg_color {overlay};
         @define-color popover_fg_color {foreground};
-        @define-color dialog_bg_color {background};
+        @define-color dialog_bg_color {overlay};
         @define-color dialog_fg_color {foreground};
-        @define-color sidebar_bg_color {color0};
+        @define-color sidebar_bg_color {sunken};
         @define-color sidebar_fg_color {foreground};
+        @define-color sidebar_backdrop_color {sunken};
 
-        /* vitrina polish — match the quickshell island */
+        /* shape, from frogix.look */
         headerbar, .titlebar {
             box-shadow: none;
-            border-bottom: 1px solid alpha(@accent_color, 0.22);
+            border-bottom: none;
         }
 
-        button, entry, spinbutton, dropdown, menubutton > button, .card {
-            border-radius: 10px;
+        button, entry, spinbutton, dropdown > button, combobox button {
+            border-radius: ${px look.radius.control}px;
+            transition: background-color 140ms ease, box-shadow 140ms ease;
         }
 
-        popover > contents, popover.background {
-            border-radius: 12px;
-            border: 1px solid alpha(@accent_color, 0.22);
+        .card, list.boxed-list, frame > border {
+            border-radius: ${px look.radius.card}px;
+            box-shadow: none;
         }
 
-        *:selected, *:selected:focus {
-            background-color: alpha(@accent_color, 0.30);
-            color: @theme_fg_color;
+        popover > contents, popover.background, menu, .menu {
+            border-radius: ${px look.radius.card}px;
+            border: none;
+        }
+
+        menuitem, modelbutton, row, .navigation-sidebar > row {
+            border-radius: ${px look.radius.control}px;
+        }
+
+        row:selected, treeview.view:selected, .navigation-sidebar > row:selected,
+        .sidebar .view:selected, menuitem:hover {
+            background-color: {accent};
+            color: {on_accent};
+        }
+
+        paned > separator {
+            background-color: transparent;
         }
 
         tooltip, tooltip.background {
-            border-radius: 8px;
-            border: 1px solid alpha(@accent_color, 0.22);
-        }
-      '';
-
-      # rofi palette for the "vitrina" rofi theme (modules/home-manager/rofi-vitrina.rasi).
-      # rasi has no alpha() function, so the soft variants are hex + 2-digit alpha,
-      # which rofi parses as #RRGGBBAA.
-      "wal/templates/rofi-colors.rasi".text = ''
-        /* Generated by pywal — rofi palette for the vitrina theme */
-        * {
-            vt-bg: {background};
-            vt-bg0: {color0};
-            vt-fg: {foreground};
-            vt-accent: {color1};
-            vt-accent2: {color2};
-            vt-muted: {color8};
-            vt-accent-3d: {color1}3d;
-            vt-accent-45: {color1}45;
-            vt-accent-26: {color1}26;
-            vt-accent-14: {color1}14;
-            vt-fg-0a: {foreground}0a;
-            vt-fg-14: {foreground}14;
+            border-radius: ${px look.radius.control}px;
+            border: none;
         }
       '';
 
       # vitrina lock screen (hyprlock). the whole config is templated because
       # hyprlock has no colour-only include: niri.nix symlinks
       # ~/.config/hypr/hyprlock.conf at ${walCache}/hyprlock.conf.
+      "wal/templates/login.conf".text = ''
+        [General]
+        Background="{background}"
+        Foreground="{foreground}"
+        Accent="{accent}"
+        AccentText="{on_accent}"
+        Field="{raised}"
+        Error="{error}"
+        Picture="/var/lib/frogix-login/picture"
+      '';
       "wal/templates/hyprlock.conf".text = ''
         # vitrina lock screen — generated by pywal
-        $vt_bg = rgba({background.strip}f2)
-        $vt_scrim = rgba({background.strip}9e)
+        $vt_scrim = rgba({background.strip}8c)
         $vt_fg = rgba({foreground.strip}ff)
-        $vt_muted = rgba({color8.strip}ff)
-        $vt_accent = rgba({color1.strip}ff)
-        $vt_accent_soft = rgba({color1.strip}45)
-        $vt_font = Maple Mono NF
+        $vt_accent = rgba({accent.strip}ff)
+        $vt_font = ${look.uiFont}
 
         general {
             hide_cursor = true
@@ -801,44 +1079,35 @@ in
             position = 0, 0
         }
 
-        shape {
-            monitor = ${config.frogix.screens.main}
-            size = 470, 300
-            color = $vt_bg
-            rounding = 22
-            border_size = 1
-            border_color = rgba({color1.strip}66)
-            position = 0, 0
-        }
-
         label {
             monitor = ${config.frogix.screens.main}
             text = cmd[update:1000] date +"%H:%M"
-            font_family = $vt_font
-            font_size = 56
+            font_family = $vt_font ExtraBold
+            font_size = 130
             color = $vt_fg
-            position = 0, 62
+            position = 0, 150
+            shadow_passes = 0
         }
 
         label {
             monitor = ${config.frogix.screens.main}
             text = cmd[update:60000] date +"%A %-d %B"
             font_family = $vt_font
-            font_size = 13
-            color = rgba({foreground.strip}b3)
-            position = 0, -6
+            font_size = 22
+            color = $vt_fg
+            position = 0, 40
         }
 
         input-field {
             monitor = ${config.frogix.screens.main}
-            size = 340, 50
-            position = 0, -84
-            rounding = 12
-            outline_thickness = 1
-            inner_color = rgba({foreground.strip}0a)
-            outer_color = $vt_accent_soft
+            size = 320, 58
+            position = 0, -70
+            rounding = -1
+            outline_thickness = 3
+            inner_color = rgba({raised.strip}ff)
+            outer_color = rgba({raised.strip}ff)
             check_color = $vt_accent
-            fail_color = rgba({color2.strip}ff)
+            fail_color = rgba({error.strip}ff)
             font_color = $vt_fg
             font_family = $vt_font
             placeholder_text = Password
@@ -849,18 +1118,22 @@ in
       "wal/templates/niri-colors.kdl".text = ''
         layout {
           background-color "{background}"
-          gaps 9
+          gaps ${px look.gap}
           focus-ring {
-              active-color "{color1}"
+              active-color "{accent}"
               inactive-color "#00000000"
-              urgent-color "{color7}"
+              urgent-color "{error}"
               width 3
           }
           border {
               width 0
           }
           shadow {
-              color "{background}80"
+              on
+              softness 36
+              spread 2
+              offset x=0 y=8
+              color "#00000066"
           }
         }
       '';
@@ -870,14 +1143,21 @@ in
         background         {background}
         cursor             {cursor}
 
-        active_tab_foreground     {background}
-        active_tab_background     {foreground}
-        inactive_tab_foreground   {foreground}
-        inactive_tab_background   {background}
+        cursor_text_color  {background}
+        url_color          {accent}
 
-        active_border_color   {foreground}
-        inactive_border_color {background}
-        bell_border_color     {color1}
+        selection_foreground {on_selection}
+        selection_background {selection}
+
+        tab_bar_background        {sunken}
+        active_tab_foreground     {on_accent}
+        active_tab_background     {accent}
+        inactive_tab_foreground   {subtle}
+        inactive_tab_background   {sunken}
+
+        active_border_color   {accent}
+        inactive_border_color {border}
+        bell_border_color     {warning}
 
         color0       {color0}
         color8       {color8}
@@ -897,9 +1177,30 @@ in
         color15      {color15}
       '';
 
+      # the roles as shell variables, for tmux.nix
+      "wal/templates/roles.sh".text = lib.concatMapStrings (name: "${name}='{${name}}'\n") roles;
+
       # Vitrina Discord theme — standalone pywal template with automatic
       # horizontal/vertical layout switching (modules/home-manager/vesktop-vitrina.css).
-      "wal/templates/vesktop.css".source = ./vesktop-vitrina.css;
+      "wal/templates/vesktop.css".text =
+        builtins.replaceStrings
+          [
+            "--vt-gap:       6px;"
+            "--vt-radius:    16px;"
+            "--vt-radius-sm: 14px;"
+            "--vt-radius: 16px;"
+            "'Nunito'"
+            "'Maple Mono NF'"
+          ]
+          [
+            "--vt-gap:       ${px look.gap}px;"
+            "--vt-radius:    ${px look.radius.window}px;"
+            "--vt-radius-sm: ${px look.radius.control}px;"
+            "--vt-radius: ${px look.radius.window}px;"
+            "'${look.uiFont}'"
+            "'${look.monoFont}'"
+          ]
+          (builtins.readFile ./vesktop-vitrina.css);
       # qt5ct / qt6ct palette (fusion style + custom colors).
       # exported by wal to ~/.cache/wal/qt-colors.conf on every set-wal run,
       # then symlinked into both qt5ct/colors/ and qt6ct/colors/ below.
@@ -909,16 +1210,16 @@ in
       # norole, tooltipbase, tooltiptext, placeholdertext.
       "wal/templates/qt-colors.conf".text = ''
         [ColorScheme]
-        active_colors={foreground}, {color0}, {color8}, {color8}, {color0}, {color8}, {foreground}, {color15}, {foreground}, {background}, {background}, {color0}, {color1}, {background}, {color6}, {color5}, {color0}, {background}, {color0}, {foreground}, {color8}
-        disabled_colors={color8}, {color0}, {color8}, {color8}, {color0}, {color8}, {color8}, {color15}, {color8}, {background}, {background}, {color0}, {color8}, {color8}, {color8}, {color8}, {color0}, {background}, {color0}, {color8}, {color8}
-        inactive_colors={foreground}, {color0}, {color8}, {color8}, {color0}, {color8}, {foreground}, {color15}, {foreground}, {background}, {background}, {color0}, {color1}, {background}, {color6}, {color5}, {color0}, {background}, {color0}, {foreground}, {color8}
+        active_colors={foreground}, {raised}, {raised}, {raised}, {sunken}, {border}, {foreground}, {foreground}, {foreground}, {background}, {background}, {background}, {accent}, {on_accent}, {info}, {third}, {line}, {background}, {overlay}, {foreground}, {faint}
+        disabled_colors={faint}, {raised}, {raised}, {raised}, {sunken}, {border}, {faint}, {faint}, {faint}, {background}, {background}, {background}, {border}, {subtle}, {faint}, {faint}, {line}, {background}, {overlay}, {faint}, {faint}
+        inactive_colors={foreground}, {raised}, {raised}, {raised}, {sunken}, {border}, {foreground}, {foreground}, {foreground}, {background}, {background}, {background}, {selection}, {on_selection}, {info}, {third}, {line}, {background}, {overlay}, {foreground}, {faint}
       '';
 
       "wal/templates/emacs.el".text =
         #elisp
         ''
           (setq doom-font (font-spec :family "Maple Mono NF" :size 14))
-          (setq doom-variable-pitch-font (font-spec :family "Noto Sans" :size 14))
+          (setq doom-variable-pitch-font (font-spec :family "${look.uiFont}" :size 15))
           (setq nerd-icons-font-family "Maple Mono NF")
           (setq doom-symbol-font (font-spec :family "Maple Mono NF"))
 
@@ -926,31 +1227,59 @@ in
           (set-face-attribute 'font-lock-function-name-face nil :slant 'italic)
           (set-face-attribute 'font-lock-variable-name-face nil :slant 'italic)
 
+          ;; the same breathing room as kitty's window_padding_width
+          (setf (alist-get 'internal-border-width default-frame-alist) ${px look.padding})
+          (dolist (frame (frame-list))
+            (when (display-graphic-p frame)
+              (set-frame-parameter frame 'internal-border-width ${px look.padding})))
+
           (defun frogix/apply-pywal-theme ()
             (custom-set-faces!
               `(default                              :background "{background}" :foreground "{foreground}")
-              `(region                               :background "{color8}")
-              `(hl-line                              :background "{color0}")
-              `(solaire-default-face                 :background "{background}")
-              `(solaire-hl-line-face                 :background "{color0}")
-              `(solaire-mode-line-face               :background "{color0}")
-              `(solaire-mode-line-inactive-face      :background "{background}")
-              `(mode-line                            :background "{color0}"   :foreground "{foreground}")
-              `(mode-line-inactive                   :background "{background}" :foreground "{color8}")
+              `(cursor                               :background "{accent}")
+              `(region                               :background "{selection}")
+              `(hl-line                              :background "{line}")
+              `(solaire-default-face                 :background "{sunken}")
+              `(solaire-hl-line-face                 :background "{line}")
+              `(solaire-mode-line-face               :background "{raised}")
+              `(solaire-mode-line-inactive-face      :background "{sunken}")
+              `(mode-line                            :background "{raised}" :foreground "{foreground}" :family "${look.uiFont}" :box (:line-width 8 :color "{raised}"))
+              `(mode-line-active                     :background "{raised}" :foreground "{foreground}" :family "${look.uiFont}" :box (:line-width 8 :color "{raised}"))
+              `(mode-line-inactive                   :background "{background}" :foreground "{faint}" :family "${look.uiFont}" :box (:line-width 8 :color "{background}"))
+              `(fringe                               :background "{background}")
+              `(internal-border                      :background "{background}")
+              `(window-divider                       :foreground "{border}")
+              `(window-divider-first-pixel           :foreground "{background}")
+              `(window-divider-last-pixel            :foreground "{background}")
+              `(tooltip                              :background "{overlay}" :foreground "{foreground}")
+              `(company-tooltip                      :background "{raised}" :foreground "{foreground}")
+              `(company-tooltip-selection            :background "{accent}" :foreground "{on_accent}")
+              `(company-tooltip-common               :foreground "{accent}")
+              `(vertico-current                      :background "{selection}" :foreground "{on_selection}")
+              `(magit-section-highlight              :background "{raised}")
+              `(isearch                              :background "{accent}" :foreground "{on_accent}")
+              `(lazy-highlight                       :background "{second_bg}" :foreground "{on_second_bg}")
+              `(line-number                          :foreground "{faint}")
+              `(line-number-current-line             :foreground "{accent}")
+              `(vertical-border                      :background "{border}" :foreground "{border}")
               '(doom-modeline-buffer-file            :background unspecified)
               '(doom-modeline-buffer-path            :background unspecified)
               '(doom-modeline-buffer-modified        :background unspecified)
               '(doom-modeline-project-dir            :background unspecified)
               '(doom-modeline-info                   :background unspecified)
               '(doom-modeline-warning                :background unspecified)
-              `(minibuffer-prompt                    :foreground "{color4}")
-              `(font-lock-keyword-face               :foreground "{color5}")
-              `(font-lock-type-face                  :foreground "{color3}")
-              `(font-lock-constant-face              :foreground "{color9}")
-              `(font-lock-string-face                :foreground "{color2}")
-              `(font-lock-comment-face               :foreground "{color8}")
-              `(font-lock-variable-name-face         :foreground "{color1}")
-              `(font-lock-function-name-face         :foreground "{color4}")))
+              `(error                                :foreground "{error}")
+              `(warning                              :foreground "{warning}")
+              `(success                              :foreground "{success}")
+              `(link                                 :foreground "{info}")
+              `(minibuffer-prompt                    :foreground "{accent}")
+              `(font-lock-keyword-face               :foreground "{accent}")
+              `(font-lock-type-face                  :foreground "{third}")
+              `(font-lock-constant-face              :foreground "{second}")
+              `(font-lock-string-face                :foreground "{second}")
+              `(font-lock-comment-face               :foreground "{faint}")
+              `(font-lock-variable-name-face         :foreground "{foreground}")
+              `(font-lock-function-name-face         :foreground "{accent_soft}")))
 
           (defvar frogix/font-reloaded nil)
 
@@ -984,6 +1313,9 @@ in
 
         '';
 
+      "bottom/bottom.toml" = lib.mkIf config.programs.bottom.enable {
+        source = lib.mkForce (config.lib.file.mkOutOfStoreSymlink "${walCache}/bottom.toml");
+      };
       "emacs/pywal.el".source = config.lib.file.mkOutOfStoreSymlink "${walCache}/emacs.el";
       "vesktop/themes/custom.css" = lib.mkIf config.frogix.vesktop.enable {
         source = config.lib.file.mkOutOfStoreSymlink "${walCache}/vesktop.css";
@@ -998,11 +1330,33 @@ in
       "qt6ct/qt6ct.conf".source = config.lib.file.mkOutOfStoreSymlink "${walCache}/qt6ct.conf";
     };
 
+    # rendered by wal instead of home-manager, so they follow the wallpaper
+    home.file = lib.mkIf config.programs.starship.enable {
+      ${config.programs.starship.configPath}.source = lib.mkForce (
+        config.lib.file.mkOutOfStoreSymlink "${walCache}/starship.toml"
+      );
+    };
+    xdg.dataFile =
+      lib.genAttrs [ "icons/frogix-a" "icons/frogix-b" "themes/frogix-a" "themes/frogix-b" ]
+        (name: {
+          source = config.lib.file.mkOutOfStoreSymlink "${walCache}/${name}";
+        });
+    home.sessionVariables = {
+      FZF_DEFAULT_OPTS_FILE = "${walCache}/fzfrc";
+    }
+    // lib.optionalAttrs config.programs.lazygit.enable {
+      # later files win; lazygit refuses to start if a listed one is missing
+      LG_CONFIG_FILE = lib.concatStringsSep "," (
+        lib.optional (config.programs.lazygit.settings != { }) "${config.xdg.configHome}/lazygit/config.yml"
+        ++ [ "${walCache}/lazygit.yml" ]
+      );
+    };
+
     home.activation.seedPywal = lib.hm.dag.entryAfter [ "linkGeneration" "dconfSettings" ] ''
       run mkdir -p "${walCache}"
       if [ ! -e "${walCache}/colors.sh" ]; then
         # the seed is mode-aware so a dark-mode host never boots with a wal
-        # palette: light seeds with wal -l, dark seeds with darkBackend (the
+        # palette: light seeds with lightBackend, dark seeds with darkBackend (the
         # first set-wal regenerates both from the real wallpaper anyway).
         verboseEcho "Seeding pywal cache from the bundled wallpaper"
         seed_mode="dark"
@@ -1010,7 +1364,7 @@ in
           seed_mode="$(tr -d '[:space:]' < "${riceModeFile}")"
         fi
         if [ "$seed_mode" = "light" ]; then
-          run env -i HOME="$HOME" TERM=xterm-256color ${pywal16-full}/bin/wal --backend wal -l -i ${./wallpaper.png} -n -q || true
+          run env -i HOME="$HOME" TERM=xterm-256color ${pywal16-full}/bin/wal --backend ${cfg.lightBackend} -l -i ${./wallpaper.png} -n -q || true
         else
           run env -i HOME="$HOME" TERM=xterm-256color ${pywal16-full}/bin/wal --backend ${cfg.darkBackend} -i ${./wallpaper.png} -n -q || true
         fi

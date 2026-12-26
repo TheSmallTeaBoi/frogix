@@ -1,4 +1,4 @@
-{ inputs, ... }:
+{ inputs, lib, ... }:
 {
   imports = [
     ./frogix.nix
@@ -20,8 +20,8 @@
     # ./hyprland.nix
     ./iamb.nix
     ./kitty.nix
+    ./look.nix
     ./niri.nix
-    ./rofi.nix
     ./shell.nix
     ./pywal.nix
     ./sunshine.nix
@@ -30,6 +30,10 @@
     ./vesktop.nix
     ./vitrina.nix
     ./xdg.nix
+    (lib.mkRemovedOptionModule [ "frogix" "rofi" ] ''
+      rofi is gone, the Vitrina launcher replaces it. Delete your frogix.rofi
+      settings.
+    '')
   ];
   programs.home-manager.enable = true;
 }

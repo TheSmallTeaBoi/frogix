@@ -462,7 +462,7 @@ let
   };
 
   # lists wallpaper image paths from FROGIX_WALLPAPERS_DIR for the Appearance
-  # thumbnail grid (capped to keep UI memory light).
+  # thumbnail grid, which only loads the ones in view.
   vitrina-wallpapers = pkgs.writeShellApplication {
     name = "vitrina-wallpapers";
     runtimeInputs = with pkgs; [
@@ -472,7 +472,83 @@ let
     text = ''
       dir="''${FROGIX_WALLPAPERS_DIR:-${toString config.frogix.wallpapersDir}}"
       [ -d "$dir" ] || exit 0
-      find "$dir" -maxdepth 3 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) 2>/dev/null | sort | head -n 60
+      find "$dir" -maxdepth 3 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) 2>/dev/null | sort
+    '';
+  };
+
+  # vitrina/about.py, for the "This computer" page
+  vitrina-about = pkgs.writeShellApplication {
+    name = "vitrina-about";
+    runtimeInputs = [ pkgs.pciutils ];
+    text = "exec ${pkgs.python3.interpreter} ${./vitrina/about.py}";
+  };
+
+  # removable drives for vitrina/Drives.qml. a disk with anything mounted
+  # outside the places udisks uses belongs to the system and is left out.
+  vitrina-drives = pkgs.writeShellApplication {
+    name = "vitrina-drives";
+    runtimeInputs = with pkgs; [
+      coreutils
+      jq
+      libnotify
+      systemd
+      udisks
+      util-linux
+      xdg-utils
+    ];
+    text = ''
+      parent() { echo "/dev/$(lsblk -ndo PKNAME "$1" | head -n1)"; }
+      where() { lsblk -ndo MOUNTPOINT "$1" | head -n1; }
+
+      case "''${1:-list}" in
+        list)
+          lsblk -J -o PATH,LABEL,SIZE,RM,TRAN,MOUNTPOINT,FSTYPE,TYPE,MODEL | jq -c '
+            def outside: . != null and (test("^/(run/)?media/") | not);
+            [ .blockdevices[]
+              | select(.type == "disk" and (.rm or .tran == "usb" or .tran == "mmc"))
+              | . as $disk
+              | [ $disk, ($disk.children // [])[] ] as $all
+              | select(any($all[] | .. | objects | .mountpoint; outside) | not)
+              | $all[]
+              | select(.fstype != null)
+              | { path, size, name: (.label // (($disk.model // "") | gsub("^ +| +$"; "") | select(. != "")) // "External drive") }
+            ]'
+          ;;
+        watch)
+          exec stdbuf -oL udevadm monitor --udev --subsystem-match=block
+          ;;
+        open)
+          if [ -z "$(where "$2")" ] && ! error="$(udisksctl mount -b "$2" 2>&1 >/dev/null)"; then
+            notify-send -a Drives -i drive-removable-media "Couldn't open the drive" "$error"
+            exit 1
+          fi
+          xdg-open "$(where "$2")"
+          ;;
+        eject)
+          disk="$(parent "$2")"
+          [ -b "$disk" ] || disk="$2"
+          for part in $(lsblk -nro PATH "$disk"); do
+            [ -n "$(where "$part")" ] || continue
+            if ! udisksctl unmount -b "$part" >/dev/null 2>&1; then
+              notify-send -a Drives -i drive-removable-media "The drive is still in use" "Close the files on it and try again."
+              exit 1
+            fi
+          done
+          if [ "$(lsblk -ndo TRAN "$disk")" = "usb" ]; then
+            udisksctl power-off -b "$disk" >/dev/null 2>&1 || true
+          fi
+          notify-send -a Drives -i drive-removable-media "Safe to unplug" "Everything has been saved to the drive."
+          ;;
+        announce)
+          if [ "$(notify-send -a Drives -i drive-removable-media -A open=Open "$3" "Plugged in")" = "open" ]; then
+            exec "$0" open "$2"
+          fi
+          ;;
+        *)
+          echo "usage: vitrina-drives list|watch|open PATH|eject PATH|announce PATH NAME" >&2
+          exit 2
+          ;;
+      esac
     '';
   };
 
@@ -562,6 +638,7 @@ let
       ++ [
         (item "mod+r" "Clipboard")
         (item "mod+c" "Calculator")
+        (item "mod+i" "Settings")
         (item "mod+." "Emoji")
       ];
     }
@@ -577,7 +654,7 @@ let
         (item "mod+left / mod+right" "Focus Column")
         (item "mod+shift+left / mod+shift+right" "Move Column")
         (item "mod+shift+j / mod+shift+k" "Move Down / Up")
-        (item "mod+[ / mod+]" "Consume / Expel")
+        (item "mod+[ / mod+]" "Join / Split Column")
         (item "mod+minus / mod+=" "Column Width")
         (item "mod+tab / mod+`" "Monitor Right / Left")
         (item "mod+ctrl+tab / mod+ctrl+`" "Move To Monitor")
@@ -597,27 +674,47 @@ let
       name = "system";
       items = [
         (item "print" "Screenshot")
-        (item "shift+print" "Screen To Clipboard")
-        (item "ctrl+print" "Window To Clipboard")
-        (item "super+shift+print" "Screen To Disk")
-        (item "super+ctrl+print" "Window To Disk")
+        (item "shift+print" "Copy Screen")
+        (item "ctrl+print" "Copy Window")
+        (item "super+shift+print" "Save Screen")
+        (item "super+ctrl+print" "Save Window")
       ]
       ++ lib.optionals config.frogix.pywal.enable [
         (item "mod+shift+w" "Next Wallpaper")
-        (item "mod+shift+l" "Rice Mode")
+        (item "mod+shift+l" "Light / Dark")
       ]
       ++ [
         (item "mod+n" "Night Light")
         (item "xf86audioplay" "Play / Pause")
-        (item "xf86audionext / xf86audioprev" "Player Next / Prev")
+        (item "xf86audionext / xf86audioprev" "Next / Previous Song")
         (item "xf86audioraisevolume / xf86audiolowervolume" "Volume Up / Down")
-        (item "xf86audiomute" "Sink Mute")
-        (item "xf86audiomicmute / f17" "Mic Mute")
+        (item "xf86audiomute" "Mute Sound")
+        (item "xf86audiomicmute / f17" "Mute Microphone")
         (item "xf86monbrightnessup / down" "Brightness")
-        (item "mod+shift+/" "This Reminder")
+        (item "mod+shift+/" "This List")
       ];
     }
   ];
+
+  look = config.frogix.look;
+  lookQml = pkgs.writeText "Look.qml" (
+    lib.concatStringsSep "\n" (
+      [
+        "pragma Singleton"
+        "import QtQuick"
+        "import Quickshell"
+        "Singleton {"
+      ]
+      ++ lib.mapAttrsToList (name: value: "    readonly property int ${name}: ${toString value}") {
+        windowRadius = look.radius.window;
+        panelRadius = look.radius.panel;
+        cardRadius = look.radius.card;
+        controlRadius = look.radius.control;
+        inherit (look) gap barHeight frame;
+      }
+      ++ [ "}\n" ]
+    )
+  );
 
   hotkeysJson = pkgs.writeText "vitrina-hotkeys.json" (builtins.toJSON hotkeyGroups);
 in
@@ -652,6 +749,8 @@ in
       vitrina-devices
       vitrina-walcycle
       vitrina-wallpapers
+      vitrina-about
+      vitrina-drives
       vitrina-sysstats
     ];
 
@@ -709,10 +808,15 @@ in
       # ship the static qml plus the generated hotkey cheatsheet as one dir;
       # symlink the directory as a whole so onChange fires once per rebuild
       # and restarts any running quickshell instance inside the user's session.
-      source = pkgs.runCommand "vitrina-config" { } ''
+      source = pkgs.runCommand "vitrina-config" { nativeBuildInputs = [ pkgs.qt6.qtshadertools ]; } ''
         cp -r ${./vitrina} $out
         chmod -R u+w $out
+        rm $out/about.py
+        for f in $out/shaders/*.frag; do
+          qsb --glsl "100 es,120,150" --hlsl 50 --msl 12 -o "$f.qsb" "$f"
+        done
         cp ${hotkeysJson} $out/hotkeys.json
+        cp ${lookQml} $out/Look.qml
       '';
       onChange = ''
         uid="$(id -u)"
@@ -741,7 +845,18 @@ in
       '';
     };
 
-    # emoji search dataset, shared with rofi-emoji so both stay in sync
+    xdg.desktopEntries.frogix-settings = {
+      name = "Settings";
+      comment = "Change how this computer looks and works";
+      icon = "preferences-system";
+      exec = ''${pkgs.quickshell}/bin/qs -p ${config.xdg.configHome}/vitrina ipc call vitrina settings ""'';
+      categories = [
+        "Settings"
+        "System"
+      ];
+    };
+
+    # emoji search dataset, from the rofi plugin of the same name
     xdg.dataFile."vitrina/emojis.txt".source = "${pkgs.rofi-emoji}/share/rofi-emoji/all_emojis.txt";
   };
 }

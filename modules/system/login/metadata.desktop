@@ -1,0 +1,10 @@
+[SddmGreeterTheme]
+Name=frogix
+Description=The lock screen's look for the login screen
+Type=sddm-theme
+Version=1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=frogix
+Theme-API=2.0
+QtVersion=6

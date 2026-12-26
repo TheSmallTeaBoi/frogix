@@ -135,6 +135,34 @@ in
         include = lib.mkIf config.frogix.pywal.enable [ "~/.cache/wal/niri-colors.kdl" ];
 
         prefer-no-csd = { };
+
+        # springs keep their speed when a movement is interrupted, so fast
+        # workspace and column switching stays smooth. just under 1.0 damping
+        # lets things settle softly instead of stopping dead; resizing gets
+        # none, because window contents would visibly wobble.
+        animations =
+          let
+            spring = damping: stiffness: {
+              spring._props = {
+                damping-ratio = damping;
+                inherit stiffness;
+                epsilon = 0.0001;
+              };
+            };
+          in
+          {
+            workspace-switch = spring 0.85 560;
+            horizontal-view-movement = spring 0.85 560;
+            window-movement = spring 0.78 600;
+            window-resize = spring 1.0 800;
+            overview-open-close = spring 0.92 700;
+            # windows arrive with a small bounce
+            window-open = spring 0.72 480;
+            window-close = {
+              duration-ms = 180;
+              curve = "ease-out-quad";
+            };
+          };
         cursor = {
           xcursor-size = 8;
           hide-after-inactive-ms = 1000;
@@ -342,7 +370,7 @@ in
         window-rule = [
           {
             # flat look: no compositor blur on windows
-            geometry-corner-radius = 14;
+            geometry-corner-radius = config.frogix.look.radius.window;
             clip-to-geometry = true;
           }
           {
@@ -355,6 +383,14 @@ in
               _props.y = 10;
               _props.relative-to = "bottom-right";
             };
+          }
+          {
+            # vitrina's Settings
+            match._props = {
+              app-id = "^frogix-settings$";
+              title = "^Settings$";
+            };
+            open-floating = true;
           }
           {
             match._props.app-id = "clipse";
@@ -622,7 +658,7 @@ in
             spawn._args = [
               "sh"
               "-c"
-              "set-wal \"$(find ${lib.escapeShellArg (toString config.frogix.wallpapersDir)} -type f | shuf -n 1)\""
+              "set-wal \"$(wal-pick)\""
             ];
           };
           "Mod+Shift+L" = {
@@ -637,6 +673,18 @@ in
           "Mod+Shift+Slash" = {
             spawn-sh._args = [
               "f=\"\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/vitrina-hotkeys\"; if [ -e \"$f\" ]; then rm -f \"$f\"; else touch \"$f\"; fi"
+            ];
+          };
+          "Mod+I" = {
+            spawn._args = [
+              "${pkgs.quickshell}/bin/qs"
+              "-p"
+              "${config.xdg.configHome}/vitrina"
+              "ipc"
+              "call"
+              "vitrina"
+              "settings"
+              ""
             ];
           };
           "Mod+C" = {

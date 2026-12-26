@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import QApplication
 from qutebrowser.utils import log
 
 STAMP = os.path.expanduser("~/.cache/wal/rice-stamp")
-DRAW = os.path.expanduser("~/.config/qutebrowser/pywalQute/draw.py")
+COLORS = os.path.expanduser("~/.config/qutebrowser/ricecolors.py")
 
 # sites that get forced dark mode while the rice is dark
 DARKMODE_PATTERNS = ("qute://*", "www.w3schools.com")
@@ -97,8 +97,8 @@ class _Live(QObject):
     def _apply_palette(self):
         from qutebrowser.config import config
         values = {}
-        # draw.py reads the palette at import time, so run it afresh
-        runpy.run_path(DRAW)["color"](_Recorder(values), self._options)
+        # run the file rather than import it, so a rebuild's version is picked up
+        runpy.run_path(COLORS)["color"](_Recorder(values), self._options)
         changed = {name: value for name, value in values.items()
                    if config.instance.get_obj(name) != value}
         if not changed:

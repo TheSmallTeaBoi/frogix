@@ -3,9 +3,18 @@
 import { Channel, Guild } from "@vencord/discord-types";
 import { ChannelStore, FluxDispatcher, GuildChannelStore, GuildStore, IconUtils, NavigationRouter, PermissionsBits, PermissionStore, PrivateChannelSortStore, ReadStateStore, RelationshipStore, SelectedChannelStore, SelectedGuildStore, SortedGuildStore, ActiveJoinedThreadsStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
+import { visits } from "./visits";
+
 export const RECENTS_KEY = "FrogixSwitcher_recents";
+export const FREQUENT = "Frequent";
 /** Channel ids, most recently visited first */
 export const recents: string[] = [];
+
+/** Mostly visits: the last channel visited only beats ones visited up to four times as much */
+function habit(id: string) {
+    const recent = recents.indexOf(id);
+    return visits(id) + (recent < 0 ? 0 : 2 * (1 - recent / 30));
+}
 
 export type Kind = "dm" | "text" | "voice" | "thread" | "guild";
 
@@ -147,28 +156,30 @@ function groupBy(items: Item[], title: (item: Item) => string, withIcon: boolean
     return [...sections.values()];
 }
 
-/** With nothing typed: unreads by server, then recent channels, then this server */
+/** With nothing typed: unreads by server, then the usual channels. Most visited first. */
 export function homeSections(items: Item[]): Section[] {
     const currentGuild = SelectedGuildStore.getGuildId();
     const currentChannel = SelectedChannelStore.getChannelId();
     const pending = items.filter(i => i.kind !== "guild" && i.key !== currentChannel && (i.unread || i.mentions > 0));
 
-    const unreadDms = pending.filter(i => i.kind === "dm");
+    const unreadDms = pending.filter(i => i.kind === "dm").sort((a, b) => habit(b.key) - habit(a.key));
     const unreadGuilds = groupBy(pending.filter(i => i.kind !== "dm"), i => i.guildName, true);
     const weight = (s: Section) => s.items[0].guildId === currentGuild ? 2 : s.items.some(i => i.mentions) ? 1 : 0;
-    unreadGuilds.sort((a, b) => weight(b) - weight(a));
+    unreadGuilds.sort((a, b) => weight(b) - weight(a) || visits(b.items[0].guildId) - visits(a.items[0].guildId));
 
     const shown = new Set(pending.map(i => i.key));
-    const byKey = new Map(items.map(i => [i.key, i]));
-    const recent = recents
-        .filter(id => id !== currentChannel && !shown.has(id) && byKey.has(id))
+    const frequent = items
+        .filter(i => i.kind !== "guild" && i.key !== currentChannel && !shown.has(i.key))
+        .map(item => ({ item, habit: habit(item.key) }))
+        .filter(e => e.habit > 0)
+        .sort((a, b) => b.habit - a.habit)
         .slice(0, 8)
-        .map(id => byKey.get(id)!);
+        .map(e => e.item);
 
     return [
         { title: "Direct messages", items: unreadDms },
         ...unreadGuilds,
-        { title: "Recent", items: recent }
+        { title: FREQUENT, items: frequent }
     ].filter(s => s.items.length);
 }
 
@@ -231,8 +242,10 @@ export function search(items: Item[], query: string, limit: number): Item[] {
                 if (!best) return { item, order, score: 0 };
                 score += best;
             }
-            const recent = recents.indexOf(item.key);
-            if (recent >= 0) score += 15 - recent / 2;
+            // Enough to lift a favourite one kind of match (see matchWord), not to bury an exact name.
+            // The server counts a little, to sort channels that were never opened.
+            const usual = item.kind === "guild" ? visits(item.guildId) : habit(item.key) + visits(item.guildId) / 4;
+            score += Math.min(30, 3 * usual);
             if (item.mentions) score += 15;
             else if (item.unread) score += 8;
             return { item, order, score };

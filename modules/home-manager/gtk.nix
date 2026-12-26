@@ -20,8 +20,8 @@ in
 
       # proportional UI face everywhere (nerd glyphs fall back per-glyph)
       font = {
-        name = "Cantarell";
-        size = 10;
+        name = config.frogix.look.uiFont;
+        size = 11;
       };
 
       theme = {

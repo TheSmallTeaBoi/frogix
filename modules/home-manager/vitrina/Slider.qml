@@ -10,7 +10,7 @@ Item {
     property real value: 0
     property bool muted: false
     property real step: 0.05
-    property int trackHeight: 6
+    property int trackHeight: 14
     property color accentColor: Colors.accent
 
     signal moved(real newValue)
@@ -33,7 +33,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         height: root.trackHeight
         radius: height / 2
-        color: Colors.alpha(Colors.muted, "38")
+        color: Colors.cardHover
 
         Rectangle {
             id: fill
@@ -51,36 +51,26 @@ Item {
             }
 
             Behavior on color {
-                ColorAnimation {
-                    duration: 120
-                }
+                ColorAnimation { duration: Motion.quick }
             }
         }
 
         Rectangle {
             id: thumb
-            width: 12
-            height: 12
-            radius: 6
+            width: 4
+            height: 22
+            radius: 2
             anchors.verticalCenter: parent.verticalCenter
             x: Math.max(0, Math.min(parent.width - width, fill.width - width / 2))
             color: Colors.fg
-            border.width: 2
-            border.color: root.activeColor
-            scale: (mouse.containsMouse || mouse.pressed) ? 1 : 0
-            opacity: (mouse.containsMouse || mouse.pressed) ? 1 : 0
+            scale: mouse.pressed ? 1.25 : (mouse.containsMouse ? 1 : 0.8)
 
             Behavior on scale {
-                NumberAnimation {
-                    duration: 140
-                    easing.type: Easing.OutCubic
-                }
+                NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.swell }
             }
 
             Behavior on opacity {
-                NumberAnimation {
-                    duration: 120
-                }
+                NumberAnimation { duration: Motion.fade }
             }
         }
     }

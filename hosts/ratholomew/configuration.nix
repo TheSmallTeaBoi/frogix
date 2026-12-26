@@ -117,9 +117,6 @@
       browser = "qutebrowser";
     };
 
-    # this box runs dev servers and test suites behind Discord and the browser
-    "focus-priority".enable = true;
-
     pi.enable = true;
     "bailian-cli".enable = true;
     "computer-use-linux".enable = true;
@@ -171,6 +168,9 @@
           # persistent, so this keeps the metadata cache warm across tmpfs-root
           # reboots without persisting the whole home cache.
           ".cache/nix"
+          # HTTP cache: on the tmpfs root it used RAM and every reboot started
+          # cold. Size is capped by content.cache.size below.
+          ".cache/qutebrowser"
           ".claude"
           # Claude Code's data directory: auth credentials, per-project
           # history/sessions, settings, todos. Wiping it on reboot logs you
@@ -211,7 +211,6 @@
           ".local/share/nicotine"
           ".local/share/qutebrowser"
           ".local/share/reshade"
-          ".local/share/rofi"
           ".local/share/umu"
           ".local/share/xodus-nexus"
           ".local/share/yuzu"
@@ -337,6 +336,10 @@
     frogix.niri.keepOnOutputs = [ "HDMI-A-3" ];
 
     frogix.wallpapersDir = "/storage/Walls";
+    frogix.pywal = {
+      darkBackend = "frogix";
+      lightBackend = "frogix";
+    };
     frogix.audio.mixerElement = "Emotiva Little Ego";
     frogix.beets.libraryDir = "/storage/Music/";
     frogix.beets.convertDest = "/storage/music-lossier/";
@@ -355,6 +358,12 @@
     frogix.iamb.matrixId = "@thesmallteaboi:matrix.org";
     frogix.sunshine.output = "DP-3";
     frogix.emacs.orgDirectory = "/storage/Personal/Org/";
+
+    frogix.qutebrowser.hardwareVideo = {
+      enable = true;
+      blockAv1 = true; # the RTX 2060 has no AV1 decoder
+    };
+    programs.qutebrowser.settings.content.cache.size = 1024 * 1024 * 1024; # 1 GiB, on the SSD
 
     programs.qutebrowser.quickmarks = {
       # Social

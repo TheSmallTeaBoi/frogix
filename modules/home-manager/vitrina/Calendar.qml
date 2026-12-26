@@ -10,8 +10,8 @@ import "."
 Item {
     id: root
 
-    implicitWidth: 280
-    implicitHeight: weatherLoaded ? 296 : 264
+    implicitWidth: 300
+    implicitHeight: weatherLoaded ? 312 : 278
 
     property bool weatherLoaded: false
     property string weatherTemp: ""
@@ -76,8 +76,8 @@ Item {
         precision: SystemClock.Minutes
     }
 
-    readonly property int cellW: 36
-    readonly property int cellH: 30
+    readonly property int cellW: 38
+    readonly property int cellH: 32
 
     property int viewYear: clock.date.getFullYear()
     property int viewMonth: clock.date.getMonth()
@@ -100,13 +100,30 @@ Item {
         return out
     }
 
+    function slide(dir) {
+        monthEnter.stop()
+        monthShift.x = dir * 40
+        grid.opacity = 0
+        monthEnter.start()
+    }
+
+    ParallelAnimation {
+        id: monthEnter
+        NumberAnimation { target: monthShift; property: "x"; to: 0; duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
+        NumberAnimation { target: grid; property: "opacity"; to: 1; duration: Motion.fade }
+    }
+
     function shift(delta) {
+        slide(delta > 0 ? 1 : -1)
         const d = new Date(viewYear, viewMonth + delta, 1)
         viewYear = d.getFullYear()
         viewMonth = d.getMonth()
     }
 
     function goToday() {
+        const ahead = (clock.date.getFullYear() - viewYear) * 12 + clock.date.getMonth() - viewMonth
+        if (ahead !== 0)
+            slide(ahead > 0 ? 1 : -1)
         viewYear = clock.date.getFullYear()
         viewMonth = clock.date.getMonth()
     }
@@ -123,8 +140,8 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: Qt.formatDate(new Date(root.viewYear, root.viewMonth, 1), "MMMM yyyy")
             color: Colors.fg
-            font.pixelSize: 13
-            font.weight: Font.DemiBold
+            font.pixelSize: 15
+            font.weight: Font.Bold
         }
 
         Row {
@@ -152,26 +169,22 @@ Item {
                     required property var modelData
                     width: 24
                     height: 24
-                    radius: 7
-                    color: navHover.containsMouse ? Colors.alpha(Colors.fg, "12") : "transparent"
+                    radius: Colors.controlRadius
+                    color: navHover.containsMouse ? Colors.cardHover : "transparent"
 
                     Behavior on color {
-                        ColorAnimation {
-                            duration: 120
-                        }
+                        ColorAnimation { duration: Motion.quick }
                     }
 
                     Text {
                         anchors.centerIn: parent
                         text: modelData.glyph
                         font.family: "Maple Mono NF"
-                        font.pixelSize: 11
+                        font.pixelSize: 14
                         color: navHover.containsMouse ? Colors.accent : Colors.muted
 
                         Behavior on color {
-                            ColorAnimation {
-                                duration: 120
-                            }
+                            ColorAnimation { duration: Motion.quick }
                         }
                     }
 
@@ -209,8 +222,8 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 text: modelData
                 color: Colors.muted
-                font.pixelSize: 10
-                font.weight: Font.DemiBold
+                font.pixelSize: 12
+                font.weight: Font.Bold
             }
         }
     }
@@ -221,11 +234,12 @@ Item {
         y: weekRow.y + weekRow.height + 4
         width: parent.width - 24
         height: 1
-        color: Colors.alpha(Colors.fg, "12")
+        color: Colors.hairline
     }
 
     Grid {
         id: grid
+        transform: Translate { id: monthShift }
         x: (root.width - width) / 2
         y: weekDivider.y + weekDivider.height + 4
         columns: 7
@@ -241,17 +255,17 @@ Item {
 
                 Rectangle {
                     anchors.centerIn: parent
-                    width: 28
-                    height: 28
-                    radius: 9
+                    width: 30
+                    height: 30
+                    radius: 15
                     color: modelData.isToday ? Colors.accent : "transparent"
 
                     Text {
                         anchors.centerIn: parent
                         text: modelData.label
-                        font.pixelSize: 11
+                        font.pixelSize: 14
                         font.weight: modelData.isToday ? Font.Bold : Font.Normal
-                        color: modelData.isToday ? Colors.bg : (modelData.inMonth ? (modelData.weekend ? Colors.muted : Colors.fg) : Colors.alpha(Colors.muted, "66"))
+                        color: modelData.isToday ? Colors.accentText : (modelData.inMonth ? (modelData.weekend ? Colors.muted : Colors.fg) : Colors.alpha(Colors.muted, "66"))
                     }
                 }
             }
@@ -265,7 +279,7 @@ Item {
         y: grid.y + grid.implicitHeight + 6
         width: parent.width - 24
         height: 1
-        color: Colors.alpha(Colors.fg, "12")
+        color: Colors.hairline
     }
 
     Item {
@@ -284,15 +298,15 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.weatherIcon
                 font.family: "Maple Mono NF"
-                font.pixelSize: 12
+                font.pixelSize: 14
                 color: Colors.accent
             }
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.weatherTemp
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
+                font.pixelSize: 14
+                font.weight: Font.Bold
                 color: Colors.fg
             }
         }
@@ -301,7 +315,7 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: root.weatherDesc
-            font.pixelSize: 11
+            font.pixelSize: 14
             color: Colors.muted
         }
     }

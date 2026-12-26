@@ -1,5 +1,30 @@
 singleton Colors 1.0 Colors.qml
 singleton Wp 1.0 Wp.qml
+singleton Motion 1.0 Motion.qml
+singleton Look 1.0 Look.qml
 Launcher 1.0 Launcher.qml
 Calendar 1.0 Calendar.qml
 Slider 1.0 Slider.qml
+Tile 1.0 Tile.qml
+AskPassword 1.0 AskPassword.qml
+Battery 1.0 Battery.qml
+Drives 1.0 Drives.qml
+Fillet 1.0 Fillet.qml
+Workspaces 1.0 Workspaces.qml
+LyricsView 1.0 LyricsView.qml
+ThemeWave 1.0 ThemeWave.qml
+ThisComputer 1.0 ThisComputer.qml
+SetGroup 1.0 SetGroup.qml
+SetRow 1.0 SetRow.qml
+Toggle 1.0 Toggle.qml
+Choice 1.0 Choice.qml
+PushButton 1.0 PushButton.qml
+PageNetwork 1.0 PageNetwork.qml
+PageBluetooth 1.0 PageBluetooth.qml
+PageAppearance 1.0 PageAppearance.qml
+PageDisplays 1.0 PageDisplays.qml
+PageSound 1.0 PageSound.qml
+PageNotifications 1.0 PageNotifications.qml
+PageShortcuts 1.0 PageShortcuts.qml
+SettingsWindow 1.0 SettingsWindow.qml
+Health 1.0 Health.qml

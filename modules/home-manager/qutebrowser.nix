@@ -6,13 +6,6 @@
 }:
 let
   cfg = config.frogix.qutebrowser;
-  pywalQute = pkgs.fetchFromGitHub {
-    owner = "makman12";
-    repo = "pywalQute";
-    rev = "main";
-    sha256 = "sha256-hTVhVdn3OMG+mLE87/dopANIEZ3laRPoys/dOTbBsZM=";
-  };
-
   qute-containers = pkgs.fetchFromGitHub {
     owner = "s-praveen-kumar";
     repo = "qute-containers";
@@ -29,7 +22,7 @@ in
     enable = lib.mkOption {
       type = lib.types.bool;
       default = config.frogix.enable;
-      description = "qutebrowser with the pywal rice: pywalQute colors, ricecdp live light/dark, containers, sponsorblock, and qute-ublock";
+      description = "qutebrowser with the pywal rice: palette colors, ricecdp live light/dark, containers, sponsorblock, and qute-ublock";
     };
 
     ublock.enable = lib.mkOption {
@@ -42,6 +35,39 @@ in
         generic cosmetic filtering (skipped when generichide is active),
         budgeted procedural filters, and :ublock-{status,toggle,cosmetic-toggle,zap,reload}.
       '';
+    };
+
+    backForwardCache.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = cfg.enable;
+      description = ''
+        Keep recently left pages in memory, so going back or forward shows them
+        at once, with scroll position and form contents intact, instead of
+        loading them again. Uses some extra RAM. Pages can opt out, in which
+        case they reload as before.
+      '';
+    };
+
+    # both off by default: they depend on the GPU and its VA-API driver
+    hardwareVideo = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Decode video on the GPU through VA-API, which QtWebEngine ships
+          turned off. Needs a working VA-API driver. Tested with
+          nvidia-vaapi-driver on an RTX 2060; if videos stay black, turn it
+          off again.
+        '';
+      };
+      blockAv1 = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Make YouTube send VP9 or H.264 instead of AV1. For GPUs that cannot
+          decode AV1, such as NVIDIA cards older than the RTX 30 series.
+        '';
+      };
     };
 
     sponsorblock.skipCategories = lib.mkOption {
@@ -73,7 +99,7 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    xdg.configFile."qutebrowser/pywalQute".source = pywalQute;
+    xdg.configFile."qutebrowser/ricecolors.py".source = ./qute-rice/ricecolors.py;
 
     # live light/dark for websites over the devtools protocol (see the module's
     # docstring; needs QTWEBENGINE_REMOTE_DEBUGGING, set on the niri spawn line)
@@ -81,6 +107,9 @@ in
     # palette and mode changes without a :config-source (see its docstring)
     xdg.configFile."qutebrowser/ricelive.py".source = ./qute-rice/ricelive.py;
     xdg.configFile."qutebrowser/greasemonkey/sponsorblock.js".source = sponsorblock;
+    xdg.configFile."qutebrowser/greasemonkey/no-av1.js" = lib.mkIf cfg.hardwareVideo.blockAv1 {
+      source = ./qute-no-av1.js;
+    };
     xdg.configFile."qutebrowser/qute_ublock" = lib.mkIf cfg.ublock.enable {
       source = ./qute-ublock;
       recursive = true;
@@ -115,7 +144,21 @@ in
         hints.chars = "strdnaei";
         scrolling.smooth = true;
 
+        # same interface font as GTK, Qt and vitrina
+        fonts.default_family = [ config.frogix.look.uiFont ];
+        fonts.default_size = "11pt";
+
         tabs.show = "multiple";
+        # tabs the size of tabs, and corners from frogix.look where qutebrowser
+        # draws its own boxes
+        tabs.max_width = 260;
+        tabs.title.alignment = "left";
+        hints.radius = config.frogix.look.radius.control;
+        keyhint.radius = config.frogix.look.radius.card;
+        prompt.radius = config.frogix.look.radius.card;
+        completion.shrink = true;
+        completion.scrollbar.width = 8;
+        scrolling.bar = "overlay";
         # (no custom adblock userscript — see content.blocking below)
 
         colors.webpage = {
@@ -128,7 +171,8 @@ in
 
         statusbar.show = "in-mode";
 
-        session.lazy_restore = false;
+        # restored tabs load on focus, so startup does not load all of them
+        session.lazy_restore = lib.mkDefault true;
         auto_save.session = true;
 
         content = {
@@ -287,6 +331,31 @@ in
           config.set('colors.webpage.darkmode.enabled', rice_mode == 'dark',
                      'www.w3schools.com')
         ''
+        + lib.optionalString cfg.hardwareVideo.enable ''
+
+          # Checked on QtWebEngine 6.140 with nvidia, 2026-12-25. The first
+          # feature is off in QtWebEngine and the second accepts nvidia's
+          # driver. Without GBM the GPU decodes but the picture stays black.
+          c.qt.args.append('enable-features=AcceleratedVideoDecoder,VaapiIgnoreDriverChecks')
+          c.qt.environ['QTWEBENGINE_FORCE_USE_GBM'] = '1'
+        ''
+        + lib.optionalString cfg.backForwardCache.enable ''
+
+          # QtWebEngine ships this off and qutebrowser 3.7 has no setting for
+          # it. Drop this once qutebrowser does. The timer waits for the
+          # profiles, which do not exist yet while config.py runs.
+          def enable_bfcache():
+              from PyQt6.QtWebEngineCore import QWebEngineSettings
+              from qutebrowser.browser.webengine import webenginesettings
+              for profile in (webenginesettings.default_profile,
+                              webenginesettings.private_profile):
+                  if profile is not None:
+                      profile.settings().setAttribute(
+                          QWebEngineSettings.WebAttribute.BackForwardCacheEnabled, True)
+
+          from PyQt6.QtCore import QTimer
+          QTimer.singleShot(0, enable_bfcache)
+        ''
         + lib.optionalString cfg.ublock.enable ''
 
           # uBlock Origin-like engine layered on top of braveadblock's Rust Engine
@@ -295,10 +364,10 @@ in
         ''
         + lib.optionalString config.frogix.pywal.enable ''
 
-          wal_options = {'spacing': {'vertical': 6, 'horizontal': 8}}
+          wal_options = {'vertical': 5, 'horizontal': 10}
           if os.path.exists('${config.home.homeDirectory}/.cache/wal/colors.json'):
-              import pywalQute.draw
-              pywalQute.draw.color(c, wal_options)
+              import ricecolors
+              ricecolors.color(c, wal_options)
 
           import ricelive
           ricelive.start(wal_options, ricecdp)

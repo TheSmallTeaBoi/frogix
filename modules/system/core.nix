@@ -72,6 +72,8 @@ in
       # the rice font — every consumer (kitty, vitrina, emacs/doom, hyprlock,
       # qt5/6ct) hard-codes "Maple Mono NF", so it must exist on every host
       pkgs.maple-mono.NF
+      # and frogix.look's interface font, for the same reason
+      (pkgs.google-fonts.override { fonts = [ "Nunito" ]; })
     ];
 
     qt.enable = true;

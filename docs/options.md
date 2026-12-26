@@ -275,7 +275,7 @@ false
 
 
 
-ricing CLI (pywal, rofi)
+ricing CLI (pywal)
 
 
 
@@ -720,54 +720,6 @@ string
 
 ```nix
 "user"
-```
-
-
-
-
-## frogix.focus-priority.enable
-
-
-
-give the focused niri window’s application a larger share of the CPU
-than background applications whenever the CPU is busy. Turns off the
-scx_lavd scheduler that ` frogix.boot ` enables, because it ignores
-these priorities. Applications launched from the same process share one
-priority.
-
-
-
-*Type:*
-boolean
-
-
-
-*Default:*
-
-```nix
-false
-```
-
-
-
-
-## frogix.focus-priority.weight
-
-
-
-CPU weight of the focused application; background applications have 100
-
-
-
-*Type:*
-integer between 100 and 10000 (both inclusive)
-
-
-
-*Default:*
-
-```nix
-1000
 ```
 
 
@@ -2345,6 +2297,8 @@ false
 
 ## frogix.torbox.enable
 
+
+
 TorBox WebDAV rclone mount
 
 
@@ -2452,8 +2406,6 @@ string
 
 
 ## frogix.user
-
-
 
 the primary user the frogix modules configure (no default: set it in your host)
 
@@ -3199,6 +3151,247 @@ false
 
 
 
+## frogix.look.barHeight
+
+
+
+height of the bar
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+from ` frogix.look.density `
+
+
+
+
+## frogix.look.density
+
+
+
+how much space the desktop gives itself: compact keeps the bar, the frame
+and the gaps thin, roomy makes them larger and easier to hit
+
+
+
+*Type:*
+one of “compact”, “roomy”
+
+
+
+*Default:*
+
+```nix
+"compact"
+```
+
+
+
+
+## frogix.look.frame
+
+
+
+thickness of the frame around the main screen
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+from ` frogix.look.density `
+
+
+
+
+## frogix.look.gap
+
+
+
+space around and between windows
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+from ` frogix.look.density `
+
+
+
+
+## frogix.look.monoFont
+
+
+
+font for the terminal and code; add the package to ` frogix.core.fonts ` if you change it
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"Maple Mono NF"
+```
+
+
+
+
+## frogix.look.padding
+
+
+
+space between a window’s edge and its text
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+from ` frogix.look.density `
+
+
+
+
+## frogix.look.radius.card
+
+
+
+corners of blocks inside a panel
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+20 times ` frogix.look.roundness `
+
+
+
+
+## frogix.look.radius.control
+
+
+
+corners of buttons, rows and inputs
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+14 times ` frogix.look.roundness `
+
+
+
+
+## frogix.look.radius.panel
+
+
+
+corners of popups that float on their own
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+28 times ` frogix.look.roundness `
+
+
+
+
+## frogix.look.radius.window
+
+
+
+corners of windows
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+16 times ` frogix.look.roundness `
+
+
+
+
+## frogix.look.roundness
+
+
+
+scales every corner in every app at once: 0 is square, 1 is the normal look
+
+
+
+*Type:*
+integer or floating point number between 0 and 1.5 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+1.0
+```
+
+
+
+
+## frogix.look.uiFont
+
+
+
+font for interfaces; add the package to ` frogix.core.fonts ` if you change it
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"Nunito"
+```
+
+
+
+
 ## frogix.niri.enable
 
 
@@ -3296,14 +3489,19 @@ signed integer
 
 
 
-Backend pywal uses to extract dark-mode palettes. Light mode always uses wal.
+Backend pywal uses to extract dark-mode palettes.
 
-wal derives the background by darkening the darkest quantized colour, which
-on bright or pastel wallpapers lands on murky desaturated tones (measured
-` #1f2921 ` on the bundled wallpaper, 2026-11-17). The k-means backends keep the
-background anchored near-black with bolder accents, so dark mode defaults to
-colorz. Must name a backend pywal16-full ships: wal, colorthief,
-fast_colorthief, modern_colorthief, haishoku or colorz.
+frogix is this repo’s own engine. It takes only the hues from the wallpaper
+and sets lightness itself: the background is equally dark for every
+wallpaper, everything is readable, and the terminal gets 12 different
+colours that match their names, so red is always a red.
+
+The others follow the wallpaper more literally. The k-means ones, such as
+colorz, keep the background near black; wal can turn murky on bright or
+pastel wallpapers.
+
+Must name a backend pywal16-full ships: wal, colorthief, fast_colorthief,
+modern_colorthief, haishoku, colorz or frogix.
 
 
 
@@ -3315,7 +3513,55 @@ string
 *Default:*
 
 ```nix
-"colorz"
+"frogix"
+```
+
+
+
+
+## frogix.pywal.lightBackend
+
+
+
+Backend pywal uses to extract light-mode palettes. Takes the same names as
+` frogix.pywal.darkBackend `. Accents from every backend but frogix are
+darkened afterwards until they are readable on the light background.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"frogix"
+```
+
+
+
+
+## frogix.pywal.matchMode
+
+
+
+shuffle to wallpapers that suit the current mode: darker pictures in dark
+mode, brighter ones in light mode. Wallpapers you pick yourself are never
+affected
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
 ```
 
 
@@ -3325,7 +3571,80 @@ string
 
 
 
-qutebrowser with the pywal rice: pywalQute colors, ricecdp live light/dark, containers, sponsorblock, and qute-ublock
+qutebrowser with the pywal rice: palette colors, ricecdp live light/dark, containers, sponsorblock, and qute-ublock
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
+## frogix.qutebrowser.backForwardCache.enable
+
+
+
+Keep recently left pages in memory, so going back or forward shows them
+at once, with scroll position and form contents intact, instead of
+loading them again. Uses some extra RAM. Pages can opt out, in which
+case they reload as before.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
+## frogix.qutebrowser.hardwareVideo.enable
+
+
+
+Decode video on the GPU through VA-API, which QtWebEngine ships
+turned off. Needs a working VA-API driver. Tested with
+nvidia-vaapi-driver on an RTX 2060; if videos stay black, turn it
+off again.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
+## frogix.qutebrowser.hardwareVideo.blockAv1
+
+
+
+Make YouTube send VP9 or H.264 instead of AV1. For GPUs that cannot
+decode AV1, such as NVIDIA cards older than the RTX 30 series.
 
 
 
@@ -3390,28 +3709,6 @@ Brave adblocker: $redirect surrogates, per-URL DocumentCreation cosmetic
 CSS + native :has() + ##+js() scriptlets, incremental QWebChannel/Rust
 generic cosmetic filtering (skipped when generichide is active),
 budgeted procedural filters, and :ublock-{status,toggle,cosmetic-toggle,zap,reload}.
-
-
-
-*Type:*
-boolean
-
-
-
-*Default:*
-
-```nix
-false
-```
-
-
-
-
-## frogix.rofi.enable
-
-
-
-rofi launcher with the vitrina theme
 
 
 
@@ -3835,8 +4132,10 @@ false
 
 
 Replace Discord’s Ctrl+K with the frogix switcher: unread channels
-grouped by server, recent channels, and Tab to browse a server’s
-channels by category. It is a Vencord plugin, so enabling it builds
+grouped by server, your most visited channels, and Tab to browse a server’s
+channels by category. It also fills Discord’s home page in place of
+the friends list (still one click away), with a home button at the
+left of every channel header. It is a Vencord plugin, so enabling it builds
 Vencord from source and pins it to the nixpkgs version instead of
 letting Vesktop download updates.
 

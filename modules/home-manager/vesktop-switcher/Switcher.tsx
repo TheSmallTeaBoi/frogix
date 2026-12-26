@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 import { classNameFactory } from "@utils/css";
-import { GuildReadStateStore, SelectedGuildStore, useEffect, useMemo, useRef, useState, useStateFromStores } from "@webpack/common";
+import { GuildReadStateStore, React, SelectedGuildStore, useEffect, useMemo, useRef, useState, useStateFromStores } from "@webpack/common";
 
-import { browseSections, collectItems, guildUnreads, homeSections, Item, Kind, markRead, navigate, pendingItems, search, Section } from "./items";
+import { browseSections, collectItems, FREQUENT, guildUnreads, homeSections, Item, Kind, markRead, navigate, pendingItems, search, Section } from "./items";
 
 const cl = classNameFactory("vc-fsw-");
 
@@ -18,8 +18,10 @@ function Icon({ src, name }: { src?: string; name: string; }) {
         : <span className={cl("icon")}>{name.slice(0, 2)}</span>;
 }
 
-function Row({ item, selected, showServer, onHover, onPick, onMarkRead }: {
+function Row({ item, order, selected, showServer, onHover, onPick, onMarkRead }: {
     item: Item;
+    /** Place in the list, for rows arriving one after another */
+    order: number;
     selected: boolean;
     showServer: boolean;
     onHover(): void;
@@ -28,7 +30,7 @@ function Row({ item, selected, showServer, onHover, onPick, onMarkRead }: {
 }) {
     const ref = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        if (selected) ref.current?.scrollIntoView({ block: "nearest" });
+        if (selected) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }, [selected]);
 
     const hasIcon = item.kind === "dm" || item.kind === "guild";
@@ -40,6 +42,7 @@ function Row({ item, selected, showServer, onHover, onPick, onMarkRead }: {
             role="option"
             aria-selected={selected}
             className={cl("row", { selected, unread: item.unread || item.mentions > 0 })}
+            style={{ "--fsw-order": Math.min(order, 12) } as React.CSSProperties}
             // mousemove, not mouseenter: rows scrolling under a still pointer must not steal the selection
             onMouseMove={onHover}
             onClick={onPick}
@@ -69,11 +72,19 @@ function Row({ item, selected, showServer, onHover, onPick, onMarkRead }: {
     );
 }
 
-export function Switcher({ onClose }: { onClose(): void; }) {
+interface Props {
+    onClose?(): void;
+    /** Set when it fills the home page instead of floating over the chat */
+    page?: { requests: number; openFriends(): void; };
+}
+
+export function Switcher({ onClose, page }: Props) {
     const [query, setQuery] = useState("");
     const [scope, setScope] = useState<Scope>();
     const [selectedKey, setSelectedKey] = useState<string>();
     const input = useRef<HTMLInputElement>(null);
+    const results = useRef<HTMLDivElement>(null);
+    const cursor = useRef<HTMLDivElement>(null);
 
     // Changes whenever anything becomes read or unread, so the list stays live
     const version = useStateFromStores([GuildReadStateStore], () => GuildReadStateStore.getStoreChangeSentinel());
@@ -95,6 +106,18 @@ export function Switcher({ onClose }: { onClose(): void; }) {
     const current = rows[index];
 
     useEffect(() => input.current?.focus(), []);
+
+    // One highlight that slides to the selected row, instead of each row
+    // lighting up by itself. Set directly, so moving it does not render again.
+    React.useLayoutEffect(() => {
+        const row = results.current?.querySelector<HTMLElement>("[aria-selected=true]");
+        const pill = cursor.current;
+        if (!pill) return;
+        pill.style.opacity = row ? "1" : "0";
+        if (!row) return;
+        pill.style.height = `${row.offsetHeight}px`;
+        pill.style.transform = `translateY(${row.offsetTop}px)`;
+    }, [current?.key, rows]);
 
     useEffect(() => {
         if (!confirming) return;
@@ -118,7 +141,7 @@ export function Switcher({ onClose }: { onClose(): void; }) {
 
     function pick(item?: Item) {
         if (!item) return;
-        onClose();
+        onClose?.();
         navigate(item);
     }
 
@@ -168,7 +191,7 @@ export function Switcher({ onClose }: { onClose(): void; }) {
             ArrowUp: () => e.ctrlKey ? jumpSection(-1) : move(-1),
             Enter: () => !e.shiftKey ? pick(current) : e.ctrlKey ? markAll() : markOne(current),
             Tab: () => e.shiftKey ? reset(undefined) : browse(current),
-            Escape: () => scope ? reset(undefined) : onClose()
+            Escape: () => scope ? reset(undefined) : page ? setQuery("") : onClose?.()
         };
         if (e.key === "Backspace" && !query && scope) actions.Backspace = () => reset(undefined);
         if (!actions[e.key]) return;
@@ -178,7 +201,7 @@ export function Switcher({ onClose }: { onClose(): void; }) {
     }
 
     return (
-        <div className={cl("root")} role="dialog" aria-label="Switcher" onKeyDown={onKeyDown}>
+        <div className={cl("root", { page })} role={page ? "search" : "dialog"} aria-label="Switcher" onKeyDown={onKeyDown}>
             <div className={cl("search")}>
                 {scope && <button className={cl("scope")} onClick={() => reset(undefined)}>{scope.name} ✕</button>}
                 <input
@@ -193,15 +216,22 @@ export function Switcher({ onClose }: { onClose(): void; }) {
                         setSelectedKey(undefined);
                     }}
                 />
+                {page && (
+                    <button className={cl("friends")} onClick={page.openFriends}>
+                        Friends
+                        {page.requests > 0 && <span className={cl("mentions")}>{page.requests}</span>}
+                    </button>
+                )}
             </div>
-            <div className={cl("results")} role="listbox">
+            <div ref={results} className={cl("results")} role="listbox">
+                <div ref={cursor} className={cl("cursor")} />
                 {sections.map(section => (
                     <div key={section.items[0]?.guildId + section.title} className={cl("section")}>
                         {section.title && (
                             <div className={cl("title")}>
                                 {section.icon && <Icon src={section.icon} name={section.title} />}
                                 {section.title}
-                                {!scope && section.title !== "Recent" && (
+                                {!scope && section.title !== FREQUENT && (
                                     <button
                                         className={cl("mark")}
                                         tabIndex={-1}
@@ -216,8 +246,9 @@ export function Switcher({ onClose }: { onClose(): void; }) {
                             <Row
                                 key={item.key}
                                 item={item}
+                                order={rows.indexOf(item)}
                                 selected={item === current}
-                                showServer={!section.title || section.title === "Recent"}
+                                showServer={!section.title || section.title === FREQUENT}
                                 onHover={() => item !== current && setSelectedKey(item.key)}
                                 onPick={() => pick(item)}
                                 onMarkRead={() => markOne(item)}

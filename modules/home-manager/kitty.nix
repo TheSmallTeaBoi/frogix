@@ -15,7 +15,7 @@ in
 
   config = lib.mkIf cfg.enable (
     let
-      fontName = "Maple Mono NF";
+      fontName = config.frogix.look.monoFont;
     in
     {
       programs.kitty = {
@@ -36,11 +36,11 @@ in
 
           enable_audio_bell = false;
           confirm_os_window_close = 0;
-          window_padding_width = 18;
+          window_padding_width = config.frogix.look.padding;
           tab_bar_min_tabs = 2;
           tab_bar_edge = "top";
           tab_bar_style = "powerline";
-          tab_powerline_style = "angled";
+          tab_powerline_style = "round";
           tab_title_template = "{title}{' :{}:'.format(num_windows) if num_windows > 1 else ''}";
         };
         # pywal writes the palette; without it the include would be a missing

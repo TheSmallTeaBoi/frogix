@@ -36,8 +36,10 @@ in
       default = config.frogix.enable;
       description = ''
         Replace Discord's Ctrl+K with the frogix switcher: unread channels
-        grouped by server, recent channels, and Tab to browse a server's
-        channels by category. It is a Vencord plugin, so enabling it builds
+        grouped by server, your most visited channels, and Tab to browse a server's
+        channels by category. It also fills Discord's home page in place of
+        the friends list (still one click away), with a home button at the
+        left of every channel header. It is a Vencord plugin, so enabling it builds
         Vencord from source and pins it to the nixpkgs version instead of
         letting Vesktop download updates.
       '';

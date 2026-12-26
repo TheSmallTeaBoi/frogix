@@ -72,23 +72,24 @@ in
           # `##` into a literal `#`, leaving `#I`/`#W` for the inner `tmux set`
           # to store and render. Without this the window index/name expand to
           # nothing at config-load time.
-          run-shell -b 'if [ -r ~/.cache/wal/colors.sh ]; then
+          run-shell -b 'if [ -r ~/.cache/wal/roles.sh ]; then
             . ~/.cache/wal/colors.sh
+            . ~/.cache/wal/roles.sh
             tmux \
               set -g status-style "bg=$background,fg=$foreground" \; \
               set -g status-left "" \; \
-              set -g status-right "#[fg=$color8,bg=$background,nobold,nounderscore]  alt + space  for menu " \; \
-              set -g window-status-format "#[fg=$color8,bg=$background,nounderscore] ##I  ##W " \; \
-              set -g window-status-current-format "#[fg=$color1,bg=$background,nobold,nounderscore]${pillLeft}#[fg=$background,bg=$color1,bold,nounderscore] ##I  ##W #[fg=$color1,bg=$background,nobold,nounderscore]${pillRight}" \; \
-              set -g window-status-activity-style "fg=$color2,bg=$background,nounderscore" \; \
-              set -g window-status-bell-style "fg=$background,bg=$color2,bold,nounderscore" \; \
-              set -g pane-border-style "fg=$color0" \; \
-              set -g pane-active-border-style "fg=$color1" \; \
-              set -g message-style "bg=$color0,fg=$foreground" \; \
-              set -g mode-style "bg=$color1,fg=$background" \; \
-              set -g clock-mode-colour "$color1" \; \
-              set -g display-panes-colour "$color8" \; \
-              set -g display-panes-active-colour "$color1"
+              set -g status-right "#[fg=$subtle,bg=$background,nobold,nounderscore]  alt + space  for menu " \; \
+              set -g window-status-format "#[fg=$subtle,bg=$background,nounderscore] ##I  ##W " \; \
+              set -g window-status-current-format "#[fg=$accent,bg=$background,nobold,nounderscore]${pillLeft}#[fg=$on_accent,bg=$accent,bold,nounderscore] ##I  ##W #[fg=$accent,bg=$background,nobold,nounderscore]${pillRight}" \; \
+              set -g window-status-activity-style "fg=$second,bg=$background,nounderscore" \; \
+              set -g window-status-bell-style "fg=$on_warning,bg=$warning,bold,nounderscore" \; \
+              set -g pane-border-style "fg=$border" \; \
+              set -g pane-active-border-style "fg=$accent" \; \
+              set -g message-style "bg=$overlay,fg=$foreground" \; \
+              set -g mode-style "bg=$accent,fg=$on_accent" \; \
+              set -g clock-mode-colour "$accent" \; \
+              set -g display-panes-colour "$subtle" \; \
+              set -g display-panes-active-colour "$accent"
           fi'
 
           # Reorder windows when one gets deleted.

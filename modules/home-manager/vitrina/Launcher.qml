@@ -82,37 +82,35 @@ Item {
         }
 
         function onLauncherIndexChanged() {
-            resultList.positionViewAtIndex(root.host.launcherIndex, ListView.Contain)
+            results.reveal(root.host.launcherIndex)
         }
     }
 
     Column {
         anchors.fill: parent
-        anchors.margins: 16
-        spacing: 10
+        anchors.margins: 20
+        spacing: 12
 
         Rectangle {
             id: searchBox
             width: parent.width
-            height: 44
-            radius: 12
-            color: Colors.alpha(Colors.fg, "0a")
+            height: 60
+            radius: 30
+            color: Colors.card
             border.width: 1
-            border.color: input.activeFocus ? Colors.alpha(Colors.accent, "55") : Colors.alpha(Colors.fg, "14")
+            border.color: Colors.hairline
 
             Behavior on border.color {
-                ColorAnimation {
-                    duration: 140
-                }
+                ColorAnimation { duration: Motion.quick }
             }
 
             Text {
                 id: searchIcon
-                x: 14
+                x: 22
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.modeInfo.icon
                 font.family: "Maple Mono NF"
-                font.pixelSize: 15
+                font.pixelSize: 22
                 color: Colors.accent
             }
 
@@ -121,23 +119,25 @@ Item {
                 anchors.verticalCenter: input.verticalCenter
                 visible: input.text.length === 0
                 text: root.modeInfo.placeholder
-                font.pixelSize: 13
+                font.pixelSize: 22
+                font.weight: Font.Bold
                 color: Colors.muted
             }
 
             TextInput {
                 id: input
                 anchors.left: searchIcon.right
-                anchors.leftMargin: 10
+                anchors.leftMargin: 16
                 anchors.right: hint.left
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 height: parent.height
                 verticalAlignment: TextInput.AlignVCenter
-                font.pixelSize: 13
+                font.pixelSize: 22
+                font.weight: Font.Bold
                 color: Colors.fg
                 selectionColor: Colors.accent
-                selectedTextColor: Colors.bg
+                selectedTextColor: Colors.accentText
                 selectByMouse: true
                 clip: true
 
@@ -149,43 +149,57 @@ Item {
             Text {
                 id: hint
                 anchors.right: parent.right
-                anchors.rightMargin: 14
+                anchors.rightMargin: 24
                 anchors.verticalCenter: parent.verticalCenter
                 text: "↑↓  ↵  esc"
-                font.pixelSize: 10
+                font.pixelSize: 12
                 color: Colors.muted
             }
         }
 
-        Row {
+        Item {
             id: tabRow
-            spacing: 6
+            width: parent.width
+            height: 36
+
+            readonly property int at: root.host.launcherModes.findIndex(m => m.id === root.host.launcherMode)
+
+            Rectangle {
+                readonly property Item target: modeTabs.count > 0 ? modeTabs.itemAt(tabRow.at) : null
+                x: target ? target.x : 0
+                width: target ? target.width : 0
+                height: parent.height
+                radius: height / 2
+                color: Colors.accent
+                Behavior on x { NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.swell } }
+                Behavior on width { NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.swell } }
+            }
+
+            Row {
+            spacing: 4
 
             Repeater {
+                id: modeTabs
                 model: root.host.launcherModes
 
                 delegate: Rectangle {
                     required property var modelData
-                    width: tabLabel.implicitWidth + 22
-                    height: 26
-                    radius: 8
-                    color: root.host.launcherMode === modelData.id ? Colors.alpha(Colors.accent, "2e") : (tabHover.containsMouse ? Colors.alpha(Colors.fg, "12") : Colors.alpha(Colors.fg, "08"))
-                    border.width: 1
-                    border.color: root.host.launcherMode === modelData.id ? Colors.alpha(Colors.accent, "3d") : Colors.alpha(Colors.fg, "10")
+                    width: tabLabel.implicitWidth + 32
+                    height: 36
+                    radius: 18
+                    color: root.host.launcherMode !== modelData.id && tabHover.containsMouse ? Colors.card : "transparent"
 
                     Behavior on color {
-                        ColorAnimation {
-                            duration: 120
-                        }
+                        ColorAnimation { duration: Motion.quick }
                     }
 
                     Text {
                         id: tabLabel
                         anchors.centerIn: parent
                         text: modelData.icon + "  " + modelData.label
-                        font.family: "Maple Mono NF"
-                        font.pixelSize: 10
-                        color: root.host.launcherMode === modelData.id ? Colors.fg : (tabHover.containsMouse ? Colors.fg : Colors.muted)
+                        font.pixelSize: 12
+                        font.weight: Font.Bold
+                        color: root.host.launcherMode === modelData.id ? Colors.accentText : (tabHover.containsMouse ? Colors.fg : Colors.muted)
                     }
 
                     MouseArea {
@@ -200,14 +214,39 @@ Item {
                     }
                 }
             }
+            }
         }
 
         Item {
             id: results
             width: parent.width
-            height: parent.height - searchBox.height - tabRow.height - 20
+            height: parent.height - searchBox.height - tabRow.height - 24
             readonly property bool scrollable: resultList.contentHeight > resultList.height
             readonly property real maxScrollY: Math.max(0, resultList.contentHeight - resultList.height)
+            readonly property int rowStep: 60 // row height + list spacing
+
+            function scrollTo(y) {
+                scrollAnim.stop()
+                scrollAnim.to = Math.max(0, Math.min(maxScrollY, y))
+                scrollAnim.start()
+            }
+
+            function reveal(index) {
+                const top = index * rowStep
+                const at = scrollAnim.running ? scrollAnim.to : resultList.contentY
+                if (top < at)
+                    scrollTo(top)
+                else if (top + rowStep > at + resultList.height)
+                    scrollTo(top + rowStep - resultList.height)
+            }
+
+            NumberAnimation {
+                id: scrollAnim
+                target: resultList
+                property: "contentY"
+                duration: Motion.fade
+                easing.type: Easing.OutCubic
+            }
 
             ListView {
                 id: resultList
@@ -218,53 +257,66 @@ Item {
                 model: root.host.launcherItems
                 currentIndex: root.host.launcherIndex
 
-                onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+                highlightFollowsCurrentItem: false
+
+                Rectangle {
+                    parent: resultList.contentItem
+                    z: -1
+                    visible: root.host.launcherItems.length > 0
+                    y: resultList.originY + Math.max(0, root.host.launcherIndex) * results.rowStep
+                    width: resultList.width - (results.scrollable ? 12 : 0)
+                    height: results.rowStep - resultList.spacing
+                    radius: Colors.cardRadius
+                    color: Colors.selected
+                    Behavior on y { NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.swell } }
+                }
 
                 WheelHandler {
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     onWheel: (event) => {
                         if (!results.scrollable)
                             return
-                        const delta = event.pixelDelta.y !== 0 ? event.pixelDelta.y * 1.5 : (event.angleDelta.y / 120) * 110
-                        resultList.contentY = Math.max(0, Math.min(results.maxScrollY, resultList.contentY - delta))
+                        if (event.pixelDelta.y !== 0) {
+                            scrollAnim.stop()
+                            resultList.contentY = Math.max(0, Math.min(results.maxScrollY, resultList.contentY - event.pixelDelta.y * 1.5))
+                        } else {
+                            results.scrollTo((scrollAnim.running ? scrollAnim.to : resultList.contentY) - (event.angleDelta.y / 120) * 110)
+                        }
                         event.accepted = true
                     }
                 }
 
                 delegate: Rectangle {
                     id: row
+                    readonly property bool current: index === root.host.launcherIndex
                     required property var modelData
                     required property int index
 
                     width: resultList.width - (results.scrollable ? 10 : 0)
-                    height: 40
-                    radius: 9
-                    color: index === root.host.launcherIndex ? Colors.alpha(Colors.accent, "2e") : (rowHover.containsMouse ? Colors.alpha(Colors.fg, "0c") : "transparent")
-                    border.width: 1
-                    border.color: index === root.host.launcherIndex ? Colors.alpha(Colors.accent, "3d") : "transparent"
+                    height: 57
+                    radius: Colors.cardRadius
+                    color: "transparent"
 
                     Behavior on color {
-                        ColorAnimation {
-                            duration: 100
-                        }
+                        ColorAnimation { duration: Motion.quick }
                     }
 
                     Row {
-                        x: 10
+                        x: 14
                         anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 20
-                        spacing: 10
+                        width: parent.width - 28
+                        spacing: 14
 
                         Item {
-                            width: 20
-                            height: 20
+                            width: 32
+                            height: 32
                             anchors.verticalCenter: parent.verticalCenter
 
                             IconImage {
                                 anchors.fill: parent
                                 visible: modelData.kind !== "emoji" && (modelData.icon || "").length > 0
                                 source: modelData.icon || ""
-                                implicitSize: 18
+                                implicitSize: 32
                             }
 
                             Text {
@@ -272,7 +324,7 @@ Item {
                                 visible: modelData.kind === "emoji"
                                 text: modelData.char || ""
                                 font.family: "Noto Color Emoji"
-                                font.pixelSize: 18
+                                font.pixelSize: 22
                             }
 
                             Text {
@@ -280,22 +332,23 @@ Item {
                                 visible: modelData.kind !== "emoji" && (modelData.icon || "").length === 0
                                 text: root.modeInfo.icon
                                 font.family: "Maple Mono NF"
-                                font.pixelSize: 14
-                                color: Colors.accent
+                                font.pixelSize: 15
+                                color: row.current ? Colors.accentText : Colors.accent
                             }
                         }
 
                         Column {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 30
-                            spacing: 1
+                            width: parent.width - 46
+                            spacing: 2
 
                             Text {
                                 width: parent.width
                                 text: modelData.title
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
-                                color: Colors.fg
+                                font.pixelSize: 15
+                                font.weight: Font.ExtraBold
+                                color: row.current ? Colors.accentText : Colors.fg
+                                Behavior on color { ColorAnimation { duration: Motion.quick } }
                                 elide: Text.ElideRight
                             }
 
@@ -303,8 +356,9 @@ Item {
                                 width: parent.width
                                 visible: text.length > 0
                                 text: modelData.subtitle
-                                font.pixelSize: 10
-                                color: Colors.muted
+                                font.pixelSize: 12
+                                color: row.current ? Colors.alpha(Colors.accentText, "c8") : Colors.muted
+                                Behavior on color { ColorAnimation { duration: Motion.quick } }
                                 elide: Text.ElideRight
                             }
                         }
@@ -332,7 +386,7 @@ Item {
                 anchors.right: parent.right
                 width: 4
                 radius: 2
-                color: Colors.alpha(Colors.fg, "0e")
+                color: Colors.card
 
                 readonly property real thumbH: Math.max(24, (resultList.height / Math.max(1, resultList.contentHeight)) * height)
                 readonly property real scrollRatio: results.maxScrollY > 0 ? Math.max(0, Math.min(1, resultList.contentY / results.maxScrollY)) : 0
@@ -356,7 +410,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: root.modeInfo.icon
                     font.family: "Maple Mono NF"
-                    font.pixelSize: 28
+                    font.pixelSize: 32
                     color: Colors.alpha(Colors.accent, "aa")
                 }
 
@@ -364,7 +418,7 @@ Item {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     text: root.host.launcherHint
-                    font.pixelSize: 11
+                    font.pixelSize: 14
                     color: Colors.muted
                     wrapMode: Text.Wrap
                 }

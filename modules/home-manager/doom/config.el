@@ -96,6 +96,11 @@
 
 (setq scroll-margin 5)
 
+;; scroll by pixels, and glide on page up/down, like the rest of the desktop
+(setq pixel-scroll-precision-use-momentum t
+      pixel-scroll-precision-interpolate-page t)
+(add-hook 'doom-first-input-hook #'pixel-scroll-precision-mode)
+
 (setq which-key-idle-delay 0.1)
 
 (custom-set-faces!
