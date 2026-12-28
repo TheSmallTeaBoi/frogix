@@ -14,13 +14,17 @@ FloatingWindow {
         { key: "bluetooth", icon: "\uf293", title: "Bluetooth", body: bluetooth },
         { key: "appearance", icon: "\ue22b", title: "Appearance", body: appearance },
         { key: "displays", icon: "\uf108", title: "Displays", body: displays },
+        { key: "input", icon: "\uf245", title: "Mouse and keyboard", body: input },
         { key: "sound", icon: "\uf028", title: "Sound", body: sound },
         { key: "notifications", icon: "\uf0f3", title: "Notifications", body: notifications },
+        { key: "apps", icon: "\uf009", title: "Apps", body: apps },
+        { key: "power", icon: "\uf011", title: "Power", body: power },
         { key: "shortcuts", icon: "\uf11c", title: "Shortcuts", body: shortcuts },
-        { key: "computer", icon: "\uf109", title: "This computer", body: computer }
-    ]
+        { key: "computer", icon: "\uf109", title: "This computer", body: computer },
+        { key: "updates", icon: "\uf019", title: "Updates", body: updates }
+    ].filter(p => p.key !== "updates" || host.hasUpdates)
     readonly property int at: Math.max(0, pages.findIndex(p => p.key === host.settingsPage))
-    readonly property int rowHeight: 40
+    readonly property int rowHeight: 38
 
     title: "Settings"
     color: Colors.bg
@@ -29,11 +33,17 @@ FloatingWindow {
     minimumSize: Qt.size(720, 480)
 
     onClosed: host.settingsOpen = false
+    Component.onCompleted: host.settingsWindow = root
+    Component.onDestruction: host.settingsWindow = null
 
     Component { id: network; PageNetwork { host: root.host } }
     Component { id: bluetooth; PageBluetooth { host: root.host } }
     Component { id: appearance; PageAppearance { host: root.host; room: view.height - 22 } }
     Component { id: displays; PageDisplays { host: root.host } }
+    Component { id: input; PageInput { host: root.host } }
+    Component { id: apps; PageApps { host: root.host } }
+    Component { id: power; PagePower { host: root.host } }
+    Component { id: updates; PageUpdates { host: root.host } }
     Component { id: sound; PageSound { host: root.host } }
     Component { id: notifications; PageNotifications { host: root.host } }
     Component { id: shortcuts; PageShortcuts { host: root.host } }
@@ -66,6 +76,7 @@ FloatingWindow {
                 x: 12
                 text: "Settings"
                 font.pixelSize: 24
+                font.family: Look.boldFont
                 font.weight: Font.Black
                 color: Colors.fg
             }
@@ -114,6 +125,7 @@ FloatingWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             text: entry.modelData.title
                             font.pixelSize: 14
+                            font.family: entry.on ? Look.boldFont : Qt.application.font.family
                             font.weight: entry.on ? Font.Bold : Font.Normal
                             color: entry.on ? Colors.selectedText : Colors.fg
                             Behavior on color { ColorAnimation { duration: Motion.quick } }
@@ -137,6 +149,7 @@ FloatingWindow {
             y: 20
             text: root.pages[root.at].title
             font.pixelSize: 24
+            font.family: Look.boldFont
             font.weight: Font.Black
             color: Colors.fg
         }

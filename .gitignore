@@ -6,3 +6,7 @@ result
 
 # agent state
 .pi/
+
+# Python caches
+__pycache__/
+*.pyc

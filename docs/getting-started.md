@@ -71,10 +71,15 @@ machine frogix was built on) keeps its overrides in
 [`hosts/ratholomew/configuration.nix`](../hosts/ratholomew/configuration.nix),
 which doubles as a worked example.
 
+the Settings app (Mod+I) covers the everyday part of that list. what you set in
+your host shows a lock there and wins; wrap a value in `lib.mkDefault` to only
+give a starting point that Settings may change.
+
 ## 6. Updating
 
-run `frogix-update` to merge upstream changes into your fork, `nixb` to rebuild,
-then `git push`. it always pulls from upstream frogix, so there is no need to
+open Settings, Updates and press Update, or do the same by hand: run
+`frogix-update` to merge upstream changes into your fork, `nixb` to rebuild.
+`git push` afterwards either way. it always pulls from upstream frogix, so there is no need to
 sync the fork on GitHub or add a remote.
 
 your `hosts/` directory is safe, committed or not: if upstream touched the same

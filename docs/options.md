@@ -76,7 +76,7 @@ false
 
 
 
-dev tooling (nix-alien, devenv, claude code, secret/keyring CLIs)
+dev tooling (nix-alien, devenv, claude code, codex, secret/keyring CLIs)
 
 
 
@@ -553,28 +553,6 @@ signed integer
 
 
 sddm + the niri session, and the session plumbing its config hard-references
-
-
-
-*Type:*
-boolean
-
-
-
-*Default:*
-
-```nix
-false
-```
-
-
-
-
-## frogix.display.autoLogin
-
-
-
-autologin the frogix user on the sddm niri session (off by default)
 
 
 
@@ -2273,6 +2251,29 @@ string
 
 
 
+## frogix.splash.enable
+
+
+
+an animation while the computer starts and shuts down, in the colours of
+the last wallpaper theme. Press Escape during it to see what is going on
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+config.frogix.display.enable
+```
+
+
+
+
 ## frogix.steam.enable
 
 
@@ -2405,7 +2406,29 @@ string
 
 
 
+## frogix.updater.enable
+
+install updates and go back to earlier versions from the Settings app, after asking for the password
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+config.frogix.display.enable
+```
+
+
+
+
 ## frogix.user
+
+
 
 the primary user the frogix modules configure (no default: set it in your host)
 
@@ -2771,8 +2794,9 @@ false
 
 
 latitude used to work out sunrise and sunset for the auto appearance
-and auto night light modes; set together with longitude. When unset,
-the fixed sunrise and sunset times below apply
+and auto night light modes, and for vitrina’s weather readout; set
+together with longitude. When unset, the fixed sunrise and sunset times
+below apply and weather is hidden
 
 
 
@@ -2828,6 +2852,28 @@ null
 
 
 
+## frogix.daylight.nightLight
+
+
+
+warmer screen colours: always, or from sunset to sunrise with auto
+
+
+
+*Type:*
+one of “off”, “on”, “auto”
+
+
+
+*Default:*
+
+```nix
+"off"
+```
+
+
+
+
 ## frogix.daylight.sunrise
 
 
@@ -2867,6 +2913,28 @@ string matching the pattern ([01][0-9]|2[0-3]):[0-5][0-9]
 
 ```nix
 "19:00"
+```
+
+
+
+
+## frogix.daylight.warmth
+
+
+
+colour temperature of the night light in kelvin; lower is warmer
+
+
+
+*Type:*
+integer between 2500 and 6000 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+4000
 ```
 
 
@@ -3129,6 +3197,402 @@ null
 
 
 
+## frogix.idle.lock
+
+
+
+minutes without input until the screen locks; 0 for never
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+
+```nix
+8
+```
+
+
+
+
+## frogix.idle.screenOff
+
+
+
+minutes without input until the screens turn off; 0 for never
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+
+```nix
+25
+```
+
+
+
+
+## frogix.idle.sleep
+
+
+
+minutes without input until the computer goes to sleep; 0 for never
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+
+```nix
+0
+```
+
+
+
+
+## frogix.input.focusFollowsMouse
+
+
+
+the window under the pointer is the active one, without a click
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+
+## frogix.input.keyboard.capsLock
+
+
+
+what the Caps Lock key does
+
+
+
+*Type:*
+one of “normal”, “ctrl”, “escape”
+
+
+
+*Default:*
+
+```nix
+"normal"
+```
+
+
+
+
+## frogix.input.keyboard.layout
+
+
+
+XKB keyboard layout; several, separated by commas, can be switched between
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"us"
+```
+
+
+
+*Example:*
+
+```nix
+"us,es"
+```
+
+
+
+
+## frogix.input.keyboard.repeatDelay
+
+
+
+milliseconds a key is held before it repeats
+
+
+
+*Type:*
+integer between 100 and 2000 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+180
+```
+
+
+
+
+## frogix.input.keyboard.repeatRate
+
+
+
+how many times a second a held key repeats
+
+
+
+*Type:*
+integer between 1 and 200 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+60
+```
+
+
+
+
+## frogix.input.mouse.acceleration
+
+
+
+move further when the mouse moves faster. Off suits games, which often ignore it anyway
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
+## frogix.input.mouse.leftHanded
+
+
+
+swap the left and right buttons
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
+## frogix.input.mouse.naturalScroll
+
+
+
+scroll the content instead of the view, like on a phone
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
+## frogix.input.mouse.speed
+
+
+
+pointer speed, from -1 (slow) to 1 (fast)
+
+
+
+*Type:*
+integer or floating point number between -1 and 1 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+0
+```
+
+
+
+
+## frogix.input.remaps
+
+
+
+keys and buttons that do something else, per device, through Input Remapper (needs ` services.input-remapper.enable `). Device names are the ones the Settings app shows; keys are Linux names like ` KEY_A ` and ` BTN_SIDE `, or ` WHEEL_UP `, ` WHEEL_DOWN `, ` WHEEL_LEFT ` and ` WHEEL_RIGHT `. A device listed here is locked in the Settings app, the others can be changed there
+
+
+
+*Type:*
+attribute set of attribute set of string
+
+
+
+*Default:*
+
+```nix
+{ }
+```
+
+
+
+*Example:*
+
+```nix
+{
+  "Logitech G305" = {
+    BTN_SIDE = "KEY_LEFTCTRL + KEY_C";
+    KEY_F13 = "disable";
+    WHEEL_LEFT = "KEY_VOLUMEDOWN";
+  };
+}
+```
+
+
+
+
+## frogix.input.touchpad.ignoreWhileTyping
+
+
+
+ignore the touchpad while typing
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+
+## frogix.input.touchpad.naturalScroll
+
+
+
+scroll the content instead of the view, like on a phone
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+
+## frogix.input.touchpad.speed
+
+
+
+pointer speed, from -1 (slow) to 1 (fast)
+
+
+
+*Type:*
+integer or floating point number between -1 and 1 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+0
+```
+
+
+
+
+## frogix.input.touchpad.tap
+
+
+
+tap the touchpad to click
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+
 ## frogix.kitty.enable
 
 
@@ -3170,6 +3634,28 @@ from ` frogix.look.density `
 
 
 
+## frogix.look.boldFont
+
+
+
+Font for bold labels, clocks and Vesktop emphasis. Install the family through frogix.core.fonts.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+config.frogix.look.uiFont
+```
+
+
+
+
 ## frogix.look.density
 
 
@@ -3188,6 +3674,28 @@ one of “compact”, “roomy”
 
 ```nix
 "compact"
+```
+
+
+
+
+## frogix.look.floatingBar
+
+
+
+Show the Vitrina bar as separate rounded pills with transparent gaps. Toggle it in Settings under Appearance.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
 ```
 
 
@@ -3344,6 +3852,28 @@ unsigned integer, meaning >=0
 
 *Default:*
 16 times ` frogix.look.roundness `
+
+
+
+
+## frogix.look.reduceMotion
+
+
+
+fades instead of movement, in the desktop and between windows
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
 
 
 
@@ -3567,11 +4097,33 @@ true
 
 
 
+## frogix.pywal.mode
+
+
+
+dark or light, or light during the day and dark at night with auto
+
+
+
+*Type:*
+one of “dark”, “light”, “auto”
+
+
+
+*Default:*
+
+```nix
+"dark"
+```
+
+
+
+
 ## frogix.qutebrowser.enable
 
 
 
-qutebrowser with the pywal rice: palette colors, ricecdp live light/dark, containers, sponsorblock, and qute-ublock
+qutebrowser with the pywal rice: palette colors, ricecdp live light/dark, qute-darkreader, containers, sponsorblock, and qute-ublock
 
 
 
@@ -3609,6 +4161,83 @@ boolean
 
 ```nix
 false
+```
+
+
+
+
+## frogix.qutebrowser.darkreader.enable
+
+
+
+Fast Dark Reader-like website themer that remaps websites to the
+active pywal colorscheme in both dark and light modes, updating open
+tabs live on wallpaper and mode changes without reloading. Exposes a
+floating per-site panel (` <Space>td `), quick site toggle
+(` <Space>tD `), and
+` :darkreader-{panel,toggle,global-toggle,mode,accent,status,reload} `.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
+## frogix.qutebrowser.darkreader.accentTint
+
+
+
+Tint website primary links and blue UI accents with the active pywal
+` accent ` role. When disabled, keeps a contrast-adjusted palette blue
+instead. Can be toggled per site at runtime.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+
+## frogix.qutebrowser.darkreader.mode
+
+
+
+Default website theming engine: ` dynamic ` rewrites page CSS rules and
+custom properties to live pywal CSS variables (zero flash, <1 ms
+palette swaps, preserves images/video); ` filter ` applies a GPU SVG
+colour matrix tuned to the active palette. Can be switched per site at
+runtime.
+
+
+
+*Type:*
+one of “dynamic”, “filter”
+
+
+
+*Default:*
+
+```nix
+"dynamic"
 ```
 
 
@@ -4091,6 +4720,31 @@ true
 
 
 
+## frogix.updateNotifier.updatePackages
+
+
+
+offer to update flake.lock, and with it every package, in the Settings
+app. Only for whoever maintains the repository: packages normally arrive
+with frogix updates, and frogix-update refuses to merge over a changed
+flake.lock
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
 ## frogix.user
 
 
@@ -4217,6 +4871,220 @@ boolean
 
 ```nix
 false
+```
+
+
+
+
+## frogix.xdg.apps.archives
+
+
+
+app that opens archives, as the name of its desktop file. null leaves it to other settings
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+the app frogix installs for it, if that area is enabled
+
+
+
+*Example:*
+
+```nix
+"firefox.desktop"
+```
+
+
+
+
+## frogix.xdg.apps.documents
+
+
+
+app that opens PDF documents, as the name of its desktop file. null leaves it to other settings
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+the app frogix installs for it, if that area is enabled
+
+
+
+*Example:*
+
+```nix
+"firefox.desktop"
+```
+
+
+
+
+## frogix.xdg.apps.files
+
+app that opens folders, as the name of its desktop file. null leaves it to other settings
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+the app frogix installs for it, if that area is enabled
+
+
+
+*Example:*
+
+```nix
+"firefox.desktop"
+```
+
+
+
+
+## frogix.xdg.apps.images
+
+
+
+app that opens pictures, as the name of its desktop file. null leaves it to other settings
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+the app frogix installs for it, if that area is enabled
+
+
+
+*Example:*
+
+```nix
+"firefox.desktop"
+```
+
+
+
+
+## frogix.xdg.apps.music
+
+
+
+app that opens music, as the name of its desktop file. null leaves it to other settings
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+the app frogix installs for it, if that area is enabled
+
+
+
+*Example:*
+
+```nix
+"firefox.desktop"
+```
+
+
+
+
+## frogix.xdg.apps.text
+
+
+
+app that opens text and code, as the name of its desktop file. null leaves it to other settings
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+the app frogix installs for it, if that area is enabled
+
+
+
+*Example:*
+
+```nix
+"firefox.desktop"
+```
+
+
+
+
+## frogix.xdg.apps.video
+
+
+
+app that opens videos, as the name of its desktop file. null leaves it to other settings
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+the app frogix installs for it, if that area is enabled
+
+
+
+*Example:*
+
+```nix
+"firefox.desktop"
+```
+
+
+
+
+## frogix.xdg.apps.web
+
+
+
+app that opens links and web pages, as the name of its desktop file. null leaves it to other settings
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+the app frogix installs for it, if that area is enabled
+
+
+
+*Example:*
+
+```nix
+"firefox.desktop"
 ```
 
 

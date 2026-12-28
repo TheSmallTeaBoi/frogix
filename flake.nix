@@ -121,6 +121,8 @@
           specialArgs = { inherit inputs; };
           modules = [
             (./hosts + "/${name}")
+            # which configuration this is, for rebuilding it from the Settings app
+            { frogix.updater.host = name; }
           ]
           ++ hostModules;
         };

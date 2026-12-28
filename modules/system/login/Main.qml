@@ -23,7 +23,7 @@ Rectangle {
 
     width: 1920
     height: 1080
-    color: "#000000"
+    color: background         // what the boot animation ends on
 
     function login() {
         if (checking || password.text.length === 0)
@@ -46,11 +46,14 @@ Rectangle {
         }
     }
 
-    // side screens stay black, like the lock screen's
+    // Show on every view: under Wayland/Weston kiosk-shell, primaryScreen is
+    // whichever connector DRM enumerates first (often a side monitor), and
+    // kiosk-shell stacks all greeter views on one output — so hiding stage on
+    // non-primary views makes the second view a blank rectangle covering the
+    // login screen.
     Item {
         id: stage
         anchors.fill: parent
-        visible: primaryScreen
         opacity: 0
         Component.onCompleted: arrive.start()
 
@@ -87,7 +90,7 @@ Rectangle {
             id: clock
             anchors.horizontalCenter: parent.horizontalCenter
             y: parent.height / 2 - 150 - height / 2
-            font.family: root.font
+            font.family: config.BoldFont
             font.weight: Font.Black
             font.pixelSize: 172
             color: root.foreground
@@ -129,7 +132,7 @@ Rectangle {
                         id: personName
                         anchors.centerIn: parent
                         text: person.realName.length > 0 ? person.realName : person.name
-                        font.family: root.font
+                        font.family: config.BoldFont
                         font.pixelSize: 16
                         font.weight: Font.Bold
                         color: person.on && !person.alone ? root.accentText : root.foreground
@@ -203,7 +206,7 @@ Rectangle {
         component Quiet: Text {
             id: quiet
             signal clicked()
-            font.family: root.font
+            font.family: config.BoldFont
             font.pixelSize: 16
             font.weight: Font.Bold
             color: Qt.alpha(root.foreground, spot.containsMouse ? 1 : 0.7)

@@ -47,6 +47,7 @@ Rectangle {
                     anchors.centerIn: parent
                     text: option.modelData.label
                     font.pixelSize: 13
+                    font.family: option.index === root.at ? Look.boldFont : Qt.application.font.family
                     font.weight: option.index === root.at ? Font.Bold : Font.Normal
                     color: option.index === root.at ? Colors.selectedText : (hover.containsMouse ? Colors.fg : Colors.muted)
                     Behavior on color { ColorAnimation { duration: Motion.quick } }

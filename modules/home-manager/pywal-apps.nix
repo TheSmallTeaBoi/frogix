@@ -125,6 +125,10 @@ in
   '';
 
   templates = {
+    # Uses reserved 256-colour role slots (250=accent, 251=on_accent,
+    # 252=second, 254=subtle, 255=border) pushed live via OSC 4 by rice-apply
+    # and colors-kitty.conf, plus -1 (terminal default), so running fzf adopts
+    # the exact wallpaper accent across dark->dark and dark<->light switches.
     "wal/templates/fzfrc".text = ''
       --layout=reverse
       --border=none
@@ -134,11 +138,11 @@ in
       --gutter=" "
       --pointer="▌"
       --marker="▌"
-      --color=fg:{foreground},bg:-1,gutter:-1,hl:{accent}:regular
-      --color=fg+:{on_accent}:bold,bg+:{accent},hl+:{on_accent}:bold:underline
-      --color=border:{border},label:{subtle},prompt:{accent},pointer:{accent},marker:{second}
-      --color=info:{faint},spinner:{accent},header:{subtle},query:{foreground}:regular
-      --color=scrollbar:{border},preview-border:{border}
+      --color=fg:-1,bg:-1,gutter:-1,hl:250:bold
+      --color=fg+:251:bold,bg+:250,hl+:251:bold:underline
+      --color=border:255,label:254,prompt:250,pointer:250,marker:252
+      --color=info:254,spinner:250,header:254,query:-1:regular
+      --color=scrollbar:255,preview-border:255
     '';
 
     # a Herdr theme; rice-sync copies it into the app's themes folder
@@ -180,6 +184,15 @@ in
       {
         "mode": "@mode@",
         "app": {
+          "content-background": "{background}",
+          "sidebar-background": "{sunken}",
+          "playerbar-background": "{sunken}",
+          "border-color": "transparent",
+          "card-background": "{raised}",
+          "input-background": "{raised}",
+          "button-default-background": "{raised}",
+          "button-primary-background": "{accent}",
+          "button-primary-foreground": "{on_accent}",
           "scrollbar-handle-background": "{border}",
           "scrollbar-handle-hover-background": "{faint}",
           "scrollbar-handle-active-background": "{faint}",
@@ -199,7 +212,9 @@ in
           "surface-foreground": "{foreground}"
         },
         "mantineOverride": {
-          "defaultRadius": "${px look.radius.control}"
+          "defaultRadius": "${px look.radius.control}",
+          "fontFamily": "${look.uiFont}, sans-serif",
+          "fontFamilyMonospace": "${look.monoFont}, monospace"
         }
       }
     '';
@@ -257,6 +272,23 @@ in
         font-family: "${look.uiFont}", sans-serif !important;
       }
 
+      window,
+      #main-window,
+      toolbar,
+      tab,
+      button,
+      input,
+      menupopup,
+      panel {
+        font-family: "${look.uiFont}", sans-serif !important;
+      }
+
+      /* Hide CSD window close/min/max controls — Niri owns window management */
+      .titlebar-buttonbox-container,
+      .titlebar-spacer {
+        display: none !important;
+      }
+
       #navigator-toolbox {
         background-color: {background} !important;
         color: {foreground} !important;
@@ -264,9 +296,17 @@ in
       }
 
       #nav-bar,
+      #TabsToolbar,
       #PersonalToolbar {
         background-color: {background} !important;
         color: {foreground} !important;
+        border: none !important;
+        box-shadow: none !important;
+      }
+
+      #sidebar-splitter {
+        border: none !important;
+        background-color: transparent !important;
       }
 
       .tabbrowser-tab:not([selected], [multiselected]) {
@@ -283,13 +323,31 @@ in
         color: {foreground} !important;
       }
 
-      .tabbrowser-tab[selected] {
+      .tabbrowser-tab[selected],
+      .tabbrowser-tab[selected] .tab-label,
+      .tabbrowser-tab[selected] .tab-text,
+      .tabbrowser-tab[selected] .tab-icon-image,
+      .tabbrowser-tab[selected] .tab-close-button {
         color: {on_accent} !important;
+        fill: {on_accent} !important;
+      }
+
+      .tabbrowser-tab[selected] .tab-background {
+        background-color: {accent} !important;
+        background-image: none !important;
+        border: none !important;
+        box-shadow: none !important;
       }
 
       #urlbar-background,
       #searchbar {
         border-radius: 999px !important;
+        border: none !important;
+        box-shadow: none !important;
+      }
+
+      .urlbarView-body-outer {
+        border-top: none !important;
       }
 
       .tab-background,
@@ -308,8 +366,19 @@ in
           --in-content-page-background: {background} !important;
           --in-content-page-color: {foreground} !important;
           --in-content-box-background: {raised} !important;
+          --in-content-box-border-color: transparent !important;
+          --in-content-border-color: transparent !important;
+          --in-content-button-background: {raised} !important;
+          --in-content-button-background-hover: {overlay} !important;
+          --in-content-button-background-active: {border} !important;
           --in-content-primary-button-background: {accent} !important;
           --in-content-primary-button-text-color: {on_accent} !important;
+          --in-content-accent-color: {accent} !important;
+          --in-content-accent-color-active: {accent_soft} !important;
+          --card-background-color: {raised} !important;
+          --card-border-color: transparent !important;
+          --input-background-color: {raised} !important;
+          --input-border-color: transparent !important;
           --newtab-background-color: {background} !important;
           --newtab-background-color-secondary: {raised} !important;
           --newtab-text-primary-color: {foreground} !important;
@@ -319,93 +388,141 @@ in
           font-family: "${look.uiFont}", sans-serif !important;
         }
 
+        body,
+        button,
+        input,
+        select,
+        menulist {
+          font-family: "${look.uiFont}", sans-serif !important;
+        }
+
         body {
           background-color: {background} !important;
           color: {foreground} !important;
-          font-family: "${look.uiFont}", sans-serif !important;
+        }
+
+        button,
+        menulist,
+        input[type="text"],
+        input[type="search"],
+        search-textbox {
+          border: none !important;
+          box-shadow: none !important;
+          border-radius: ${px look.radius.control}px !important;
+        }
+
+        .card,
+        groupbox,
+        richlistbox {
+          border: none !important;
+          box-shadow: none !important;
+          border-radius: ${px look.radius.card}px !important;
+        }
+
+        #categories > .category {
+          border-radius: ${px look.radius.control}px !important;
+        }
+
+        #categories > .category[selected] {
+          background-color: {accent} !important;
+          color: {on_accent} !important;
         }
       }
     '';
   }
   // lib.optionalAttrs config.programs.starship.enable {
+    # Reserved 256-color OSC 4 role slots (248=raised, 249=error, 250=accent,
+    # 251=on_accent, 254=subtle, 15=foreground) instead of 24-bit hex: Kitty
+    # repaints indexed cells live on reload, so prompts already on screen
+    # recolour instantly instead of staying frozen in the previous wallpaper.
     "wal/templates/starship.toml".source = extend "starship.toml" config.programs.starship.settings ''
 
       [palettes.wal]
-      accent = "{accent}"
-      chip = "{raised}"
-      on_accent = "{on_accent}"
-      text = "{foreground}"
-      subtle = "{subtle}"
-      error = "{error}"
+      accent = "250"
+      chip = "248"
+      on_accent = "251"
+      text = "15"
+      subtle = "254"
+      error = "249"
     '';
   }
   // lib.optionalAttrs config.programs.lazygit.enable {
+    # Wallpaper-tinted neutral ANSI names (white=color15 fg, black=color0 bg,
+    # reverse, default) let Kitty's live OSC 4/10/11 recolour running lazygit
+    # cleanly across every hue and dark<->light switch without stale blue.
     "wal/templates/lazygit.yml".text = ''
+      disableStartupPopups: true
+      update:
+        method: never
       gui:
         border: rounded
         nerdFontsVersion: "3"
         theme:
-          activeBorderColor: ["{accent}"]
-          inactiveBorderColor: ["{faint}"]
-          searchingActiveBorderColor: ["{second}"]
-          optionsTextColor: ["{subtle}"]
-          selectedLineBgColor: ["{selection}"]
-          inactiveViewSelectedLineBgColor: ["{raised}"]
-          cherryPickedCommitFgColor: ["{on_accent}"]
-          cherryPickedCommitBgColor: ["{accent}"]
-          markedBaseCommitFgColor: ["{on_second}"]
-          markedBaseCommitBgColor: ["{second}"]
-          unstagedChangesColor: ["{error}"]
-          defaultFgColor: ["{foreground}"]
+          activeBorderColor: ["white", "bold"]
+          inactiveBorderColor: ["default"]
+          searchingActiveBorderColor: ["cyan", "bold"]
+          optionsTextColor: ["default"]
+          selectedLineBgColor: ["reverse"]
+          inactiveViewSelectedLineBgColor: ["default"]
+          cherryPickedCommitFgColor: ["black"]
+          cherryPickedCommitBgColor: ["white"]
+          markedBaseCommitFgColor: ["black"]
+          markedBaseCommitBgColor: ["cyan"]
+          unstagedChangesColor: ["red"]
+          defaultFgColor: ["default"]
     '';
   }
   // lib.optionalAttrs config.programs.bottom.enable {
+    # Wallpaper-tinted neutral ANSI roles (white=color15 fg, black=color0 bg,
+    # dark gray=color8 subtle, reset=default) + semantic series colours so
+    # running btm recolours atomically across all hues and dark<->light
+    # switches with zero stale blue and high contrast in both modes.
     "wal/templates/bottom.toml".source = extend "bottom.toml" config.programs.bottom.settings ''
 
       [styles.cpu]
-      all_entry_color = "{accent}"
-      avg_entry_color = "{second}"
-      cpu_core_colors = ["{color4}", "{color6}", "{color2}", "{color3}", "{color5}", "{color12}", "{color14}", "{color10}"]
+      all_entry_color = "white"
+      avg_entry_color = "cyan"
+      cpu_core_colors = ["yellow", "cyan", "green", "magenta", "blue", "red", "light cyan", "light green"]
 
       [styles.memory]
-      ram_color = "{accent}"
-      swap_color = "{second}"
-      cache_color = "{third}"
-      gpu_colors = ["{third}", "{color5}", "{color3}"]
+      ram_color = "green"
+      swap_color = "yellow"
+      cache_color = "cyan"
+      gpu_colors = ["magenta", "yellow", "green"]
 
       [styles.network]
-      rx_color = "{accent}"
-      tx_color = "{second}"
-      rx_total_color = "{accent_soft}"
-      tx_total_color = "{second}"
+      rx_color = "green"
+      tx_color = "cyan"
+      rx_total_color = "light green"
+      tx_total_color = "light cyan"
 
       [styles.tables.headers]
-      color = "{subtle}"
+      color = "dark gray"
       bold = false
 
       [styles.graphs]
-      graph_color = "{faint}"
+      graph_color = "dark gray"
 
       [styles.graphs.legend_text]
-      color = "{subtle}"
+      color = "dark gray"
 
       [styles.widgets]
-      border_color = "{border}"
-      selected_border_color = "{accent}"
+      border_color = "dark gray"
+      selected_border_color = "white"
       widget_border_type = "Rounded"
 
       [styles.widgets.widget_title]
-      color = "{foreground}"
+      color = "reset"
 
       [styles.widgets.text]
-      color = "{foreground}"
+      color = "reset"
 
       [styles.widgets.selected_text]
-      color = "{on_accent}"
-      bg_color = "{accent}"
+      color = "black"
+      bg_color = "white"
 
       [styles.widgets.disabled_text]
-      color = "{faint}"
+      color = "dark gray"
     '';
   };
 }

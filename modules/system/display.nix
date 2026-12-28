@@ -28,7 +28,27 @@ let
     Field="#1d2029"
     Error="#f08a94"
     Font="${config.home-manager.users.${config.frogix.user}.frogix.look.uiFont}"
+    BoldFont="${config.home-manager.users.${config.frogix.user}.frogix.look.boldFont}"
     Picture="${../home-manager/wallpaper.png}"
+  '';
+  mainScreen = config.home-manager.users.${config.frogix.user}.frogix.screens.main;
+  xkb = config.services.xserver.xkb;
+  westonConfig = pkgs.writeText "weston.ini" ''
+    [keyboard]
+    keymap_layout=${xkb.layout}
+    keymap_model=${xkb.model}
+    keymap_options=${xkb.options}
+    keymap_variant=${xkb.variant}
+
+    [libinput]
+    enable-tap=${lib.boolToString config.services.libinput.touchpad.tapping}
+    left-handed=${lib.boolToString config.services.libinput.mouse.leftHanded}
+
+    # Place the greeter on the host's main monitor instead of whichever
+    # connector DRM happens to enumerate first.
+    [output]
+    name=${mainScreen}
+    app-ids=sddm-greeter-qt6,sddm-greeter,org.freedesktop.sddm.greeter
   '';
 in
 {
@@ -36,11 +56,6 @@ in
     type = lib.types.bool;
     default = config.frogix.enable;
     description = "sddm + the niri session, and the session plumbing its config hard-references";
-  };
-  options.frogix.display.autoLogin = lib.mkOption {
-    type = lib.types.bool;
-    default = false;
-    description = "autologin the frogix user on the sddm niri session (off by default)";
   };
 
   config = lib.mkIf cfg.enable {
@@ -65,6 +80,23 @@ in
 
     programs.niri.enable = true;
 
+    # 2026-12-26: Quickshell 0.3.2's WlrScreencopyContext::OutputTransformQuery
+    # inherits QtWayland::wl_output, so its secondary wl_output proxy shares
+    # QtWayland::wl_output::m_wl_output_listener with Qt's QWaylandScreen.
+    # When niri delivers wl_surface.enter for that proxy during ScreencopyView
+    # (ThemeWave), Qt's QWaylandScreen::fromWlOutput() misidentifies
+    # OutputTransformQuery as a QWaylandScreen, shifts the pointer by -0x10
+    # into a null vptr, poisons QWaylandSurface::m_screens, and segfaults in
+    # QWaylandSurface::surface_enter. Patch it to bind wl_output with a private
+    # C wl_output_listener; drop once upstream quickshell fixes OutputTransformQuery.
+    nixpkgs.overlays = [
+      (_final: prev: {
+        quickshell = prev.quickshell.overrideAttrs (old: {
+          patches = (old.patches or [ ]) ++ [ ./quickshell-wlr-screencopy-wl-output.patch ];
+        });
+      })
+    ];
+
     # lets Firefox load the wallpaper stylesheet pywal.nix links into its
     # profiles. does nothing on a host without Firefox.
     programs.firefox.preferences."toolkit.legacyUserProfileCustomizations.stylesheets" = true;
@@ -72,12 +104,9 @@ in
     services.displayManager = {
       sddm.enable = true;
       sddm.wayland.enable = true;
+      sddm.wayland.compositorCommand = "${lib.getExe pkgs.weston} --shell=kiosk -c ${westonConfig}";
       sddm.theme = lib.mkDefault "frogix";
       defaultSession = "niri";
-      autoLogin = {
-        enable = cfg.autoLogin;
-        user = config.frogix.user;
-      };
     };
 
     # session plumbing the niri config hard-references — always present with

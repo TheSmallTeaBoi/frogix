@@ -67,6 +67,7 @@ in
 
     # rtkit is optional but recommended
     security.rtkit.enable = true;
+    security.polkit.enablePkexecWrapper = true;
     systemd.services.navidrome = {
       # Otherwise it starts before the music library gets mounted
       after = lib.optional (config.fileSystems ? "/storage") "storage.mount";
@@ -83,10 +84,35 @@ in
 
     systemd.oomd.enable = false;
 
+    # Niri exposes zwlr_screencopy_manager_v1 natively; passing capture=wlr on
+    # the CLI stops Sunshine's startup probe from hitting xdg-desktop-portal's
+    # RemoteDesktop/ScreenCast backend and popping up a "Share Screen" dialog on
+    # every login, while keeping ~/.config/sunshine/sunshine.conf writable for
+    # the Web UI (unlike services.sunshine.settings, which passes a store conf).
+    systemd.user.services.sunshine.serviceConfig.ExecStart =
+      lib.mkIf
+        (
+          config.frogix.display.enable
+          && config.services.sunshine.applications.apps == [ ]
+          && builtins.length (builtins.attrNames config.services.sunshine.settings) <= 1
+        )
+        (
+          lib.mkForce (
+            let
+              sunshineBin =
+                if config.services.sunshine.capSysAdmin then
+                  "${config.security.wrapperDir}/sunshine"
+                else
+                  lib.getExe config.services.sunshine.package;
+            in
+            ''"${sunshineBin}" capture=wlr''
+          )
+        );
+
     security.pam.services.sddm.enableGnomeKeyring = true;
     security.pam.services.login.enableGnomeKeyring = true;
-    # unlocking hyprlock also unlocks the login keyring (autologin skips the
-    # greeter PAM pass, so the wallet would otherwise stay locked all session)
+    # unlocking hyprlock also unlocks the login keyring, in case it was locked
+    # or the session started without a password
     security.pam.services.hyprlock = {
       enableGnomeKeyring = true;
     };
@@ -162,7 +188,7 @@ in
             pkgs.sunshine;
       };
 
-      input-remapper.enable = true;
+      input-remapper.enable = true; # its app needs the pkexec above
 
       navidrome = {
         enable = true;

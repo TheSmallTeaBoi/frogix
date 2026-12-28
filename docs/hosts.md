@@ -73,7 +73,6 @@ frogix = {
 
   romm = { libraryDir = "/storage/Roms"; biosDir = "/storage/Bios" };
   "torbox-music-sync".musicDir = "/storage/Music";
-  display.autoLogin = true;                    # universal default is off
 };
 
 # host service choices — plain NixOS options, NOT frogix.* toggles (services

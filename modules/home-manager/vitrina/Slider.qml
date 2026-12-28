@@ -2,8 +2,8 @@ import QtQuick
 import "."
 
 /* Unified interactive slider used across Vitrina (output volume, mic volume,
-   per-app audio mixer, and display brightness). Supports press/drag, scroll
-   wheel stepping, and a hover/drag thumb handle. */
+   per-app audio mixer, and display brightness). Supports press/drag and scroll
+   wheel stepping. */
 Item {
     id: root
 
@@ -12,6 +12,8 @@ Item {
     property real step: 0.05
     property int trackHeight: 14
     property color accentColor: Colors.accent
+
+    property bool wheel: true          // off where the wheel scrolls the page
 
     signal moved(real newValue)
 
@@ -54,25 +56,6 @@ Item {
                 ColorAnimation { duration: Motion.quick }
             }
         }
-
-        Rectangle {
-            id: thumb
-            width: 4
-            height: 22
-            radius: 2
-            anchors.verticalCenter: parent.verticalCenter
-            x: Math.max(0, Math.min(parent.width - width, fill.width - width / 2))
-            color: Colors.fg
-            scale: mouse.pressed ? 1.25 : (mouse.containsMouse ? 1 : 0.8)
-
-            Behavior on scale {
-                NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.swell }
-            }
-
-            Behavior on opacity {
-                NumberAnimation { duration: Motion.fade }
-            }
-        }
     }
 
     MouseArea {
@@ -89,6 +72,7 @@ Item {
     }
 
     WheelHandler {
+        enabled: root.wheel
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onWheel: (event) => {
             if (event.angleDelta.y === 0)

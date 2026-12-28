@@ -4,6 +4,189 @@ User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first. Each entry starts with a `## YYYY-MM-DD — <title>`
 heading; `frogix-changelog` uses those headings to track what you have read.
 
+## 2026-12-27 — Floating bar spacing
+
+- Match the space above and below floating pills to Niri's window gap,
+  including when a window has a focus ring.
+
+## 2026-12-27 — Floating bar
+
+- Turn on Floating bar in Settings → Appearance to split the top bar into
+  rounded pills. Set `frogix.look.floatingBar` in Home Manager to lock the choice.
+
+## 2026-12-27 — Restore Vesktop participant bubbles
+
+- The Frogix switcher now supplies missing author information for chat
+  bubbles. Fully quit and reopen Vesktop after rebuilding to load the plugin.
+
+## 2026-12-27 — Separate bold font
+
+- Set Home Manager’s `frogix.look.boldFont` for Vitrina labels, clocks and
+  Vesktop emphasis. It follows `uiFont` by default.
+
+## 2026-12-27 — Roomier Vesktop messages
+
+- Chat bubbles have more padding and use the desktop UI font at a medium
+  weight. Cozy replies show the quoted message as a quiet line above the author.
+
+## 2026-12-27 — Participant colours in Vesktop
+
+- Your messages sit on the right in the wallpaper accent. Other participants
+  keep a consistent tint across messages, replies and pings. Frogix enables
+  Vencord's ThemeAttributes plugin for this layout.
+
+## 2026-12-27 — Accented Discord messages
+
+- Compact bubbles now hug short messages. Both chat layouts use a stronger
+  wallpaper tint and a second accent for replies. Pings use a third
+  tint and solid mention pills.
+
+## 2026-12-27 — Vitrina chat bubbles
+
+- Vesktop wraps Cozy messages in wallpaper-tinted bubbles and Compact
+  messages in rounded rows. Portrait layouts use the full text column.
+
+## 2026-12-27 — Vesktop follows the editor palette
+
+- Discord code blocks now use the wallpaper colours from Emacs. Sidebar
+  headings, selected channels and focused inputs share Vitrina accents.
+
+## 2026-12-27 — Codex CLI in the coding pack
+
+- Added OpenAI Codex CLI (`codex`) to `frogix.packages.coding`, sourced from
+  `llm-agents.nix` so it tracks upstream releases daily.
+
+## 2026-12-27 — Wallpaper colour cache pre-generation
+
+- Added `wal-precache` (`run`, `start`, `stop`, `status`) to pre-generate
+  pywal dark and light palettes in parallel for every wallpaper in
+  `frogix.wallpapersDir` without touching the active theme.
+- Added a **Colour cache** row to Settings → Appearance that shows how many
+  wallpapers are cached and lets you pre-generate them in the background (with
+  live progress in Settings and the Wallpaper island tile, matching Updates).
+
+## 2026-12-27 — Faster Discord theme switching and switcher user controls
+
+- Sped up live palette and light/dark switching in Vesktop/Discord: Vencord now
+  applies `:root { --wal-*: ... }` updates inline on `document.documentElement`
+  instead of mutating `<style>.textContent` (avoiding a ~1 s full-document Blink
+  selector re-match), `vesktop-vitrina.css` defines `--vt-*` tokens once on
+  `:root`, `rice-apply` writes `quickCss.css` immediately, and Vencord's watcher
+  debounce is lowered from 50 ms to 10 ms.
+- Stopped Vencord from unloading and re-fetching `custom.css` whenever Discord's
+  `ThemeStore` flips between light and dark modes (unless `@light`/`@dark`
+  online `themeLinks` are configured).
+- Fixed `ThemeWave` sweeping before apps finished repainting: it now waits for
+  `rice-apply` to finish plus a 180 ms settle beat (capped at 450 ms) instead of
+  starting the wave 35 ms after launch, so Qt, GTK, and Electron/Discord windows
+  are already recoloured behind the wave.
+- Added user controls (status cycle, mute, deafen, voice disconnect when in a
+  call, and User Settings) to the frogix switcher (`Ctrl+K`) and Home screen,
+  both as quick buttons in the header and as searchable keyboard commands.
+
+## 2026-12-26 — Pywal website themer for qutebrowser
+
+- Added `qute-darkreader` (`frogix.qutebrowser.darkreader`, enabled by default),
+  a fast Dark Reader-like website themer that remaps websites to your active
+  pywal colorscheme in both dark and light modes with zero white flash and
+  sub-millisecond live palette updates on wallpaper switches.
+- Bound `<Space>td` to the floating per-site control panel (`:darkreader-panel`)
+  and `<Space>tD` to quick per-site toggling (`:darkreader-toggle`), alongside
+  `:darkreader-{global-toggle,mode,accent,status,reload}` for switching between
+  the `dynamic` CSS-variable engine and `filter` GPU matrix mode or toggling
+  accent tinting without reloading pages.
+
+## 2026-12-26 — Cohesive cross-app theming and live theme-switch fixes
+
+- Fixed a Quickshell 0.3.2 segfault during `ThemeWave` theme switches
+  (`QtWaylandClient::QWaylandSurface::surface_enter`): patched
+  `WlrScreencopyContext::OutputTransformQuery` in `display.nix` to bind
+  `wl_output` with a private `wl_output_listener` instead of inheriting
+  `QtWayland::wl_output` (which caused Qt's `QWaylandScreen::fromWlOutput()`
+  to misidentify it as a `QWaylandScreen` and dereference a null vtable).
+- Eliminated the pre-transition screen freeze on theme switches while keeping
+  Vitrina's refractive circular wave transition (`ThemeWave` / `wave.frag.qsb`):
+  `set-wal` pre-stages GTK/icon themes and pre-decodes static wallpapers to BMP
+  off-screen, and `ThemeWave` starts the circular wave immediately (~50 ms
+  after capture) instead of waiting for `awww` and background apps to finish.
+  Automatic switches (shuffle timer, sunrise/sunset, login) fade live via
+  `RICE_STYLE=fade` without covering the screen.
+- Fixed live theme reloads across wrapped NixOS binaries and toolkits: Kitty's
+  tab bar (`.kitty-wrapped`), Doom Emacs (`.emacs-*-wrapped`, plus silenced the
+  first-run `emojify` download prompt), GTK3 (`frogix-a`/`frogix-b` race guard
+  plus Vitrina-cohesive styling for Nemo's sidebar, pill pathbar, borderless
+  toolbar, and status bar), and GTK4/libadwaita apps (`pavucontrol`, File
+  Roller, Loupe, Nicotine+ with zero stray Adwaita blue tab/focus accents,
+  nested double-pill search entries, or hairlines) now recolour live on
+  dark-to-dark and dark-to-light switches without CSD close buttons.
+- Fixed the Qt5/Qt6 theme stack: dropped `QT_STYLE_OVERRIDE=fusion` (removing
+  `qt6ct`'s misconfiguration warning), selected `Fusion` with `[Interface]`
+  stylesheets so `qt-style.qss` actually loads cleanly without multi-column
+  rounded-cell artifacts or broken custom item delegates, and mapped link
+  colours to the wallpaper accent.
+- Live-recolouring terminal stack: Starship prompts, tmux status pills/borders,
+  and `fzf` now use reserved OSC 4 slots (`248`–`255`) so already-printed
+  prompts and tmux bars recolour instantaneously alongside Kitty; tmux blends
+  seamlessly with Kitty's background (`bg=default`) and themes its menus and
+  popups; `bottom`, `lazygit` (startup popups disabled), and Fish track live
+  wallpaper-tinted ANSI roles cleanly in both dark and light modes.
+- Qutebrowser and `qute-ublock`: shielded Qutebrowser from `qt6ct`'s global
+  `qt-style.qss` in `ricelive.py` (keeping `qt6ct`'s live `QPalette` for menus
+  and dialogs) so completion rows render as flat full-width bars, download bars
+  keep their status backgrounds and text contrast (fixing black-on-black
+  downloads), and docked panels have no rogue rounded corners; `qute://*`
+  internal pages use a live pywal stylesheet instead of startup-only forced
+  dark mode, insert/passthrough status bars use clean `selection`/`second_bg`
+  tints, and `qute-ublock`'s floating panel matches Vitrina's borderless tonal
+  cards and live-updates while open.
+- Stopped Sunshine from popping up the "Share Screen" portal dialog on every
+  login: on Niri hosts, Sunshine now launches with `capture=wlr` so it uses
+  Niri's `zwlr_screencopy_manager_v1` directly without probing `portalgrab`,
+  while keeping `~/.config/sunshine/sunshine.conf` writable for the Web UI.
+- Vesktop, Firefox, Feishin, and Vitrina polish: expanded Vesktop's theme to
+  cover Discord Visual Refresh / Mana tokens and all built-in theme classes
+  (with clean compact and cozy message styling and non-destructive Vencord
+  activation), improved Firefox tab contrast and borderless `about:` styling,
+  added `frogix.look` fonts to Feishin, fixed Vitrina's light-mode off toggle
+  knob, anchored Vitrina's top corner fillets and power menu flush against the
+  side frame edges (preventing the bar layer from being inset by the side
+  frame exclusive zones), and removed bottom-row clipping in the Launcher.
+
+## 2026-12-26 — Updates in Settings, remapped keys, and a boot animation
+
+- Settings can install updates: what is new, one button, progress, and a way
+  back to earlier versions. It asks for your password before changing anything.
+  It builds the configuration in `~/frogix`. For a button that also updates apps
+  and system packages, set `frogix.updateNotifier.updatePackages = true`.
+- New Settings pages: Mouse and keyboard, Apps (what opens what, and what starts
+  when you log in) and Power (when to lock, turn off the screen and sleep).
+  Displays can change resolution, size, rotation and placement, and goes back by
+  itself if you don't confirm.
+- Remapped keys and buttons are in Settings too, under Mouse and keyboard. Press
+  the key, then what it should do. Your Input Remapper presets show up there and
+  keep working. In a configuration, use `frogix.input.remaps`.
+- What your configuration sets, Settings shows with a lock and does not change.
+  To give a starting value that Settings may change, use `lib.mkDefault`.
+- The new options behind it: `frogix.input`, `frogix.idle`, `frogix.xdg.apps`,
+  `frogix.look.reduceMotion`, `frogix.pywal.mode`, `frogix.daylight.nightLight`
+  and `frogix.daylight.warmth`.
+- The computer starts and shuts down with an animation in your last colours. Turn
+  it off with `frogix.splash.enable = false`.
+- `frogix.display.autoLogin` is gone, and so is the lock screen that opened right
+  after it. You now log in once, on the login screen. Remove the option from your
+  host, or the rebuild stops and says so.
+- Touchpads now tap to click and scroll naturally. Change it in Settings or with
+  `frogix.input.touchpad`.
+- Lock and screen times come from `frogix.idle`, in minutes. Anything you set in
+  `services.hypridle.settings` is no longer read.
+- Emacs buffers now share the normal window background (removing the mismatched
+  border around the frame), Vesktop updates its palette in-place via
+  `quickCss.css` with no reload flash plus a bubbles-lite Vitrina chat view,
+  GTK3/GTK4 and Qt5/Qt6 apps gain borderless Vitrina styling (`qt-style.qss`
+  and expanded `gtk-colors.css`), and automatic theme changes (shuffle /
+  sunrise / sunset) recolour live without freezing the screen (manual waves
+  are also snappier).
+
 ## 2026-12-26 — A Settings app, a login screen, and fewer dead ends
 
 - New Settings app: network, Bluetooth, appearance, displays, sound,

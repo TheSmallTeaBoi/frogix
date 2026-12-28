@@ -15,9 +15,11 @@ Keyboard shortcuts while open:
 
 from __future__ import annotations
 
+import json
+import os
 from urllib.parse import urlsplit
 
-from PyQt6.QtCore import QEvent, Qt, QTimer
+from PyQt6.QtCore import QEvent, QFileSystemWatcher, Qt, QTimer
 from PyQt6.QtGui import QKeyEvent
 from PyQt6.QtWidgets import (
     QApplication,
@@ -29,17 +31,48 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+PALETTE = os.path.expanduser("~/.cache/wal/colors.json")
+STAMP = os.path.expanduser("~/.cache/wal/rice-stamp")
 
-def _qute_color(config_mod, option: str, fallback: str) -> str:
+
+def _qute_val(config_mod, option: str, fallback):
     try:
         val = config_mod.val
         for part in option.split("."):
             val = getattr(val, part)
-        if isinstance(val, str) and val:
+        if val is not None and val != "":
             return val
     except Exception:
         pass
     return fallback
+
+
+def _load_roles(config_mod) -> dict[str, str]:
+    try:
+        with open(PALETTE) as f:
+            special = json.load(f).get("special", {})
+        if special.get("background") and special.get("accent"):
+            return special
+    except Exception:
+        pass
+    bg = str(_qute_val(config_mod, "colors.prompts.bg", "#1e1e2e"))
+    fg = str(_qute_val(config_mod, "colors.prompts.fg", "#cdd6f4"))
+    accent = str(_qute_val(config_mod, "colors.prompts.selected.bg", "#7aa2f7"))
+    on_accent = str(_qute_val(config_mod, "colors.prompts.selected.fg", "#10131a"))
+    error = str(_qute_val(config_mod, "colors.messages.error.bg", "#f38ba8"))
+    on_error = str(_qute_val(config_mod, "colors.messages.error.fg", "#10131a"))
+    raised = str(_qute_val(config_mod, "colors.statusbar.command.bg", "#272a36"))
+    return {
+        "overlay": bg,
+        "raised": raised,
+        "border": raised,
+        "foreground": fg,
+        "subtle": fg,
+        "accent": accent,
+        "on_accent": on_accent,
+        "error": error,
+        "on_error": on_error,
+    }
 
 
 class UBlockPanel(QFrame):
@@ -55,75 +88,20 @@ class UBlockPanel(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
 
-        bg = _qute_color(config_mod, "colors.statusbar.normal.bg", "#1e1e2e")
-        fg = _qute_color(config_mod, "colors.statusbar.normal.fg", "#cdd6f4")
-        accent = _qute_color(config_mod, "colors.statusbar.url.success.https.fg", "#a6e3a1")
-        danger = _qute_color(config_mod, "colors.messages.error.bg", "#f38ba8")
-        muted = _qute_color(config_mod, "colors.tabs.even.bg", "#313244")
-        border = _qute_color(config_mod, "colors.prompts.border", accent)
-        if " " in border:
-            border = border.split()[-1]
+        self._apply_theme()
 
-        self._bg = bg
-        self._fg = fg
-        self._accent = accent
-        self._danger = danger
-        self._muted = muted
-
-        self.setStyleSheet(
-            f"""
-            QFrame#quteUboPanel {{
-                background-color: {bg};
-                color: {fg};
-                border: 2px solid {border};
-                border-radius: 10px;
-            }}
-            QLabel {{
-                color: {fg};
-                background: transparent;
-                font-size: 12px;
-            }}
-            QLabel#uboHost {{
-                font-size: 14px;
-                font-weight: bold;
-            }}
-            QLabel#uboSub {{
-                font-size: 11px;
-                opacity: 0.75;
-            }}
-            QPushButton {{
-                background-color: {muted};
-                color: {fg};
-                border: 1px solid {border};
-                border-radius: 6px;
-                padding: 6px 10px;
-                font-size: 12px;
-                text-align: left;
-            }}
-            QPushButton:hover {{
-                border: 1px solid {fg};
-            }}
-            QPushButton#uboPowerOn {{
-                background-color: {accent};
-                color: {bg};
-                font-weight: bold;
-                font-size: 13px;
-                text-align: center;
-                padding: 9px 12px;
-            }}
-            QPushButton#uboPowerOff {{
-                background-color: {danger};
-                color: {fg};
-                font-weight: bold;
-                font-size: 13px;
-                text-align: center;
-                padding: 9px 12px;
-            }}
-            """
-        )
+        # Live-restyle while open if wallpaper / light-dark mode changes.
+        self._theme_timer = QTimer(self)
+        self._theme_timer.setSingleShot(True)
+        self._theme_timer.setInterval(60)
+        self._theme_timer.timeout.connect(self._on_stamp_changed)
+        self._watcher = QFileSystemWatcher(self)
+        if os.path.exists(STAMP):
+            self._watcher.addPath(STAMP)
+        self._watcher.fileChanged.connect(lambda _p: self._theme_timer.start())
 
         self._build_ui()
-        self.setFixedWidth(310)
+        self.setFixedWidth(324)
         self.adjustSize()
         self._reposition()
         self.show()
@@ -135,7 +113,100 @@ class UBlockPanel(QFrame):
         if app is not None:
             app.installEventFilter(self)
 
+    def _on_stamp_changed(self) -> None:
+        if os.path.exists(STAMP) and STAMP not in self._watcher.files():
+            self._watcher.addPath(STAMP)
+        self._apply_theme()
+
+    def _apply_theme(self) -> None:
+        p = _load_roles(self._config)
+        overlay = p.get("overlay", "#27272d")
+        raised = p.get("raised", "#1e1f25")
+        hover = p.get("border", raised)
+        fg = p.get("foreground", "#e7e7f0")
+        subtle = p.get("subtle", fg)
+        accent = p.get("accent", "#7aa2f7")
+        on_accent = p.get("on_accent", "#10131a")
+        danger = p.get("error", "#f46976")
+        on_danger = p.get("on_error", on_accent)
+
+        fonts = _qute_val(self._config, "fonts.default_family", ["Nunito"])
+        ui_font = fonts[0] if isinstance(fonts, (list, tuple)) and fonts else str(fonts or "Nunito")
+        panel_r = int(_qute_val(self._config, "keyhint.radius", 20))
+        ctrl_r = int(_qute_val(self._config, "hints.radius", 14))
+
+        self.setStyleSheet(
+            f"""
+            QFrame#quteUboPanel {{
+                background-color: {overlay};
+                color: {fg};
+                border: none;
+                border-radius: {panel_r}px;
+                font-family: "{ui_font}", sans-serif;
+            }}
+            QFrame#uboStatsCard {{
+                background-color: {raised};
+                border: none;
+                border-radius: {ctrl_r}px;
+            }}
+            QLabel {{
+                color: {fg};
+                background: transparent;
+                font-family: "{ui_font}", sans-serif;
+                font-size: 13px;
+            }}
+            QLabel#uboHost {{
+                font-size: 15px;
+                font-weight: 800;
+            }}
+            QLabel#uboSub {{
+                color: {subtle};
+                font-size: 12px;
+            }}
+            QPushButton {{
+                background-color: {raised};
+                color: {fg};
+                border: none;
+                border-radius: {ctrl_r}px;
+                padding: 8px 12px;
+                font-family: "{ui_font}", sans-serif;
+                font-size: 13px;
+                font-weight: 600;
+                text-align: left;
+            }}
+            QPushButton:hover {{
+                background-color: {hover};
+            }}
+            QPushButton#uboClose {{
+                border-radius: 14px;
+                text-align: center;
+                padding: 0;
+                font-weight: 700;
+            }}
+            QPushButton#uboPowerOn {{
+                background-color: {accent};
+                color: {on_accent};
+                font-weight: 800;
+                font-size: 13px;
+                text-align: center;
+                padding: 10px 14px;
+            }}
+            QPushButton#uboPowerOn:hover {{
+                background-color: {accent};
+            }}
+            QPushButton#uboPowerOff {{
+                background-color: {danger};
+                color: {on_danger};
+                font-weight: 800;
+                font-size: 13px;
+                text-align: center;
+                padding: 10px 14px;
+            }}
+            """
+        )
+
     def closeEvent(self, ev) -> None:
+        self._theme_timer.stop()
         app = QApplication.instance()
         if app is not None:
             app.removeEventFilter(self)
@@ -190,8 +261,8 @@ class UBlockPanel(QFrame):
         hdr.addLayout(title_col, 1)
 
         close_btn = QPushButton("✕")
-        close_btn.setFixedSize(26, 26)
-        close_btn.setStyleSheet("text-align: center; padding: 0;")
+        close_btn.setObjectName("uboClose")
+        close_btn.setFixedSize(28, 28)
         close_btn.clicked.connect(self.close)
         hdr.addWidget(close_btn, 0, Qt.AlignmentFlag.AlignTop)
         root.addLayout(hdr)
@@ -223,16 +294,14 @@ class UBlockPanel(QFrame):
         zap_btn.clicked.connect(self._on_zap)
         root.addWidget(zap_btn)
 
-        # Live stats grid
+        # Live stats card (borderless tonal elevation, no HLine divider)
         stats = self._coord.stats_dict_for_tab(self._tab)
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {self._muted};")
-        root.addWidget(sep)
-
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(3)
+        stats_card = QFrame()
+        stats_card.setObjectName("uboStatsCard")
+        grid = QGridLayout(stats_card)
+        grid.setContentsMargins(12, 10, 12, 10)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(4)
         rows = [
             ("Blocked", str(stats["blocked"]), "Popups", str(stats["popups"])),
             ("Collapsed", str(stats["collapsed"]), "Redirected", str(stats["redirected"])),
@@ -241,7 +310,7 @@ class UBlockPanel(QFrame):
         for r, (k1, v1, k2, v2) in enumerate(rows):
             grid.addWidget(QLabel(f"{k1}: <b>{v1}</b>"), r, 0)
             grid.addWidget(QLabel(f"{k2}: <b>{v2}</b>"), r, 1)
-        root.addLayout(grid)
+        root.addWidget(stats_card)
 
         hint = QLabel("Esc / q to close  •  r to reload")
         hint.setObjectName("uboSub")

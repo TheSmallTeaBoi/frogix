@@ -15,6 +15,8 @@ Column {
         id: top
 
         SetRow {
+            host: root.host
+            pref: "pywal.mode"
             title: "Mode"
             note: root.host.riceChoice === "auto" ? "Light during the day, dark at night" : ""
             height: 54
@@ -30,7 +32,23 @@ Column {
             }
         }
 
+        PrefToggle {
+            host: root.host
+            pref: "look.floatingBar"
+            title: "Floating bar"
+            note: "Separate the bar into rounded pills"
+        }
+
+        PrefToggle {
+            host: root.host
+            pref: "look.reduceMotion"
+            title: "Less movement"
+            note: "Things fade instead of moving"
+        }
+
         SetRow {
+            host: root.host
+            pref: "pywal.cycleInterval"
             title: "New wallpaper every"
 
             Choice {
@@ -38,6 +56,81 @@ Column {
                 options: [{ key: 0, label: "Off" }, { key: 5, label: "5 min" }, { key: 15, label: "15 min" }, { key: 30, label: "30 min" }, { key: 60, label: "1 hour" }, { key: 120, label: "2 hours" }]
                 value: root.host.walCycleEnabled ? root.host.walCycleMins : 0
                 onChosen: (key) => root.host.setWalCycle(key)
+            }
+        }
+
+        PrefToggle {
+            host: root.host
+            pref: "pywal.matchMode"
+            title: "Match wallpapers to the mode"
+            note: "Dark pictures in dark mode, bright ones in light mode"
+        }
+
+        SetRow {
+            id: precacheRow
+            readonly property var job: root.host.precacheJob
+            readonly property var info: root.host.precacheStatus
+            readonly property bool busy: job.running === true
+            readonly property int cached: info.cached ?? 0
+            readonly property int total: info.total ?? 0
+            title: busy ? (job.step ?? "Generating colour cache") : "Colour cache"
+            note: {
+                if (busy)
+                    return job.total ? job.done + " of " + job.total + " wallpapers. You can close this window." : "You can close this window."
+                if (root.host.precacheAsked && job.message)
+                    return job.message
+                if (total > 0)
+                    return cached >= total ? "All " + total + " wallpapers cached" : cached + " of " + total + " wallpapers cached"
+                return "Pre-generate palettes so switching wallpapers is faster"
+            }
+
+            PushButton {
+                visible: !precacheRow.busy
+                text: "Pre-generate"
+                enabled: precacheRow.total > 0
+                onClicked: root.host.startPrecache()
+            }
+
+            PushButton {
+                visible: precacheRow.busy
+                text: "Stop"
+                onClicked: root.host.stopPrecache()
+            }
+        }
+
+        Item {
+            visible: precacheRow.busy
+            width: parent.width
+            height: 16
+
+            Rectangle {
+                id: precacheTrack
+                readonly property bool known: (precacheRow.job.part ?? -1) >= 0
+                x: 12
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - 24
+                height: 6
+                radius: 3
+                color: Colors.bg
+                clip: true
+
+                Rectangle {
+                    height: parent.height
+                    radius: 3
+                    color: Colors.accent
+                    width: precacheTrack.known ? Math.max(6, precacheTrack.width * precacheRow.job.part) : precacheTrack.width * 0.25
+                    x: precacheTrack.known ? 0 : precacheWander.at * (precacheTrack.width - width)
+                    Behavior on width { NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide } }
+                }
+
+                SequentialAnimation {
+                    id: precacheWander
+                    property real at: 0
+                    running: precacheTrack.visible && !precacheTrack.known
+                    loops: Animation.Infinite
+                    NumberAnimation { target: precacheWander; property: "at"; from: 0; to: 1; duration: 900; easing.type: Easing.InOutSine }
+                    NumberAnimation { target: precacheWander; property: "at"; from: 1; to: 0; duration: 900; easing.type: Easing.InOutSine }
+                }
             }
         }
     }
@@ -56,6 +149,7 @@ Column {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "Wallpaper"
                 font.pixelSize: 14
+                font.family: Look.boldFont
                 font.weight: Font.Bold
                 color: Colors.fg
             }

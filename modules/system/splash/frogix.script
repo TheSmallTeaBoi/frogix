@@ -1,0 +1,118 @@
+# The shape turns from one form into the next until the computer is ready.
+#
+# Its pictures are looked for in /run/frogix-splash, where splash.nix puts them
+# in the colours of the last theme. While starting that takes until the disk is
+# there, so the screen stays black for that moment. The ones next to this file,
+# in the default colours, are for when nothing turns up.
+
+# plymouth only takes paths below the theme; too many ../ end up at / anyway
+live = "../../../../../../../../../../../../run/frogix-splash/v1/";
+count = 104;
+
+source = 0;     # 0 nothing yet, 1 default colours, 2 the theme's
+tick = 0;
+shown = 0;
+asking = 0;
+leaving = 0;    # the shape going away, 0 to 1
+frames = [];
+dots = [];
+
+background = Sprite();
+background.SetZ(-100);
+shape = Sprite();
+shape.SetZ(10);
+
+fun load(dir) {
+  local.colour = Image(dir + "background.png");
+  if (!local.colour) return 0;
+  background.SetImage(local.colour.Scale(Window.GetWidth(), Window.GetHeight()));
+  background.SetPosition(Window.GetX(), Window.GetY(), -100);
+  global.size = Math.Int(Window.GetHeight() * 0.12);
+  for (i = 0; i < count; i++)
+    global.frames[i] = Image(dir + "shape-" + i + ".png").Scale(global.size, global.size);
+  global.field = Image(dir + "field.png");
+  global.dot = Image(dir + "dot.png");
+  return 1;
+}
+
+fun centre(sprite, image, y, z) {
+  sprite.SetImage(image);
+  sprite.SetPosition(Window.GetX() + Math.Int((Window.GetWidth() - image.GetWidth()) / 2),
+                     Window.GetY() + Math.Int(y - image.GetHeight() / 2), z);
+}
+
+fun refresh() {
+  global.tick++;
+
+  if (source < 2 && tick % 5 == 1 && load(live)) global.source = 2;
+  if (source == 0 && (asking || tick > 250)) global.source = load("");
+  if (source == 0) return;
+
+  if (shown < 1) global.shown = Math.Min(1, shown + 0.06);
+  if (leaving > 0) global.leaving = Math.Min(1, leaving + 0.08);
+  background.SetOpacity(shown);
+  shape.SetOpacity(shown * (1 - leaving));
+  # make room for the password
+  local.height = 0.5;
+  if (asking) local.height = 0.4;
+  centre(shape, frames[tick % count], Window.GetHeight() * local.height, 10);
+}
+Plymouth.SetRefreshFunction(refresh);
+
+# ------------------------------------------------ passwords and messages
+box = Sprite();
+label = Sprite();
+note = Sprite();
+
+fun ask(prompt, length) {
+  global.asking = 1;
+  refresh();
+  local.y = Window.GetHeight() * 0.58;
+  centre(box, field, y, 20);
+  box.SetOpacity(1);
+
+  if (length == 0) {
+    centre(label, Image.Text(prompt, 0.55, 0.55, 0.55), y, 30);
+    label.SetOpacity(1);
+  } else {
+    label.SetOpacity(0);
+  }
+
+  local.many = Math.Min(length, 14);
+  local.left = Window.GetX() + Window.GetWidth() / 2 - many * 10;
+  for (i = 0; i < 14; i++) {
+    if (!dots[i]) global.dots[i] = Sprite(dot);
+    dots[i].SetPosition(left + i * 20 + 4, Window.GetY() + y - 6, 30);
+    dots[i].SetOpacity(i < many);
+  }
+}
+Plymouth.SetDisplayPasswordFunction(ask);
+
+fun carry_on() {
+  global.asking = 0;
+  box.SetOpacity(0);
+  label.SetOpacity(0);
+  for (i = 0; i < 14; i++)
+    if (dots[i]) dots[i].SetOpacity(0);
+}
+Plymouth.SetDisplayNormalFunction(carry_on);
+
+fun say(text) {
+  # from plymouth-quit in splash.nix
+  if (text == "frogix-leave") {
+    global.leaving = 0.01;
+    return;
+  }
+  centre(note, Image.Text(text, 0.55, 0.55, 0.55), Window.GetHeight() * 0.9, 30);
+  note.SetOpacity(1);
+}
+Plymouth.SetDisplayMessageFunction(say);
+fun hush(text) {
+  note.SetOpacity(0);
+}
+Plymouth.SetHideMessageFunction(hush);
+
+fun leave() {
+  shape.SetOpacity(0);
+}
+Plymouth.SetQuitFunction(leave);

@@ -11,6 +11,7 @@ it, sets only the options whose value differs, and restyles each widget once.
 """
 
 import contextlib
+import json
 import os
 import runpy
 
@@ -20,10 +21,12 @@ from PyQt6.QtWidgets import QApplication
 from qutebrowser.utils import log
 
 STAMP = os.path.expanduser("~/.cache/wal/rice-stamp")
+QT6CT_DIR = os.path.expanduser("~/.config/qt6ct")
 COLORS = os.path.expanduser("~/.config/qutebrowser/ricecolors.py")
+QUTE_CSS = os.path.expanduser("~/.cache/wal/qute-internal.css")
 
 # sites that get forced dark mode while the rice is dark
-DARKMODE_PATTERNS = ("qute://*", "www.w3schools.com")
+DARKMODE_PATTERNS = ("www.w3schools.com",)
 
 
 class _Recorder:
@@ -83,14 +86,38 @@ class _Live(QObject):
         self._debounce.timeout.connect(self._apply)
         self._watcher = QFileSystemWatcher([STAMP], self)
         self._watcher.fileChanged.connect(lambda _path: self._debounce.start())
+        # qt6ct injects ~/.cache/wal/qt-style.qss via qApp.setStyleSheet(),
+        # which cascades onto qutebrowser's custom per-widget stylesheets
+        # (breaking CompletionView columns, DownloadView BackgroundRole, and
+        # StatusBar/TabBar geometry). Clearing qApp's stylesheet preserves
+        # qt6ct's live QPalette (menus/dialogs) while letting qutebrowser own
+        # all of its own chrome cleanly.
+        if os.path.isdir(QT6CT_DIR):
+            self._watcher.addPath(QT6CT_DIR)
+            self._watcher.directoryChanged.connect(
+                lambda _dir: QTimer.singleShot(50, self._clear_app_qss)
+            )
+        self._clear_app_qss()
+        QTimer.singleShot(0, self._clear_app_qss)
+        QTimer.singleShot(150, self._clear_app_qss)
+        # Register initial qute://* stylesheet injection for startup & future tabs
+        QTimer.singleShot(0, self._apply_qute_pages)
+
+    def _clear_app_qss(self):
+        app = QApplication.instance()
+        if app is not None and app.styleSheet():
+            app.setStyleSheet("")
 
     def _apply(self):
         # the watch is dropped if the file was replaced rather than rewritten
         if STAMP not in self._watcher.files():
             self._watcher.addPath(STAMP)
         try:
+            self._clear_app_qss()
+            QTimer.singleShot(150, self._clear_app_qss)
             self._apply_palette()
             self._apply_mode()
+            self._apply_qute_pages()
         except Exception:
             log.config.exception("ricelive: could not apply the palette")
 
@@ -115,10 +142,60 @@ class _Live(QObject):
         if config.instance.get_obj(name) == mode:
             return
         config.instance.set_obj(name, mode)
-        for pattern in DARKMODE_PATTERNS:
-            config.instance.set_obj("colors.webpage.darkmode.enabled", mode == "dark",
-                                    pattern=urlmatch.UrlPattern(pattern))
+        # Skip Blink's forced darkmode when qute-darkreader owns webpage theming
+        # so listed sites are never double-inverted.
+        if getattr(log, "_frogix_darkreader", None) is None:
+            for pattern in DARKMODE_PATTERNS:
+                config.instance.set_obj("colors.webpage.darkmode.enabled", mode == "dark",
+                                        pattern=urlmatch.UrlPattern(pattern))
         self._ricecdp.apply()
+
+    def _apply_qute_pages(self):
+        """Style future and already-open qute://* tabs with the pywal CSS."""
+        if not os.path.exists(QUTE_CSS):
+            return
+        try:
+            with open(QUTE_CSS) as f:
+                css = f.read()
+        except OSError:
+            return
+        from PyQt6.QtWebEngineCore import QWebEngineScript
+        from qutebrowser.browser.webengine import webenginesettings
+        from qutebrowser.utils import objreg
+
+        js = (
+            "(function(css){"
+            "if(location.protocol!=='qute:')return;"
+            "var s=document.getElementById('frogix-qute-live');"
+            "if(!s){s=document.createElement('style');s.id='frogix-qute-live';"
+            "(document.head||document.documentElement).appendChild(s);}"
+            "s.textContent=css;"
+            "})(" + json.dumps(css) + ");"
+        )
+        script_name = "frogix-qute-internal-css"
+        for profile in (webenginesettings.default_profile,
+                        webenginesettings.private_profile):
+            if profile is None:
+                continue
+            scripts = profile.scripts()
+            for existing in scripts.find(script_name):
+                scripts.remove(existing)
+            sc = QWebEngineScript()
+            sc.setName(script_name)
+            sc.setSourceCode(js)
+            sc.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentReady)
+            sc.setWorldId(QWebEngineScript.ScriptWorldId.ApplicationWorld)
+            sc.setRunsOnSubFrames(True)
+            scripts.insert(sc)
+
+        for win_id in list(objreg.window_registry):
+            try:
+                tabbed = objreg.get("tabbed-browser", scope="window", window=win_id)
+                for tab in tabbed.widgets():
+                    if tab.url().scheme() == "qute":
+                        tab.run_js_async(js)
+            except Exception:
+                continue
 
 
 def start(options, ricecdp):

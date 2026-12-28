@@ -90,6 +90,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: Math.round(root.level * 100) + "%" + (hover.hovered && root.remaining.length > 0 ? "  " + root.remaining : "")
             font.pixelSize: 12
+            font.family: Look.boldFont
             font.weight: Font.Bold
             color: root.tone
         }

@@ -107,6 +107,33 @@ in
             ''
         ))
         (lib.mkAfter ''
+          # ANSI-indexed syntax and pager colours so Fish tracks live Kitty/pywal
+          # palette and dark<->light switches automatically without hex drift.
+          set -g fish_color_normal normal
+          set -g fish_color_command blue
+          set -g fish_color_keyword magenta
+          set -g fish_color_quote green
+          set -g fish_color_redirection cyan
+          set -g fish_color_end cyan
+          set -g fish_color_error red
+          set -g fish_color_param normal
+          set -g fish_color_option yellow
+          set -g fish_color_comment brblack
+          set -g fish_color_selection --reverse
+          set -g fish_color_search_match --reverse
+          set -g fish_color_operator cyan
+          set -g fish_color_escape magenta
+          set -g fish_color_autosuggestion brblack
+          set -g fish_color_valid_path --underline
+          set -g fish_pager_color_progress brblack
+          set -g fish_pager_color_prefix normal --bold
+          set -g fish_pager_color_completion normal
+          set -g fish_pager_color_description brblack
+          set -g fish_pager_color_selected_background --reverse
+          set -g fish_pager_color_selected_prefix --bold
+          set -g fish_pager_color_selected_completion normal
+          set -g fish_pager_color_selected_description normal
+
           function transient_prompt_func
             starship module character
           end

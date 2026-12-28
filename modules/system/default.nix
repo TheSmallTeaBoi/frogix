@@ -1,3 +1,4 @@
+{ lib, ... }:
 {
   imports = [
     ./core.nix
@@ -5,6 +6,7 @@
     ./computer-use-linux.nix
     ./gaming.nix
     ./nix-settings.nix
+    ./updater.nix
     ./user.nix
     ./frogix.nix
     ./nvidia.nix
@@ -21,11 +23,17 @@
     ./services.nix
     ./shell.nix
     ./sops.nix
+    ./splash.nix
     ./steam.nix
     ./torbox.nix
     ./torbox-music-sync.nix
     ./vial.nix
     ./wine.nix
     ./xodus-nexus.nix
+    (lib.mkRemovedOptionModule [ "frogix" "display" "autoLogin" ] ''
+      The desktop no longer locks itself after logging in, so this would leave
+      it open to anyone who turns the computer on. Delete the line and log in on
+      the login screen, or set services.displayManager.autoLogin yourself.
+    '')
   ];
 }

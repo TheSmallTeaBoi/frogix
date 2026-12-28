@@ -22,7 +22,47 @@ in
     enable = lib.mkOption {
       type = lib.types.bool;
       default = config.frogix.enable;
-      description = "qutebrowser with the pywal rice: palette colors, ricecdp live light/dark, containers, sponsorblock, and qute-ublock";
+      description = "qutebrowser with the pywal rice: palette colors, ricecdp live light/dark, qute-darkreader, containers, sponsorblock, and qute-ublock";
+    };
+
+    darkreader = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = cfg.enable;
+        description = ''
+          Fast Dark Reader-like website themer that remaps websites to the
+          active pywal colorscheme in both dark and light modes, updating open
+          tabs live on wallpaper and mode changes without reloading. Exposes a
+          floating per-site panel (`<Space>td`), quick site toggle
+          (`<Space>tD`), and
+          `:darkreader-{panel,toggle,global-toggle,mode,accent,status,reload}`.
+        '';
+      };
+
+      mode = lib.mkOption {
+        type = lib.types.enum [
+          "dynamic"
+          "filter"
+        ];
+        default = "dynamic";
+        description = ''
+          Default website theming engine: `dynamic` rewrites page CSS rules and
+          custom properties to live pywal CSS variables (zero flash, <1 ms
+          palette swaps, preserves images/video); `filter` applies a GPU SVG
+          colour matrix tuned to the active palette. Can be switched per site at
+          runtime.
+        '';
+      };
+
+      accentTint = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Tint website primary links and blue UI accents with the active pywal
+          `accent` role. When disabled, keeps a contrast-adjusted palette blue
+          instead. Can be toggled per site at runtime.
+        '';
+      };
     };
 
     ublock.enable = lib.mkOption {
@@ -112,6 +152,10 @@ in
     };
     xdg.configFile."qutebrowser/qute_ublock" = lib.mkIf cfg.ublock.enable {
       source = ./qute-ublock;
+      recursive = true;
+    };
+    xdg.configFile."qutebrowser/qute_darkreader" = lib.mkIf cfg.darkreader.enable {
+      source = ./qute-darkreader;
       recursive = true;
     };
 
@@ -226,7 +270,12 @@ in
 
           # "Toggle"
           " tr" = "spawn --userscript readability";
-          " td" = "config-cycle colors.webpage.darkmode.enabled true false";
+          " td" =
+            if cfg.darkreader.enable then
+              "darkreader-panel"
+            else
+              "config-cycle colors.webpage.darkmode.enabled true false";
+          " tD" = lib.mkIf cfg.darkreader.enable "darkreader-toggle";
           " tu" = "ublock-panel";
 
           # Tabs
@@ -325,9 +374,13 @@ in
 
           # and push it to the live pages: preferred_color_scheme is a startup-only
           # blink flag, ricecdp flips the media feature over devtools instead.
+          # qute://* internal pages are styled live by ricelive.py via a
+          # QWebEngineScript + per-tab JS injection (content.user_stylesheets
+          # does not support URL patterns).
           import ricecdp
           ricecdp.apply()
-          config.set('colors.webpage.darkmode.enabled', rice_mode == 'dark', 'qute://*')
+        ''
+        + lib.optionalString (!cfg.darkreader.enable) ''
           config.set('colors.webpage.darkmode.enabled', rice_mode == 'dark',
                      'www.w3schools.com')
         ''
@@ -362,9 +415,18 @@ in
           import qute_ublock
           qute_ublock.apply()
         ''
+        + lib.optionalString cfg.darkreader.enable ''
+
+          # Fast pywal-native website themer (dark + light, live CSS-var swaps)
+          import qute_darkreader
+          qute_darkreader.apply(
+              default_mode=${builtins.toJSON cfg.darkreader.mode},
+              default_accent=${if cfg.darkreader.accentTint then "True" else "False"},
+          )
+        ''
         + lib.optionalString config.frogix.pywal.enable ''
 
-          wal_options = {'vertical': 5, 'horizontal': 10}
+          wal_options = {'vertical': 6, 'horizontal': 14}
           if os.path.exists('${config.home.homeDirectory}/.cache/wal/colors.json'):
               import ricecolors
               ricecolors.color(c, wal_options)

@@ -16,7 +16,7 @@ function habit(id: string) {
     return visits(id) + (recent < 0 ? 0 : 2 * (1 - recent / 30));
 }
 
-export type Kind = "dm" | "text" | "voice" | "thread" | "guild";
+export type Kind = "dm" | "text" | "voice" | "thread" | "guild" | "action";
 
 export interface Item {
     key: string;
@@ -33,6 +33,8 @@ export interface Item {
     unreadRaw: boolean;
     mentions: number;
     channel?: Channel;
+    /** Present on kind === "action" items */
+    run?(): void;
 }
 
 export interface Section {
@@ -257,6 +259,7 @@ export function search(items: Item[], query: string, limit: number): Item[] {
 }
 
 export function navigate(item: Item) {
+    if (item.run) return item.run();
     // Not ChannelRouter.transitionToChannel: Discord moved the code Vencord 1.15.20
     // looks for, so it is undefined (seen 2026-12-24). This handles channels,
     // threads and DMs alike.

@@ -15,46 +15,46 @@
      (about 600ms of a switch, against 100ms with no theme; 2026-12-24).
    ═══════════════════════════════════════════════════════════════════════════ */
 
-/* ── 1. Vitrina Design Tokens (derived from pywal) ─────────────────────── */
-:root,
-.theme-dark,
-.theme-light,
-.visual-refresh {
+/* ── 1. Vitrina Design Tokens (derived from --wal-* in quickCss.css) ───── */
+/* Defined once on :root so color-mix() tokens inherit rather than re-evaluating
+   on every nested .theme-dark / .theme-light subtree. */
+:root {
     /* surface elevation ladder (lowest -> highest) */
-    --vt-canvas:    {sunken};
-    --vt-surface-0: {background};
-    --vt-surface-1: {raised};
-    --vt-surface-2: {overlay};
-    --vt-surface-3: color-mix(in srgb, {foreground} 7%, {overlay});
+    --vt-canvas:    var(--wal-sunken, #0e0e13);
+    --vt-surface-0: var(--wal-background, #14141a);
+    --vt-surface-1: var(--wal-raised, #1e1f25);
+    --vt-surface-2: var(--wal-overlay, #27272d);
+    --vt-surface-3: color-mix(in srgb, var(--wal-foreground, #e7e7f0) 7%, var(--wal-overlay, #27272d));
 
     /* interactive washes */
-    --vt-hover:         color-mix(in srgb, {foreground} 6%, transparent);
-    --vt-active:        color-mix(in srgb, {foreground} 12%, transparent);
-    --vt-selected:      {selection};
-    --vt-selected-hover: color-mix(in srgb, {accent} 14%, {selection});
-    --vt-msg-hover:     color-mix(in srgb, {foreground} 3.5%, transparent);
+    --vt-hover:         color-mix(in srgb, var(--wal-foreground, #e7e7f0) 6%, transparent);
+    --vt-active:        color-mix(in srgb, var(--wal-foreground, #e7e7f0) 12%, transparent);
+    --vt-selected:      var(--wal-selection, #2a3352);
+    --vt-selected-hover: color-mix(in srgb, var(--wal-accent, #7aa2f7) 14%, var(--wal-selection, #2a3352));
+    --vt-msg-hover:     color-mix(in srgb, var(--wal-foreground, #e7e7f0) 4%, transparent);
 
     /* text hierarchy */
-    --vt-text-strong: {foreground};
-    --vt-text:        color-mix(in srgb, {foreground} 90%, {background});
-    --vt-text-muted:  {subtle};
-    --vt-text-faint:  {faint};
-    --vt-text-on-accent: {on_accent};
+    --vt-text-strong: var(--wal-foreground, #e7e7f0);
+    --vt-text:        color-mix(in srgb, var(--wal-foreground, #e7e7f0) 90%, var(--wal-background, #14141a));
+    --vt-text-muted:  var(--wal-subtle, #a3a4ac);
+    --vt-text-faint:  var(--wal-faint, #85858d);
+    --vt-text-on-accent: var(--wal-on-accent, #10131a);
+    --vt-text-on-error:  var(--wal-on-error, #10131a);
 
     /* accent & semantic roles */
-    --vt-accent:        {accent};
-    --vt-accent-hover:  color-mix(in srgb, {accent} 84%, {foreground});
-    --vt-accent-deep:   color-mix(in srgb, {accent} 76%, {background});
-    --vt-accent-text:   color-mix(in srgb, {accent} 82%, {foreground});
-    --vt-accent-soft:   color-mix(in srgb, {accent} 15%, transparent);
-    --vt-accent-mid:    color-mix(in srgb, {accent} 26%, transparent);
-    --vt-accent-border: color-mix(in srgb, {accent} 42%, transparent);
+    --vt-accent:        var(--wal-accent, #7aa2f7);
+    --vt-accent-hover:  color-mix(in srgb, var(--wal-accent, #7aa2f7) 84%, var(--wal-foreground, #e7e7f0));
+    --vt-accent-deep:   color-mix(in srgb, var(--wal-accent, #7aa2f7) 76%, var(--wal-background, #14141a));
+    --vt-accent-text:   var(--wal-accent-soft, color-mix(in srgb, var(--wal-accent, #7aa2f7) 82%, var(--wal-foreground, #e7e7f0)));
+    --vt-accent-soft:   color-mix(in srgb, var(--wal-accent, #7aa2f7) 15%, transparent);
+    --vt-accent-mid:    color-mix(in srgb, var(--wal-accent, #7aa2f7) 26%, transparent);
+    --vt-accent-border: transparent;
 
-    --vt-online:    {success};
-    --vt-idle:      {warning};
-    --vt-dnd:       {error};
-    --vt-streaming: {third};
-    --vt-info:      {info};
+    --vt-online:    var(--wal-success, #91d483);
+    --vt-idle:      var(--wal-warning, #e3a949);
+    --vt-dnd:       var(--wal-error, #f46976);
+    --vt-streaming: var(--wal-third, #b188be);
+    --vt-info:      var(--wal-info, #7198e3);
 
     /* borders & shadows */
     /* no outlines anywhere on the desktop: tone separates things */
@@ -62,15 +62,42 @@
     --vt-border-strong: transparent;
     --vt-shadow-drawer: 0 16px 48px color-mix(in srgb, #000000 45%, transparent);
 
-    /* geometry & typography */
-    --vt-gap:       6px;
-    --vt-radius:    16px;
-    --vt-radius-sm: 14px;
+    /* geometry & typography (substituted from frogix.look in vesktop.nix) */
+    --vt-gap:          6px;
+    --vt-radius:       16px;
+    --vt-radius-card:  20px;
+    --vt-radius-panel: 28px;
+    --vt-radius-sm:    14px;
     --vt-rail-w:    64px;
     --vt-drawer-w:  min(74vw, 300px);
     /* curves from vitrina/Motion.qml */
     --vt-ease:      cubic-bezier(0.2, 0, 0, 1);
     --vt-swell:     cubic-bezier(0.3, 1.3, 0.4, 1);
+    --vt-pop:       cubic-bezier(0.34, 1.8, 0.5, 1);
+}
+
+:root,
+.theme-dark,
+.theme-darker,
+.theme-midnight,
+.theme-ash,
+.theme-onyx,
+.theme-light,
+.visual-refresh,
+.visual-refresh.theme-dark,
+.visual-refresh.theme-darker,
+.visual-refresh.theme-midnight,
+.visual-refresh.theme-ash,
+.visual-refresh.theme-onyx,
+.visual-refresh.theme-light {
+    /* Map Discord's Mana radius tokens directly to frogix.look */
+    --radius-xs:    8px !important;
+    --radius-sm:    var(--vt-radius-sm) !important;
+    --radius-md:    var(--vt-radius) !important;
+    --radius-lg:    var(--vt-radius-card) !important;
+    --radius-xl:    var(--vt-radius-panel) !important;
+    --radius-xxl:   var(--vt-radius-panel) !important;
+    --radius-round: 999px !important;
 
     /* Tell Discord's own Visual Refresh layout math our server rail width
        so server icons, folders, and unread pills stay perfectly centered */
@@ -80,11 +107,11 @@
     --custom-app-top-bar-height: 0px !important;
 
     --font-primary:  'Nunito', 'Noto Sans', sans-serif !important;
-    --font-display:  'Nunito', 'Noto Sans', sans-serif !important;
-    --font-headline: 'Nunito', 'Noto Sans', sans-serif !important;
+    --font-display:  'Frogix Bold', 'Nunito', 'Noto Sans', sans-serif !important;
+    --font-headline: 'Frogix Bold', 'Nunito', 'Noto Sans', sans-serif !important;
     --font-code:     'Maple Mono NF', monospace !important;
 
-    /* ── 2. Discord Native Token Mapping (Visual Refresh + Legacy) ─────── */
+    /* ── 2. Discord Native Token Mapping (Visual Refresh / Mana + Legacy) ─ */
 
     /* backgrounds — Visual Refresh (Mana) */
     --background-base-lowest:     var(--vt-canvas) !important;
@@ -98,23 +125,79 @@
     --background-surface-highest: var(--vt-surface-3) !important;
     --bg-surface-overlay:         var(--vt-surface-2) !important;
     --bg-surface-raised:          var(--vt-surface-2) !important;
+    --background-mod-faint:       var(--vt-msg-hover) !important;
+    --background-mod-subtle:      var(--vt-hover) !important;
+    --background-mod-normal:      var(--vt-active) !important;
+    --background-mod-strong:      color-mix(in srgb, var(--wal-foreground, #e7e7f0) 18%, transparent) !important;
+    --background-mod-muted:       var(--vt-surface-1) !important;
     --bg-mod-faint:               var(--vt-msg-hover) !important;
     --bg-mod-subtle:              var(--vt-hover) !important;
     --bg-mod-normal:              var(--vt-active) !important;
-    --bg-mod-strong:              color-mix(in srgb, {foreground} 18%, transparent) !important;
+    --bg-mod-strong:              color-mix(in srgb, var(--wal-foreground, #e7e7f0) 18%, transparent) !important;
+    --background-code:            var(--vt-surface-1) !important;
 
-    --chat-background-default:    var(--vt-surface-0) !important;
-    --chat-text-muted:            var(--vt-text-muted) !important;
-    --chat-border:                var(--vt-border) !important;
-    --home-background:            var(--vt-surface-0) !important;
-    --channeltextarea-background: var(--vt-surface-1) !important;
-    --input-background:           var(--vt-surface-1) !important;
-    --card-primary-bg:            var(--vt-surface-1) !important;
-    --card-secondary-bg:          var(--vt-surface-2) !important;
-    --modal-background:           var(--vt-surface-1) !important;
-    --modal-footer-background:    var(--vt-surface-2) !important;
-    --background-floating:        var(--vt-surface-2) !important;
-    --background-nested-floating: var(--vt-surface-3) !important;
+    --chat-background-default:           var(--vt-surface-0) !important;
+    --chat-input-container-background:   var(--vt-surface-1) !important;
+    --chat-text-muted:                   var(--vt-text-muted) !important;
+    --chat-border:                       transparent !important;
+    --home-background:                   var(--vt-surface-0) !important;
+    --channeltextarea-background:        var(--vt-surface-1) !important;
+    --input-background:                  var(--vt-surface-1) !important;
+    --input-background-default:          var(--vt-surface-1) !important;
+    --input-border-default:              transparent !important;
+    --input-border-hover:                transparent !important;
+    --input-border-active:               transparent !important;
+    --input-placeholder-text-default:    var(--vt-text-faint) !important;
+    --card-background-default:           var(--vt-surface-1) !important;
+    --card-primary-bg:                   var(--vt-surface-1) !important;
+    --card-secondary-bg:                 var(--vt-surface-2) !important;
+    --modal-background:                  var(--vt-surface-1) !important;
+    --modal-footer-background:           var(--vt-surface-2) !important;
+    --background-floating:               var(--vt-surface-2) !important;
+    --background-nested-floating:        var(--vt-surface-3) !important;
+    --background-feedback-notification:  var(--vt-dnd) !important;
+    --background-feedback-critical:      color-mix(in srgb, var(--vt-dnd) 18%, transparent) !important;
+    --background-feedback-positive:      color-mix(in srgb, var(--vt-online) 18%, transparent) !important;
+    --background-feedback-warning:       color-mix(in srgb, var(--vt-idle) 18%, transparent) !important;
+    --background-feedback-info:          color-mix(in srgb, var(--vt-info) 18%, transparent) !important;
+
+    /* Mana controls & buttons (replaces Discord blurple across Visual Refresh) */
+    --control-primary-background-default:          var(--vt-accent) !important;
+    --control-primary-background-hover:            var(--vt-accent-hover) !important;
+    --control-primary-background-active:           var(--vt-accent-deep) !important;
+    --control-primary-text-default:                var(--vt-text-on-accent) !important;
+    --control-primary-border-default:              transparent !important;
+    --control-primary-border-hover:                transparent !important;
+    --control-secondary-background-default:        var(--vt-surface-2) !important;
+    --control-secondary-background-hover:          var(--vt-surface-3) !important;
+    --control-secondary-background-active:         var(--vt-active) !important;
+    --control-secondary-text-default:              var(--vt-text-strong) !important;
+    --control-secondary-border-default:            transparent !important;
+    --control-critical-primary-background-default: var(--vt-dnd) !important;
+    --control-critical-primary-background-hover:   color-mix(in srgb, var(--vt-dnd) 86%, var(--vt-text-strong)) !important;
+    --control-critical-primary-text-default:       var(--vt-text-on-error) !important;
+    --control-connected-background-default:        var(--vt-online) !important;
+    --control-connected-text-default:              var(--wal-on-success, #10131a) !important;
+    --control-icon-only-background-hover:          var(--vt-hover) !important;
+    --control-icon-only-background-active:         var(--vt-active) !important;
+
+    --button-filled-brand-background:        var(--vt-accent) !important;
+    --button-filled-brand-background-hover:  var(--vt-accent-hover) !important;
+    --button-filled-brand-background-active: var(--vt-accent-deep) !important;
+    --button-filled-brand-text:              var(--vt-text-on-accent) !important;
+    --button-filled-brand-border:            transparent !important;
+    --button-secondary-background:           var(--vt-surface-2) !important;
+    --button-secondary-background-hover:     var(--vt-surface-3) !important;
+    --button-secondary-background-active:    var(--vt-active) !important;
+    --button-secondary-text:                 var(--vt-text-strong) !important;
+    --button-danger-background:              var(--vt-dnd) !important;
+    --button-outline-primary-border:         transparent !important;
+    --button-outline-brand-border:           transparent !important;
+
+    --checkbox-background-default: var(--vt-surface-2) !important;
+    --checkbox-background-checked: var(--vt-accent) !important;
+    --checkbox-border-default:     transparent !important;
+    --checkbox-border-checked:     transparent !important;
 
     /* backgrounds — legacy tokens */
     --background-primary:           var(--vt-surface-0) !important;
@@ -125,7 +208,7 @@
     --background-modifier-hover:    var(--vt-hover) !important;
     --background-modifier-active:   var(--vt-active) !important;
     --background-modifier-selected: var(--vt-selected) !important;
-    --background-modifier-accent:   var(--vt-border) !important;
+    --background-modifier-accent:   transparent !important;
     --background-message-hover:     var(--vt-msg-hover) !important;
     --background-mentioned:         var(--vt-accent-soft) !important;
     --background-mentioned-hover:   var(--vt-accent-mid) !important;
@@ -143,6 +226,10 @@
     --text-positive:             var(--vt-online) !important;
     --text-warning:              var(--vt-idle) !important;
     --text-danger:               var(--vt-dnd) !important;
+    --text-feedback-critical:    var(--vt-dnd) !important;
+    --text-feedback-positive:    var(--vt-online) !important;
+    --text-feedback-warning:     var(--vt-idle) !important;
+    --text-feedback-info:        var(--vt-info) !important;
 
     --header-primary:            var(--vt-text-strong) !important;
     --header-secondary:          var(--vt-text-muted) !important;
@@ -161,17 +248,37 @@
     --icon-secondary:            var(--vt-text-muted) !important;
     --icon-muted:                var(--vt-text-faint) !important;
     --icon-subtle:               var(--vt-text-faint) !important;
+    --icon-feedback-critical:    var(--vt-dnd) !important;
+    --icon-feedback-positive:    var(--vt-online) !important;
+    --icon-feedback-warning:     var(--vt-idle) !important;
+    --icon-feedback-info:        var(--vt-info) !important;
+    --icon-voice-connected:      var(--vt-online) !important;
 
     /* borders */
-    --border-faint:  color-mix(in srgb, {foreground} 6%, transparent) !important;
-    --border-subtle: var(--vt-border) !important;
-    --border-normal: var(--vt-border-strong) !important;
-    --border-strong: var(--vt-accent-border) !important;
+    --app-border-frame: transparent !important;
+    --border-faint:     transparent !important;
+    --border-subtle:    transparent !important;
+    --border-normal:    transparent !important;
+    --border-strong:    transparent !important;
 
-    /* brand & mentions */
+    /* full brand scale -> wallpaper accent (eliminates all Discord blurple) */
+    --brand-360:                 var(--vt-accent-text) !important;
+    --brand-400:                 var(--vt-accent-hover) !important;
+    --brand-430:                 var(--vt-accent-hover) !important;
+    --brand-460:                 var(--vt-accent-hover) !important;
     --brand-500:                 var(--vt-accent) !important;
+    --brand-530:                 var(--vt-accent) !important;
     --brand-560:                 var(--vt-accent-hover) !important;
     --brand-600:                 var(--vt-accent-deep) !important;
+    --brand-630:                 var(--vt-accent-deep) !important;
+    --brand-660:                 var(--vt-accent-deep) !important;
+    --brand-700:                 var(--vt-accent-deep) !important;
+    --brand-05a:                 color-mix(in srgb, var(--vt-accent) 5%, transparent) !important;
+    --brand-10a:                 color-mix(in srgb, var(--vt-accent) 10%, transparent) !important;
+    --brand-15a:                 var(--vt-accent-soft) !important;
+    --brand-20a:                 var(--vt-accent-mid) !important;
+    --brand-25a:                 var(--vt-accent-mid) !important;
+    --brand-30a:                 var(--vt-accent-mid) !important;
     --brand-experiment:          var(--vt-accent) !important;
     --brand-experiment-500:      var(--vt-accent) !important;
     --brand-experiment-560:      var(--vt-accent-hover) !important;
@@ -197,8 +304,8 @@
     --scrollbar-auto-scrollbar-color-thumb: var(--vt-active) !important;
     --scrollbar-auto-scrollbar-color-track: transparent !important;
 
-    /* kill heavy elevation shadows in favor of crisp hairline borders */
-    --elevation-stroke: 0 0 0 1px var(--vt-border) !important;
+    /* borderless elevation */
+    --elevation-stroke: none !important;
     --elevation-low:    none !important;
     --elevation-medium: 0 6px 20px color-mix(in srgb, #000000 28%, transparent) !important;
     --elevation-high:   var(--vt-shadow-drawer) !important;
@@ -211,6 +318,21 @@ body,
 #app-mount {
     background-color: var(--vt-canvas) !important;
     color: var(--vt-text);
+    font-family: var(--font-primary) !important;
+}
+
+body,
+button,
+input,
+textarea,
+select {
+    font-family: var(--font-primary) !important;
+}
+
+code,
+pre,
+kbd {
+    font-family: var(--font-code) !important;
 }
 
 ::-webkit-scrollbar {
@@ -226,12 +348,15 @@ body,
     background: transparent !important;
 }
 
-/* Compact mode: keep timestamps on one line */
-div[class*="compact_"] time {
+/* Crisp tabular timestamps in Maple Mono across both compact and cozy modes */
+div[class*="compact_"] time,
+div[class*="cozy_"] time {
     white-space: nowrap;
-    font-size: 0.65rem;
+    font-family: var(--font-code) !important;
+    font-size: 0.7rem;
     letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
+    color: var(--vt-text-faint) !important;
 }
 
 /* ── 4. Shared Vitrina Shell Geometry ──────────────────────────────────── */
@@ -240,8 +365,9 @@ div[class*="base_"] {
     background-color: var(--vt-canvas) !important;
 }
 
-/* No top window bar: the compositor owns move/close. */
-div[data-fullscreen] > div[data-window-chrome] {
+/* No top window bar: Niri owns move/close (covers both legacy & Visual Refresh). */
+div[data-fullscreen] > div[data-window-chrome],
+div[class*="base_"] > div[class*="bar_"] {
     display: none !important;
 }
 
@@ -256,26 +382,45 @@ div[class*="base_"] > div[class*="content_"] {
 /* Server rail island */
 nav[class*="guilds_"] {
     background-color: var(--vt-surface-1) !important;
-    border: 1px solid var(--vt-border) !important;
+    border: none !important;
     border-radius: var(--vt-radius) !important;
     overflow: hidden;
     box-sizing: border-box;
+}
+
+/* Active / unread server indicator pill in wallpaper accent */
+nav[class*="guilds_"] div[class*="pill_"] span[class*="item_"] {
+    background-color: var(--vt-accent) !important;
 }
 
 /* Channel / DM sidebar island */
 [class*="sidebarList_"] {
     background-color: var(--vt-surface-1) !important;
-    border: 1px solid var(--vt-border) !important;
+    border: none !important;
     border-radius: var(--vt-radius) !important;
     overflow: hidden;
     box-sizing: border-box;
 }
 
+[class*="sidebarList_"] header,
+[class*="sidebarList_"] div[class*="searchBar_"] {
+    border: none !important;
+    box-shadow: none !important;
+}
+
+/* DM "Find or start a conversation" search button as a Vitrina pill */
+[class*="sidebarList_"] div[class*="searchBar_"] > button {
+    background-color: var(--vt-surface-2) !important;
+    color: var(--vt-text-muted) !important;
+    border: none !important;
+    border-radius: 999px !important;
+}
+
 /* User / voice status panel */
 section[class*="panels_"] {
     background-color: var(--vt-surface-2) !important;
-    border: 1px solid var(--vt-border) !important;
-    border-radius: var(--vt-radius) !important;
+    border: none !important;
+    border-radius: var(--vt-radius-card) !important;
     box-shadow: none !important;
     box-sizing: border-box;
 }
@@ -284,7 +429,7 @@ section[class*="panels_"] {
 div[class*="base_"] > div[class*="content_"] > div[class*="page_"],
 div[class*="base_"] > div[class*="content_"] > div[class*="chat_"] {
     background-color: var(--vt-surface-0) !important;
-    border: 1px solid var(--vt-border) !important;
+    border: none !important;
     border-radius: var(--vt-radius) !important;
     overflow: hidden;
     box-sizing: border-box;
@@ -294,37 +439,300 @@ div[class*="base_"] > div[class*="content_"] > div[class*="chat_"] {
 /* Channel header bar */
 section[class*="title_"] {
     background-color: var(--vt-surface-0) !important;
-    border-bottom: 1px solid var(--vt-border) !important;
+    border: none !important;
     box-shadow: none !important;
 }
 
-/* Member list & DM profile sidebar separation */
+section[class*="title_"] :is(h1, h2)[class*="title_"] {
+    font-family: var(--font-display) !important;
+    font-weight: 800 !important;
+    color: var(--vt-text-strong) !important;
+}
+
+section[class*="title_"] div[class*="divider_"] {
+    background-color: transparent !important;
+}
+
+section[class*="title_"] div[class*="iconWrapper_"] {
+    border-radius: var(--vt-radius-sm) !important;
+    padding: 4px !important;
+    transition: background-color 140ms ease, scale 260ms var(--vt-swell);
+}
+
+section[class*="title_"] div[class*="iconWrapper_"]:hover {
+    background-color: var(--vt-hover) !important;
+}
+
+section[class*="title_"] div[class*="iconWrapper_"]:active {
+    scale: 0.92;
+}
+
+section[class*="title_"] div[class*="searchBar_"] {
+    background-color: var(--vt-surface-1) !important;
+    border: none !important;
+    border-radius: 999px !important;
+    padding-inline: 10px !important;
+}
+
+/* Member list & DM profile sidebar: rounded borderless island */
 div[class*="membersWrap_"],
 aside[class*="profilePanel_"] {
     background-color: var(--vt-surface-1) !important;
-    border-left: 1px solid var(--vt-border) !important;
+    border: none !important;
+    border-radius: var(--vt-radius) !important;
+    margin: var(--vt-gap) var(--vt-gap) var(--vt-gap) 0;
+    overflow: hidden;
 }
 
 div[class*="membersWrap_"] div[class*="members_"] {
     background-color: var(--vt-surface-1) !important;
 }
 
-/* ── 5. Chat, Composer, Code Blocks, Embeds & Popouts ──────────────────── */
-
-/* Message composer */
-form[class*="form_"] div[class*="channelTextArea_"] {
-    background-color: var(--vt-surface-1) !important;
-    border: 1px solid var(--vt-border) !important;
-    border-radius: var(--vt-radius) !important;
-    transition: border-color 120ms ease;
+/* Echo the launcher’s section labels without changing virtual row heights. */
+#channels [class*="containerDefault_"] [class*="mainContent_"] > h3,
+[class*="privateChannels_"] [class*="privateChannelsHeaderContainer_"],
+[class*="membersWrap_"] [class*="membersGroup_"] {
+    color: var(--vt-accent-text) !important;
+    font-family: var(--font-display) !important;
+    font-weight: 800;
+    letter-spacing: 0.04em;
 }
 
+[class*="membersWrap_"] [class*="member_"] {
+    border-radius: var(--vt-radius-sm) !important;
+}
+
+[class*="membersWrap_"] [class*="member_"]:hover {
+    background-color: var(--vt-hover) !important;
+}
+
+/* ── 5. Chat, Messages (Compact & Cozy), Composer, Code, Embeds & Popouts ─ */
+
+/* Chat canvas stays cleanly on surface-0 (matches Emacs, Kitty, GTK, Qt) */
+main[class*="chatContent_"],
+div[class*="chatContent_"] {
+    background-color: var(--vt-surface-0) !important;
+}
+
+/* Only paint the conversation, leaving search results and pinned previews alone.
+   Compact shares a line with the timestamp, so its surface belongs on the row. */
+li[class*="messageListItem_"] > [class*="message_"] {
+    --bubble-accent: var(--vt-accent);
+    --bubble: color-mix(in srgb, var(--bubble-accent) 16%, var(--vt-surface-1));
+    --bubble-glow: linear-gradient(110deg,
+        color-mix(in srgb, var(--bubble-accent) 11%, transparent),
+        transparent min(28rem, 95%));
+    --bubble-gap: clamp(3px, 1vw, 12px);
+    --bubble-inset: clamp(14px, 2.2vw, 19px);
+    margin-inline: var(--bubble-gap) !important;
+    border-radius: var(--vt-radius-sm) !important;
+
+    /* ThemeAttributes uses the account ID even on grouped continuations.
+       Use string suffixes so large Discord snowflakes never lose precision. */
+    &[data-author-id$="0"] { --bubble-accent: var(--vt-online); }
+    &[data-author-id$="1"] { --bubble-accent: var(--wal-second, var(--vt-info)); }
+    &[data-author-id$="2"] { --bubble-accent: var(--vt-idle); }
+    &[data-author-id$="3"] { --bubble-accent: var(--vt-info); }
+    &[data-author-id$="4"] { --bubble-accent: var(--vt-streaming); }
+    &[data-author-id$="5"] { --bubble-accent: color-mix(in oklch, var(--vt-online), var(--vt-info)); }
+    &[data-author-id$="6"] { --bubble-accent: color-mix(in oklch, var(--vt-streaming), var(--vt-dnd)); }
+    &[data-author-id$="7"] { --bubble-accent: color-mix(in oklch, var(--vt-idle), var(--vt-online)); }
+    &[data-author-id$="8"] { --bubble-accent: color-mix(in oklch, var(--vt-info), var(--wal-second, var(--vt-streaming))); }
+    &[data-author-id$="9"] { --bubble-accent: color-mix(in oklch, var(--vt-idle), var(--vt-accent)); }
+
+    &[data-is-self="true"] {
+        --bubble-accent: var(--vt-accent);
+        --bubble-glow: linear-gradient(250deg, var(--vt-accent-soft), transparent min(28rem, 95%));
+        margin-inline-start: auto !important;
+    }
+
+    &:hover {
+        --bubble: color-mix(in srgb, var(--bubble-accent) 22%, var(--vt-surface-1));
+    }
+
+    &[class*="mentioned_"] {
+        --bubble: color-mix(in srgb, var(--bubble-accent) 24%, var(--vt-surface-1));
+
+        &::before {
+            display: none !important;
+        }
+
+        & .mention {
+            background-color: var(--vt-accent) !important;
+            color: var(--vt-text-on-accent) !important;
+            border-radius: 999px !important;
+        }
+    }
+
+    &[class*="compact_"][class*="mentioned_"] {
+        background-color: var(--bubble) !important;
+    }
+
+    & :is([id^="message-content-"], [class*="repliedMessage_"]) {
+        font-family: var(--font-primary) !important;
+    }
+
+    & [id^="message-content-"] {
+        font-weight: 550;
+        line-height: 1.45;
+    }
+
+    & :is(strong, b, h1, h2, h3, h4, h5, h6) {
+        font-family: var(--font-display) !important;
+    }
+
+    & [class*="username_"] {
+        font-family: var(--font-display) !important;
+        font-weight: 800 !important;
+    }
+
+    /* Keep explicit server role colours. */
+    & h3 [class*="username_"]:not([style*="color"]) {
+        color: color-mix(in srgb, var(--bubble-accent) 55%, var(--vt-text-strong));
+    }
+
+    &[class*="compact_"] {
+        box-sizing: border-box;
+        width: fit-content;
+        max-width: calc(100% - 2 * var(--bubble-gap));
+        overflow-wrap: anywhere;
+        background-color: var(--bubble);
+        background-image: var(--bubble-glow);
+        border-radius: var(--vt-radius-card) !important;
+        border-start-start-radius: var(--vt-gap) !important;
+        margin-block-start: 2px !important;
+        padding-block: 9px !important;
+        padding-inline-end: var(--bubble-inset) !important;
+        line-height: 1.48 !important;
+
+        & time {
+            color: color-mix(in srgb, var(--vt-text-muted) 70%, var(--vt-text-strong)) !important;
+        }
+    }
+
+    &[class*="groupStart_"] {
+        margin-block-start: clamp(8px, 1.4vw, 16px) !important;
+    }
+
+    &[class*="cozy_"] {
+        padding-block: 2px !important;
+
+        & h3[class*="header_"] {
+            margin-bottom: 5px;
+        }
+
+        & h3 [class*="timestamp_"] time {
+            background: var(--vt-surface-1);
+            border-radius: 999px;
+            padding: 2px 7px;
+            color: var(--vt-text-muted) !important;
+        }
+
+        /* Leave attachment-only posts and the inline editor unboxed. */
+        & [id^="message-content-"]:not(:empty) {
+            box-sizing: border-box;
+            width: fit-content;
+            max-width: min(100%, 76ch);
+            overflow-wrap: anywhere;
+            background-color: var(--bubble);
+            background-image: var(--bubble-glow);
+            border-radius: var(--vt-radius-card);
+            border-start-start-radius: var(--vt-gap);
+            padding: 10px var(--bubble-inset);
+            transition: background-color 140ms var(--vt-ease);
+        }
+
+        & [class*="repliedMessage_"] {
+            width: fit-content;
+            max-width: 100%;
+            box-sizing: border-box;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            margin-bottom: 6px;
+            color: var(--vt-text-muted);
+            font-size: 0.875em;
+            font-weight: 600;
+            margin-top: 6px;
+
+            /* Keep Discord’s clickable preview and ellipsis on the same baseline. */
+            &::before {
+                content: "\21aa";
+                position: static;
+                flex: none;
+                width: auto;
+                height: auto;
+                margin: 0;
+                border: 0;
+                color: var(--bubble-accent);
+                font-family: var(--font-display) !important;
+                font-weight: 800;
+            }
+        }
+    }
+}
+
+/* Leave a visible gutter even on long posts. Move the row, keeping timestamps,
+   code, lists and the message action toolbar in their native reading order. */
+li[class*="messageListItem_"] > [class*="message_"][data-is-self="true"] {
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: calc(100% - clamp(24px, 7vw, 88px) - var(--bubble-gap));
+
+    &[class*="cozy_"] :is([id^="message-content-"], [class*="repliedMessage_"], [class*="container_"][id^="message-accessories-"]) {
+        margin-inline-start: auto;
+    }
+
+    &[class*="compact_"],
+    &[class*="cozy_"] [id^="message-content-"]:not(:empty) {
+        border-start-start-radius: var(--vt-radius-card) !important;
+        border-start-end-radius: var(--vt-gap) !important;
+    }
+}
+
+/* Reply preview spine in wallpaper accent */
+div[class*="repliedMessage_"]::before {
+    border-color: var(--bubble-accent, var(--vt-accent)) !important;
+}
+
+/* Floating message action toolbar: borderless vitrina pill */
+div[class*="message_"] div[class*="buttonsInner_"] {
+    background-color: var(--vt-surface-2) !important;
+    border: none !important;
+    border-radius: 999px !important;
+    padding: 2px 4px !important;
+    box-shadow: 0 8px 24px color-mix(in srgb, #000000 32%, transparent) !important;
+}
+
+div[class*="message_"] div[class*="buttonsInner_"] [class*="button_"] {
+    border-radius: 999px !important;
+}
+
+/* Message composer: rounded vitrina input bar (like Launcher / Switcher) */
+form[class*="form_"] div[class*="channelTextArea_"] {
+    background-color: var(--vt-surface-1) !important;
+    border: none !important;
+    border-radius: var(--vt-radius-panel) !important;
+    transition: background-color 140ms ease;
+}
+
+section[class*="title_"] div[class*="searchBar_"]:focus-within,
 form[class*="form_"] div[class*="channelTextArea_"]:focus-within {
-    border-color: var(--vt-accent-border) !important;
+    background-color: color-mix(in srgb, var(--vt-accent) 9%, var(--vt-surface-2)) !important;
+    caret-color: var(--vt-accent);
 }
 
 form[class*="form_"] div[class*="scrollableContainer_"] {
     background-color: transparent !important;
+    border: none !important;
+    border-radius: inherit !important;
+}
+
+/* Attached reply / thread bar above composer */
+form[class*="form_"] div[class*="attachedBars_"] {
+    background-color: var(--vt-surface-2) !important;
+    border: none !important;
+    border-radius: var(--vt-radius-card) var(--vt-radius-card) 0 0 !important;
 }
 
 /* Remove Discord's harsh gradient above composer */
@@ -333,15 +741,94 @@ div[class*="chatContent_"] form[class*="form_"]::before {
     display: none !important;
 }
 
-/* Selected / active channel pill */
-li[class*="containerDefault_"] div[class*="modeSelected_"] > div[class*="link_"],
-a[class*="interactiveSelected_"] {
+/* Date & unread dividers: borderless centered pills instead of 1px rules */
+div[class*="divider_"][role="separator"] {
+    border-top-color: transparent !important;
+    margin-block: 14px !important;
+}
+
+div[class*="divider_"] span[class*="content_"] {
+    background-color: var(--vt-surface-1) !important;
+    color: var(--vt-text-muted) !important;
+    border-radius: 999px !important;
+    padding: 4px 14px !important;
+    font-family: var(--font-display) !important;
+    font-weight: 700 !important;
+    font-size: 12px !important;
+}
+
+div[class*="divider_"][class*="isUnread_"] {
+    border-top-color: color-mix(in srgb, var(--vt-accent) 35%, transparent) !important;
+}
+
+div[class*="divider_"] span[class*="unreadPill_"] {
     background-color: var(--vt-accent) !important;
+    color: var(--vt-text-on-accent) !important;
+    border-radius: 999px !important;
+    padding: 2px 10px !important;
+    font-family: var(--font-display) !important;
+    font-weight: 800 !important;
+}
+
+div[class*="divider_"] svg[class*="unreadPillCap_"] {
+    display: none !important;
+}
+
+/* Floating "New messages" and "Jump to present" pills */
+div[class*="newMessagesBar_"],
+div[class*="jumpToPresentBar_"] {
+    border-radius: 999px !important;
+    margin-inline: 16px !important;
+    padding-inline: 8px !important;
+    border: none !important;
+    box-shadow: 0 8px 24px color-mix(in srgb, #000000 35%, transparent) !important;
+}
+
+div[class*="newMessagesBar_"] {
+    margin-top: 8px !important;
+    background-color: var(--vt-accent) !important;
+}
+
+div[class*="newMessagesBar_"] button {
+    color: var(--vt-text-on-accent) !important;
+    font-family: var(--font-display) !important;
+    font-weight: 700 !important;
+}
+
+div[class*="jumpToPresentBar_"] {
+    margin-bottom: 10px !important;
+    background-color: var(--vt-surface-2) !important;
+}
+
+/* Selected / active channel, DM, settings tab, and friends tab pills */
+li[class*="containerDefault_"] [class*="modeSelected_"] > [class*="link_"],
+a[class*="interactiveSelected_"],
+div[class*="side_"] div[class*="item_"][class*="selected_"],
+div[class*="tabBar_"] div[class*="item_"][class*="selected_"],
+[role="tab"][aria-selected="true"] {
+    background-color: var(--vt-accent) !important;
+    color: var(--vt-text-on-accent) !important;
     border-radius: var(--vt-radius-sm) !important;
 }
-li[class*="containerDefault_"] div[class*="modeSelected_"] > div[class*="link_"] :is([class*="name_"], [class*="icon_"]),
-a[class*="interactiveSelected_"] :is([class*="name_"], [class*="subText_"], [class*="overflow_"], svg) {
+li[class*="containerDefault_"] [class*="modeSelected_"] > [class*="link_"] :is([class*="name_"], [class*="icon_"]),
+a[class*="interactiveSelected_"] :is([class*="name_"], [class*="subText_"], [class*="overflow_"], svg),
+div[class*="side_"] div[class*="item_"][class*="selected_"] :is(span, svg),
+div[class*="tabBar_"] div[class*="item_"][class*="selected_"] :is(span, svg) {
     color: var(--vt-text-on-accent) !important;
+}
+
+/* Unselected channel / DM / settings / tab items keep rounded hover pills */
+li[class*="containerDefault_"] [class*="link_"],
+a[class*="interactive_"],
+div[class*="side_"] div[class*="item_"],
+div[class*="tabBar_"] div[class*="item_"] {
+    border-radius: var(--vt-radius-sm) !important;
+}
+
+/* Switches / toggles match Vitrina Toggle.qml */
+div[class*="container_"][class*="checked_"],
+[role="switch"][aria-checked="true"] {
+    background-color: var(--vt-accent) !important;
 }
 
 /* Unread channel dot: Discord uses the muted channel colour for ordinary
@@ -350,42 +837,138 @@ a[class*="interactiveSelected_"] :is([class*="name_"], [class*="subText_"], [cla
     background-color: var(--vt-text-strong) !important;
 }
 
-/* Mentioned message accent bar */
-div[class*="mentioned_"]::before {
-    background-color: var(--vt-accent) !important;
-    width: 2px !important;
+/* Inline mentions */
+span[class*="mention"],
+.mention {
+    border-radius: 8px !important;
+    padding: 1px 6px !important;
+    font-family: var(--font-display) !important;
+    font-weight: 700 !important;
 }
 
-/* Code blocks & inline code */
+/* Reactions: borderless pills elevated above the message bubble, solid accent when active */
+div[class*="reaction_"] {
+    background-color: var(--vt-surface-2) !important;
+    border: none !important;
+    border-radius: 999px !important;
+    padding: 1px 7px !important;
+}
+
+div[class*="reaction_"]:hover {
+    background-color: var(--vt-surface-3) !important;
+}
+
+div[class*="reaction_"][class*="reactionMe_"] {
+    background-color: var(--vt-accent) !important;
+}
+
+div[class*="reaction_"][class*="reactionMe_"] div[class*="reactionCount_"] {
+    color: var(--vt-text-on-accent) !important;
+    font-family: var(--font-display) !important;
+    font-weight: 800 !important;
+}
+
+/* Code blocks & inline code (elevated over message bubbles) */
 pre > code {
     background-color: var(--vt-surface-2) !important;
-    border: 1px solid var(--vt-border) !important;
-    border-radius: var(--vt-radius-sm) !important;
+    border: none !important;
+    border-radius: var(--vt-radius-card) !important;
+    padding: 12px 16px !important;
     font-family: var(--font-code) !important;
+}
+
+/* Match the pywal Emacs faces, including when Discord stays in dark mode. */
+pre > code.hljs {
+    color: var(--vt-text-strong) !important;
+}
+
+.hljs :is(.hljs-keyword, .hljs-selector-tag) {
+    color: var(--vt-accent) !important;
+}
+
+.hljs :is(.hljs-type, .hljs-built_in, .hljs-class .hljs-title) {
+    color: var(--vt-streaming) !important;
+}
+
+.hljs :is(.hljs-string, .hljs-number, .hljs-literal, .hljs-regexp) {
+    color: var(--wal-second, var(--vt-online)) !important;
+}
+
+.hljs :is(.hljs-title.function_, .hljs-function .hljs-title) {
+    color: var(--vt-accent-text) !important;
+    font-style: italic;
+}
+
+.hljs .hljs-comment {
+    color: var(--vt-text-muted) !important;
+    font-style: italic;
 }
 
 code.inline {
+    color: var(--vt-accent-text) !important;
     background-color: var(--vt-surface-2) !important;
-    border-radius: 5px !important;
+    border-radius: 7px !important;
+    padding: 1px 6px !important;
     font-family: var(--font-code) !important;
 }
 
-/* Embeds & file cards */
-article[class*="embedFull_"] {
-    background-color: var(--vt-surface-1) !important;
-    border-radius: var(--vt-radius-sm) !important;
-    border-top: 1px solid var(--vt-border);
-    border-right: 1px solid var(--vt-border);
-    border-bottom: 1px solid var(--vt-border);
+/* Media, embeds & file cards: borderless vitrina cards elevated over message bubbles */
+div[class*="imageWrapper_"],
+div[class*="visualMediaItemContainer_"],
+div[class*="mediaAttachmentsContainer_"] {
+    border-radius: var(--vt-radius-card) !important;
 }
 
-/* Menus, popouts, modals, tooltips */
+article[class*="embedFull_"] {
+    background-color: var(--vt-surface-2) !important;
+    border-radius: var(--vt-radius-card) !important;
+    border-top: none !important;
+    border-right: none !important;
+    border-bottom: none !important;
+}
+
+div[class*="attachment_"],
+div[class*="fileWrapper_"],
+div[class*="textContainer_"] {
+    background-color: var(--vt-surface-2) !important;
+    border: none !important;
+    border-radius: var(--vt-radius-card) !important;
+}
+
+/* Primary / accent buttons match Vitrina's PushButton */
+button[class*="lookFilled_"][class*="colorBrand_"] {
+    background-color: var(--vt-accent) !important;
+    color: var(--vt-text-on-accent) !important;
+    border-radius: 999px !important;
+    font-family: var(--font-display) !important;
+    font-weight: 700 !important;
+}
+
+/* Menus, popouts, modals, tooltips: borderless floating vitrina panels */
 div[class*="menu_"],
 div[class*="popout_"],
-div[class*="tooltip_"],
-div[class*="root_"][role="dialog"] {
-    border: 1px solid var(--vt-border-strong) !important;
-    border-radius: var(--vt-radius) !important;
+div[class*="root_"][role="dialog"],
+div[class*="userPopoutOuter_"] {
+    background-color: var(--vt-surface-2) !important;
+    border: none !important;
+    border-radius: var(--vt-radius-panel) !important;
+    box-shadow: var(--vt-shadow-drawer) !important;
+}
+
+div[class*="tooltip_"] {
+    background-color: var(--vt-surface-2) !important;
+    border: none !important;
+    border-radius: var(--vt-radius-sm) !important;
+    box-shadow: 0 8px 24px color-mix(in srgb, #000000 32%, transparent) !important;
+}
+
+div[class*="menu_"] div[class*="item_"] {
+    border-radius: var(--vt-radius-sm) !important;
+}
+
+div[class*="menu_"] div[class*="item_"][class*="focused_"]:not([class*="colorDanger_"]) {
+    background-color: var(--vt-accent) !important;
+    color: var(--vt-text-on-accent) !important;
 }
 
 /* ── 6. HORIZONTAL MODE (Landscape & Wide: >= 960px) ───────────────────── */
@@ -437,10 +1020,18 @@ div[class*="root_"][role="dialog"] {
 @media (orientation: portrait), (max-width: 959px) {
     :root,
     .theme-dark,
+    .theme-darker,
+    .theme-midnight,
+    .theme-ash,
+    .theme-onyx,
     .theme-light,
-    .visual-refresh {
-        --vt-gap:    4px;
-        --vt-radius: 16px;
+    .visual-refresh,
+    .visual-refresh.theme-dark,
+    .visual-refresh.theme-darker,
+    .visual-refresh.theme-midnight,
+    .visual-refresh.theme-ash,
+    .visual-refresh.theme-onyx,
+    .visual-refresh.theme-light {
         --vt-rail-w: 48px; /* height of the server row */
 
         --vt-channel-rows:  5;
@@ -506,7 +1097,7 @@ div[class*="root_"][role="dialog"] {
         grid-area: page !important;
         align-self: start;
         z-index: 202 !important;
-        border-color: var(--vt-accent-border) !important;
+        border: none !important;
         box-shadow: var(--vt-shadow-drawer) !important;
         opacity: 0;
         visibility: hidden;
@@ -698,9 +1289,10 @@ div[class*="root_"][role="dialog"] {
 
     /* Readable names: brighter than Discord's muted default, unread ones bold */
     #channels {
-        --channels-default: color-mix(in srgb, {foreground} 80%, {background});
+        --channels-default: color-mix(in srgb, var(--wal-foreground, #e7e7f0) 80%, var(--wal-background, #14141a));
     }
     #channels [class*="modeUnread"] [class*="name_"] {
+        font-family: var(--font-display) !important;
         font-weight: 700 !important;
     }
     [class*="sidebarList_"] > nav > div > header {
@@ -710,10 +1302,11 @@ div[class*="root_"][role="dialog"] {
     /* Category headings. The li looks the same for channels and categories, so
        match the heading inside it. */
     #channels > ul > li > [class*="wrapperCommon_"] {
-        border-bottom: 1px solid var(--vt-accent-border);
+        border-bottom: none;
     }
     #channels > ul > li > [class*="wrapperCommon_"] :is(h3, h3 *, [class*="name_"]) {
         color: var(--vt-accent-text) !important;
+        font-family: var(--font-display) !important;
         font-weight: 700 !important;
     }
 
@@ -749,6 +1342,7 @@ div[class*="root_"][role="dialog"] {
         width: 54px !important;
         min-width: 54px !important;
         max-width: 54px !important;
+        margin: 0 !important;
         overflow: visible !important;
     }
 
@@ -758,17 +1352,16 @@ div[class*="root_"][role="dialog"] {
         bottom: 0 !important;
         right: 0 !important;
         width: 54px !important;
-        border-left: 1px solid var(--vt-border);
+        border-left: none;
         transition:
             width 140ms var(--vt-ease),
-            box-shadow 140ms var(--vt-ease),
-            border-color 140ms var(--vt-ease);
+            box-shadow 140ms var(--vt-ease);
     }
 
     div[class*="membersWrap_"]:hover > div[class*="members_"],
     div[class*="membersWrap_"]:focus-within > div[class*="members_"] {
         width: min(65vw, 240px) !important;
-        border-left-color: var(--vt-accent-border) !important;
+        border-left: none !important;
         box-shadow: -12px 0 32px color-mix(in srgb, #000000 38%, transparent) !important;
     }
 
@@ -776,6 +1369,15 @@ div[class*="root_"][role="dialog"] {
     aside[class*="profilePanel_"] {
         width: min(65vw, 280px) !important;
         min-width: 0 !important;
+    }
+
+    /* Use the full text column when the feed occupies the window. */
+    li[class*="messageListItem_"] > [class*="message_"][class*="cozy_"] {
+        padding-inline-end: 8px !important;
+
+        & [id^="message-content-"]:not(:empty) {
+            max-width: 100%;
+        }
     }
 
     /* Tighter header & composer spacing for vertical reading comfort */
@@ -792,8 +1394,8 @@ div[class*="root_"][role="dialog"] {
     }
 
     /* Prevent wide media/embeds from causing horizontal scroll on 768px width */
-    div[class*="chatContent_"] article[class*="embedFull_"],
-    div[class*="chatContent_"] pre {
+    [class*="chatContent_"] article[class*="embedFull_"],
+    [class*="chatContent_"] pre {
         max-width: 100% !important;
     }
 }
@@ -858,11 +1460,11 @@ div[class*="chat_"] section[class*="title_"] > div[class*="upperContainer_"] {
 
 /* reactions bounce in */
 div[class*="reaction_"] {
-    animation: vt-pop 340ms var(--vt-swell) backwards;
+    animation: vt-pop 340ms var(--vt-pop) backwards;
 }
 
 /* hover and press */
-li[class*="containerDefault_"] div[class*="link_"],
+li[class*="containerDefault_"] [class*="link_"],
 a[class*="interactive_"],
 div[class*="interactive_"],
 div[class*="member_"],
@@ -876,7 +1478,7 @@ button {
 }
 button:active,
 div[class*="reaction_"]:active,
-li[class*="containerDefault_"] div[class*="link_"]:active {
+li[class*="containerDefault_"] [class*="link_"]:active {
     scale: 0.95;
 }
 

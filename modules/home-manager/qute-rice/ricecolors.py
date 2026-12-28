@@ -15,12 +15,14 @@ def color(c, options):
     with open(PALETTE) as f:
         p = json.load(f)["special"]
 
+    c.colors.webpage.bg = p["background"]
+
     completion = c.colors.completion
     completion.fg = p["foreground"]
     completion.even.bg = completion.odd.bg = p["background"]
-    completion.category.bg = p["raised"]
+    completion.category.bg = p["sunken"]
     completion.category.fg = p["subtle"]
-    completion.category.border.top = completion.category.border.bottom = p["raised"]
+    completion.category.border.top = completion.category.border.bottom = p["sunken"]
     completion.item.selected.bg = p["accent"]
     completion.item.selected.fg = p["on_accent"]
     completion.item.selected.border.top = p["accent"]
@@ -64,8 +66,8 @@ def color(c, options):
     bar = c.colors.statusbar
     for name, bg, fg in (("normal", "background", "foreground"),
                          ("command", "raised", "foreground"),
-                         ("insert", "accent", "on_accent"),
-                         ("passthrough", "second", "on_second"),
+                         ("insert", "selection", "on_selection"),
+                         ("passthrough", "second_bg", "on_second_bg"),
                          ("caret", "selection", "on_selection"),
                          ("private", "second_bg", "on_second_bg")):
         mode = getattr(bar, name)
@@ -84,8 +86,8 @@ def color(c, options):
     bar.url.error.fg = p["error"]
 
     tabs = c.colors.tabs
-    tabs.bar.bg = p["background"]
-    tabs.even.bg = tabs.odd.bg = p["background"]
+    tabs.bar.bg = p["sunken"]
+    tabs.even.bg = tabs.odd.bg = p["sunken"]
     tabs.even.fg = tabs.odd.fg = p["subtle"]
     tabs.selected.even.bg = tabs.selected.odd.bg = p["accent"]
     tabs.selected.even.fg = tabs.selected.odd.fg = p["on_accent"]

@@ -17,6 +17,7 @@ Column {
         visible: root.title.length > 0
         text: root.title
         font.pixelSize: 14
+        font.family: Look.boldFont
         font.weight: Font.Bold
         color: Colors.fg
     }

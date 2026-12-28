@@ -150,6 +150,7 @@ Scope {
                             Text {
                                 text: "Password needed"
                                 font.pixelSize: 18
+                                font.family: Look.boldFont
                                 font.weight: Font.Bold
                                 color: Colors.fg
                             }
@@ -247,6 +248,7 @@ Scope {
                                     anchors.centerIn: parent
                                     text: button.modelData.label
                                     font.pixelSize: 14
+                                    font.family: Look.boldFont
                                     font.weight: Font.Bold
                                     color: button.modelData.go ? Colors.accentText : Colors.fg
                                 }

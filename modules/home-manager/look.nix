@@ -46,11 +46,29 @@ in
       description = "scales every corner in every app at once: 0 is square, 1 is the normal look";
     };
 
+    floatingBar = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Show the Vitrina bar as separate rounded pills with transparent gaps. Toggle it in Settings under Appearance.";
+    };
+
+    reduceMotion = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "fades instead of movement, in the desktop and between windows";
+    };
+
     # Nunito is round like Maple Mono, and heavy enough for headings
     uiFont = lib.mkOption {
       type = lib.types.str;
       default = "Nunito";
       description = "font for interfaces; add the package to `frogix.core.fonts` if you change it";
+    };
+    boldFont = lib.mkOption {
+      type = lib.types.str;
+      default = cfg.uiFont;
+      defaultText = lib.literalExpression "config.frogix.look.uiFont";
+      description = "Font for bold labels, clocks and Vesktop emphasis. Install the family through frogix.core.fonts.";
     };
     monoFont = lib.mkOption {
       type = lib.types.str;
@@ -59,6 +77,12 @@ in
     };
 
     gap = size (pick 6 10) "space around and between windows";
+    focusRingWidth = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 2;
+      internal = true;
+      description = "Width of the Niri focus ring in the desktop palette.";
+    };
     padding = size (pick 14 20) "space between a window's edge and its text";
     barHeight = size (pick 28 38) "height of the bar";
     frame = size (pick 4 8) "thickness of the frame around the main screen";

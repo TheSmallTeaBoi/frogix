@@ -28,3 +28,10 @@ PageNotifications 1.0 PageNotifications.qml
 PageShortcuts 1.0 PageShortcuts.qml
 SettingsWindow 1.0 SettingsWindow.qml
 Health 1.0 Health.qml
+PrefToggle 1.0 PrefToggle.qml
+Picker 1.0 Picker.qml
+PageInput 1.0 PageInput.qml
+PageApps 1.0 PageApps.qml
+PagePower 1.0 PagePower.qml
+PageUpdates 1.0 PageUpdates.qml
+Remap 1.0 Remap.qml

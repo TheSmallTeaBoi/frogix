@@ -15,7 +15,7 @@ import "./style.css";
 import * as DataStore from "@api/DataStore";
 import ErrorBoundary from "@components/ErrorBoundary";
 import definePlugin from "@utils/types";
-import { closeModal, GuildReadStateStore, openModal, SelectedGuildStore } from "@webpack/common";
+import { closeModal, GuildReadStateStore, MessageStore, openModal, SelectedGuildStore, UserStore } from "@webpack/common";
 
 import { Home, HomeButton } from "./Home";
 import { recents, RECENTS_KEY } from "./items";
@@ -67,10 +67,38 @@ function publishUnread() {
     if (dataset.fswUnread !== state) dataset.fswUnread = state;
 }
 
+// ThemeAttributes' bundle patch can miss Discord's message wrapper. Use the
+// same attributes on the bubble itself until upstream reliably supplies them.
+const bubbleSelector = 'li[id^="chat-messages-"] > [class*="message_"]';
+
+function labelBubble(bubble: HTMLElement) {
+    const match = /^chat-messages-(\d+)-(\d+)$/.exec(bubble.parentElement?.id ?? "");
+    if (!match) return;
+    const author = MessageStore.getMessage(match[1], match[2])?.author?.id;
+    if (!author) return;
+    bubble.dataset.authorId = author;
+    bubble.dataset.isSelf = String(author === UserStore.getCurrentUser()?.id);
+}
+
+function labelBubbles(root: Element) {
+    if (root instanceof HTMLElement && root.matches(bubbleSelector)) labelBubble(root);
+    root.querySelectorAll<HTMLElement>(bubbleSelector).forEach(labelBubble);
+}
+
+const bubbleObserver = new MutationObserver(records => {
+    for (const record of records) {
+        if (record.type === "attributes" && record.target instanceof HTMLLIElement)
+            labelBubbles(record.target);
+        for (const node of record.addedNodes)
+            if (node instanceof Element) labelBubbles(node);
+    }
+});
+
 export default definePlugin({
     name: "FrogixSwitcher",
     description: "Replaces Ctrl+K with a switcher that lists unreads by server and browses channels by category",
     authors: [{ name: "frogix", id: 0n }],
+    dependencies: ["UserSettingsAPI"],
     enabledByDefault: true,
 
     patches: [
@@ -106,6 +134,8 @@ export default definePlugin({
     },
 
     async start() {
+        bubbleObserver.observe(document.body, { childList: true, subtree: true, attributeFilter: ["id"] });
+        labelBubbles(document.body);
         window.addEventListener("keydown", onKeyDown, true);
         GuildReadStateStore.addChangeListener(publishUnread);
         publishUnread();
@@ -115,6 +145,7 @@ export default definePlugin({
     },
 
     stop() {
+        bubbleObserver.disconnect();
         window.removeEventListener("keydown", onKeyDown, true);
         GuildReadStateStore.removeChangeListener(publishUnread);
         delete document.documentElement.dataset.fswUnread;

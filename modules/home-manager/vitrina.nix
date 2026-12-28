@@ -128,6 +128,7 @@ let
   };
 
   nightLightFile = "${config.xdg.configHome}/rice/nightlight";
+  inherit (config.frogix.settings) knobs;
 
   # night light control. "<mode> <kelvin>" lives in ~/.config/rice (survives
   # impermanent reboots); vitrina watches the file and the wlsunset unit reads
@@ -137,22 +138,38 @@ let
     name = "vitrina-nightlight";
     runtimeInputs = with pkgs; [
       coreutils
+      libnotify
       systemd
     ];
     text = ''
       f="${nightLightFile}"
-      mode="off"
-      temp=4000
+      mode="${config.frogix.daylight.nightLight}"
+      temp=${toString config.frogix.daylight.warmth}
+      # what the configuration decided stays that way, see settings.nix
+      mode_locked=${lib.boolToString knobs."daylight.nightLight".locked}
+      temp_locked=${lib.boolToString knobs."daylight.warmth".locked}
       if [ -r "$f" ]; then
-        read -r mode temp < "$f" || true
+        read -r saved_mode saved_temp < "$f" || true
+        if ! "$mode_locked"; then mode="''${saved_mode:-off}"; fi
+        if ! "$temp_locked"; then temp="''${saved_temp:-}"; fi
       fi
       case "$mode" in on|auto) ;; *) mode="off" ;; esac
       case "$temp" in ""|*[!0-9]*) temp=4000 ;; esac
+      refuse() {
+        echo "$1 is set in the configuration" >&2
+        notify-send -a Settings "The night light is set in your configuration" "$1" || true
+        exit 1
+      }
+      case "''${1:-toggle}" in
+        toggle|off|on|auto) if "$mode_locked"; then refuse frogix.daylight.nightLight; fi ;;
+        temp) if "$temp_locked"; then refuse frogix.daylight.warmth; fi ;;
+      esac
 
       case "''${1:-toggle}" in
         status) echo "$mode $temp"; exit 0 ;;
         toggle) if [ "$mode" = "off" ]; then mode="on"; else mode="off"; fi ;;
         off|on|auto) mode="$1" ;;
+        sync) if [ "$(cat "$f" 2>/dev/null || true)" = "$mode $temp" ]; then exit 0; fi ;;
         temp)
           case "''${2:-}" in
             ""|*[!0-9]*) echo "usage: vitrina-nightlight temp <kelvin>" >&2; exit 2 ;;
@@ -160,7 +177,7 @@ let
           temp="$2"
           ;;
         *)
-          echo "usage: vitrina-nightlight [toggle|off|on|auto|temp <kelvin>|status]" >&2
+          echo "usage: vitrina-nightlight [toggle|off|on|auto|temp <kelvin>|status|sync]" >&2
           exit 2
           ;;
       esac
@@ -406,9 +423,10 @@ let
             dropin_dir="''${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/wal-cycle.timer.d"
             dropin="$dropin_dir/override.conf"
             default_mins="${toString config.frogix.pywal.cycleInterval}"
+            locked=${lib.boolToString knobs."pywal.cycleInterval".locked}
 
             read_mins() {
-              if [ -r "$mins_file" ]; then
+              if ! "$locked" && [ -r "$mins_file" ]; then
                 tr -d '[:space:]' < "$mins_file"
               else
                 printf '%s' "$default_mins"
@@ -425,7 +443,19 @@ let
                   printf '0 %s\n' "$mins"
                 fi
                 ;;
+              sync)
+                # a rebuild may have decided it: drop what was chosen before
+                if "$locked" && [ -e "$dropin" ]; then
+                  rm -f "$dropin" "$mins_file"
+                  systemctl --user daemon-reload >/dev/null 2>&1 || true
+                  systemctl --user try-restart wal-cycle.timer >/dev/null 2>&1 || true
+                fi
+                ;;
               set)
+                if "$locked"; then
+                  echo "frogix.pywal.cycleInterval is set in the configuration" >&2
+                  exit 1
+                fi
                 mins="''${2:-0}"
                 case "$mins" in ""|*[!0-9]*) exit 2 ;; esac
                 mkdir -p "$state_dir" "$dropin_dir"
@@ -454,7 +484,7 @@ let
                 systemctl --user start wal-cycle.service >/dev/null 2>&1 || true
                 ;;
               *)
-                echo "usage: vitrina-walcycle status|set <mins>|next" >&2
+                echo "usage: vitrina-walcycle status|set <mins>|next|sync" >&2
                 exit 2
                 ;;
             esac
@@ -697,6 +727,13 @@ let
   ];
 
   look = config.frogix.look;
+  daylight = config.frogix.daylight;
+  hasWeather = daylight.latitude != null && daylight.longitude != null;
+  weatherUrl =
+    if hasWeather then
+      "https://api.open-meteo.com/v1/forecast?latitude=${toString daylight.latitude}&longitude=${toString daylight.longitude}&current=temperature_2m,weather_code&timezone=auto"
+    else
+      "";
   lookQml = pkgs.writeText "Look.qml" (
     lib.concatStringsSep "\n" (
       [
@@ -710,9 +747,15 @@ let
         panelRadius = look.radius.panel;
         cardRadius = look.radius.card;
         controlRadius = look.radius.control;
+        focusRingWidth = if config.frogix.pywal.enable then look.focusRingWidth else 0;
         inherit (look) gap barHeight frame;
       }
-      ++ [ "}\n" ]
+      ++ [
+        "    readonly property string boldFont: ${builtins.toJSON look.boldFont}"
+        "    readonly property bool hasWeather: ${lib.boolToString hasWeather}"
+        "    readonly property string weatherUrl: ${builtins.toJSON weatherUrl}"
+        "}\n"
+      ]
     )
   );
 
@@ -821,9 +864,10 @@ in
       onChange = ''
         uid="$(id -u)"
         export XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$uid}"
-        if ${pkgs.procps}/bin/pgrep -u "$uid" -f "quickshell.*vitrina" >/dev/null 2>&1; then
-          ${pkgs.quickshell}/bin/qs kill --any-display -p "${config.xdg.configHome}/vitrina" >/dev/null 2>&1 \
-            || ${pkgs.procps}/bin/pkill -u "$uid" -f "/bin/(\.quickshell-wrapped|quickshell) .*vitrina" || true
+        # match via quickshell's runtime registry first: after a crash-handler
+        # auto-restart, argv drops "-p .../vitrina" so pgrep alone misses it.
+        if ${pkgs.quickshell}/bin/qs kill --any-display -p "${config.xdg.configHome}/vitrina" >/dev/null 2>&1 \
+          || ${pkgs.procps}/bin/pkill -u "$uid" -f "/bin/(\.quickshell-wrapped|quickshell) .*vitrina" >/dev/null 2>&1; then
           sleep 0.3
           niri_sock="''${NIRI_SOCKET:-}"
           if [ -z "$niri_sock" ]; then

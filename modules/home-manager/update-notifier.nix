@@ -3,6 +3,7 @@
   lib,
   pkgs,
   inputs,
+  nixosConfig ? null,
   ...
 }:
 let
@@ -153,8 +154,13 @@ let
           notify-send \
             -a "frogix" \
             -u normal \
-            "frogix update available" \
-            "New commits on $BRANCH ($short_rev). Run 'frogix-update' then 'nixb'." \
+            "frogix update available ($short_rev)" \
+            "${
+              if hasUpdater then
+                "Open Settings, then Updates, to install it."
+              else
+                "New commits on $BRANCH. Run 'frogix-update' then 'nixb'."
+            }" \
             2>/dev/null || true
         fi
       }
@@ -535,6 +541,27 @@ let
       fi
     '';
   };
+  # behind the Updates page of the Settings app
+  frogix-upgrade = pkgs.writeShellApplication {
+    name = "frogix-upgrade";
+    runtimeInputs = [
+      frogix-update
+      pkgs.libnotify
+      pkgs.git
+      pkgs.nix
+      pkgs.systemd
+    ];
+    text = ''
+      export FROGIX_REPO=${lib.escapeShellArg "${config.home.homeDirectory}/frogix"}
+      export FROGIX_URL=${lib.escapeShellArg cfg.repoUrl}
+      export FROGIX_BRANCH=${lib.escapeShellArg cfg.branch}
+      export FROGIX_PACKAGES=${if cfg.updatePackages then "1" else "0"}
+      export FROGIX_HOST=${lib.escapeShellArg nixosConfig.frogix.updater.host}
+      export FROGIX_ACTIVATE=${lib.getExe nixosConfig.frogix.updater.package}
+      exec ${lib.getExe pkgs.python3} ${./settings/upgrade.py} "$@"
+    '';
+  };
+  hasUpdater = nixosConfig != null && nixosConfig.frogix.updater.enable;
 in
 {
   options.frogix.updateNotifier = {
@@ -561,6 +588,16 @@ in
       description = "branch on repoUrl to watch and merge";
     };
 
+    updatePackages = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        offer to update flake.lock, and with it every package, in the Settings
+        app. Only for whoever maintains the repository: packages normally arrive
+        with frogix updates, and frogix-update refuses to merge over a changed
+        flake.lock
+      '';
+    };
     interval = lib.mkOption {
       type = lib.types.str;
       default = "daily";
@@ -585,7 +622,8 @@ in
       frogix-update
       frogix-update-check
       frogix-changelog
-    ];
+    ]
+    ++ lib.optional hasUpdater frogix-upgrade;
 
     # seed last-seen-changelog on first activation so a fresh install does not
     # dump historical entries; subsequent rebuilds with new entries will surface.
@@ -600,7 +638,10 @@ in
       };
       Service = {
         Type = "oneshot";
-        ExecStart = lib.getExe frogix-update-check;
+        ExecStart = [
+          (lib.getExe frogix-update-check)
+        ]
+        ++ lib.optional hasUpdater "${lib.getExe frogix-upgrade} check";
       };
     };
 

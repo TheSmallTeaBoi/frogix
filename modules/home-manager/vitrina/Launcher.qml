@@ -120,6 +120,7 @@ Item {
                 visible: input.text.length === 0
                 text: root.modeInfo.placeholder
                 font.pixelSize: 22
+                font.family: Look.boldFont
                 font.weight: Font.Bold
                 color: Colors.muted
             }
@@ -134,6 +135,7 @@ Item {
                 height: parent.height
                 verticalAlignment: TextInput.AlignVCenter
                 font.pixelSize: 22
+                font.family: Look.boldFont
                 font.weight: Font.Bold
                 color: Colors.fg
                 selectionColor: Colors.accent
@@ -198,6 +200,7 @@ Item {
                         anchors.centerIn: parent
                         text: modelData.icon + "  " + modelData.label
                         font.pixelSize: 12
+                        font.family: Look.boldFont
                         font.weight: Font.Bold
                         color: root.host.launcherMode === modelData.id ? Colors.accentText : (tabHover.containsMouse ? Colors.fg : Colors.muted)
                     }
@@ -346,6 +349,7 @@ Item {
                                 width: parent.width
                                 text: modelData.title
                                 font.pixelSize: 15
+                                font.family: Look.boldFont
                                 font.weight: Font.ExtraBold
                                 color: row.current ? Colors.accentText : Colors.fg
                                 Behavior on color { ColorAnimation { duration: Motion.quick } }
@@ -375,6 +379,20 @@ Item {
                             root.host.launcherActivate(index)
                         }
                     }
+                }
+            }
+
+            Rectangle {
+                id: bottomFade
+                visible: results.scrollable && resultList.contentY < results.maxScrollY - 2
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 28
+                z: 2
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: Colors.bg }
                 }
             }
 

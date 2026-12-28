@@ -19,9 +19,11 @@
     ./home.nix
     # ./hyprland.nix
     ./iamb.nix
+    ./input.nix
     ./kitty.nix
     ./look.nix
     ./niri.nix
+    ./settings.nix
     ./shell.nix
     ./pywal.nix
     ./sunshine.nix

@@ -27,7 +27,7 @@ in
 
     terminal = pack "core CLI tools (fetch, browse, clipboard, av wrangling, compression)";
     rice = pack "ricing CLI (pywal)";
-    coding = pack "dev tooling (nix-alien, devenv, claude code, secret/keyring CLIs)";
+    coding = pack "dev tooling (nix-alien, devenv, claude code, codex, secret/keyring CLIs)";
     keyboard = pack "QMK firmware tooling (the Vial GUI lives in frogix.vial)";
     gui = pack "personal GUI apps (obsidian, calibre, warpinator, obs, pandoc)";
     music = pack "music listening/library tools (production plugins live in frogix.musicMaking)";
@@ -118,6 +118,8 @@ in
         # from llm-agents.nix: nixpkgs lags new Claude Code releases (and the
         # models they unlock) by days to weeks
         inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code
+        # same reason: llm-agents.nix tracks codex releases daily
+        inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.codex
         gnome-keyring
         sops
       ];

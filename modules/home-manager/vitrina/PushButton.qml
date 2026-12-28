@@ -23,6 +23,7 @@ Rectangle {
         anchors.centerIn: parent
         text: root.text
         font.pixelSize: 13
+        font.family: Look.boldFont
         font.weight: Font.Bold
         color: root.primary ? Colors.accentText : Colors.fg
     }

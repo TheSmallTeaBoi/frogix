@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=frogix
+Description=One soft shape in the colours of the last theme
+ModuleName=script
+
+[script]
+ImageDir=@out@/share/plymouth/themes/frogix
+ScriptFile=@out@/share/plymouth/themes/frogix/frogix.script

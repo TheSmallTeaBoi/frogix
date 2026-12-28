@@ -601,15 +601,17 @@ class UBlockCoordinator(QObject):
 
         self._hooked_tabs.add(tid)
         self._tab_window[tid] = win_id
-        # Attach a dedicated per-page QWebChannel (parented to page so it is
-        # destroyed cleanly with the tab; sharing one QWebChannel across all
-        # QWebEnginePages causes cross-tab transport contention & freezes).
+        # Share a single per-page QWebChannel in ApplicationWorld (reusing one
+        # if another plugin like qute-darkreader already attached it; sharing
+        # one channel across *different* pages causes transport contention).
         try:
-            channel = QWebChannel(page)
+            channel = page.webChannel()
+            if channel is None:
+                channel = QWebChannel(page)
+                page.setWebChannel(
+                    channel, QWebEngineScript.ScriptWorldId.ApplicationWorld
+                )
             channel.registerObject("ubo", self._bridge)
-            page.setWebChannel(
-                channel, QWebEngineScript.ScriptWorldId.ApplicationWorld
-            )
             page._qute_ubo_channel = channel
         except Exception:
             pass

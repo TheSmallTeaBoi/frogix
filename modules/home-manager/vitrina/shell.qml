@@ -59,44 +59,10 @@ ShellRoot {
                     activateWs(evt.WorkspaceActivated.id, evt.WorkspaceActivated.focused)
                 } else if (evt.WorkspaceUrgencyChanged) {
                     urgentWs(evt.WorkspaceUrgencyChanged.id, evt.WorkspaceUrgencyChanged.urgent)
-                } else if (evt.WindowFocusChanged || evt.WindowsChanged || evt.WindowOpenedOrChanged || evt.WindowClosed) {
-                    focusedWinProc.running = false
-                    focusedWinProc.running = true
                 }
             }
         }
         onExited: (code) => wsRestart.restart()
-    }
-
-    /* ---------------------------------------------------------------- active window pill */
-    property string activeAppName: ""
-    property string activeAppIcon: ""
-
-    Process {
-        id: focusedWinProc
-        command: ["sh", "-c", `${shell.niriSockInit} exec niri msg --json focused-window`]
-        running: true
-        stdout: StdioCollector {
-            onStreamFinished: {
-                let win = null
-                try {
-                    win = JSON.parse(this.text)
-                } catch (e) {
-                    return
-                }
-                if (!win || !win.id) {
-                    shell.activeAppName = ""
-                    shell.activeAppIcon = ""
-                    return
-                }
-                const appId = String(win.app_id || "").trim()
-                const title = String(win.title || "").trim()
-                const entry = appId.length > 0 ? (DesktopEntries.heuristicLookup(appId) ?? DesktopEntries.byId(appId)) : null
-                const pretty = entry && entry.name ? entry.name : (appId.length > 0 ? appId.split(".").pop() : title)
-                shell.activeAppName = pretty.length > 0 ? (pretty.charAt(0).toUpperCase() + pretty.slice(1)) : ""
-                shell.activeAppIcon = entry && entry.icon ? shell.resolveAppIcon(entry.icon) : (appId.length > 0 ? shell.resolveAppIcon(appId) : "")
-            }
-        }
     }
 
     function applyWs(list) {
@@ -402,6 +368,8 @@ ShellRoot {
     }
 
     function setNightMode(mode) {
+        if (isLocked("daylight.nightLight"))
+            return tellLocked("frogix.daylight.nightLight")
         Quickshell.execDetached(["vitrina-nightlight", mode])
     }
 
@@ -423,18 +391,17 @@ ShellRoot {
     }
 
     /* ---------------------------------------------------------------- calendar */
-    property bool calendarOpen: false
-
     function toggleCalendar() {
-        calendarOpen = !calendarOpen
-        if (calendarOpen) {
-            if (islandWindow) {
-                islandWindow.powerOpen = false
-                islandWindow.trayOpen = false
-                islandWindow.expanded = false
-            }
-            closeLauncher()
+        if (!islandWindow)
+            return
+        if (islandWindow.expanded && islandWindow.tab === "calendar") {
+            islandWindow.toggleExpand()
+            return
         }
+        closeLauncher()
+        islandWindow.tab = "calendar"
+        if (!islandWindow.expanded)
+            islandWindow.toggleExpand()
     }
 
     /* ---------------------------------------------------------------- timer / pomodoro */
@@ -608,6 +575,8 @@ ShellRoot {
     }
 
     function setWalCycle(mins) {
+        if (isLocked("pywal.cycleInterval"))
+            return tellLocked("frogix.pywal.cycleInterval")
         shell.walCycleEnabled = mins > 0
         shell.walCycleMins = mins
         Quickshell.execDetached(["vitrina-walcycle", "set", String(mins)])
@@ -616,6 +585,8 @@ ShellRoot {
     function setRiceMode(mode) {
         if (shell.riceChoice === mode)
             return
+        if (isLocked("pywal.mode"))
+            return tellLocked("frogix.pywal.mode")
         shell.ricePreference = mode
         if (mode !== "auto")
             shell.riceMode = mode
@@ -638,7 +609,7 @@ ShellRoot {
     readonly property var notifApps: ns.trackedNotifications.values.map(n => n.appName)
 
     Loader {
-        active: shell.settingsOpen
+        active: shell.settingsOpen && shell.prefs.values !== undefined
         sourceComponent: SettingsWindow { host: shell }
     }
 
@@ -678,8 +649,402 @@ ShellRoot {
         displaysProc.running = true
     }
 
+    /* ---------------------------------------------------------------- choices
+       kept by the frogix-settings program, which also knows what the
+       configuration has decided */
+    property var prefs: ({})
+    property var pendingPrefs: ({})
+    readonly property bool floatingBar: pref("look.floatingBar") === true
+    readonly property int barInset: floatingBar ? Look.gap : 0
+    readonly property int barExtent: Colors.barHeight + barInset
+    // Niri adds the window gap after the exclusive zone. Its focus ring
+    // extends into that gap, so reserve its width below the floating pills.
+    readonly property int barReservation: barExtent + (floatingBar ? Look.focusRingWidth : 0)
+    readonly property bool hasTouchpad: prefs.touchpad === true
+    readonly property bool hasUpdates: prefs.updates === true
+    readonly property bool hasRemapper: prefs.remapper === true
+    property var settingsWindow: null
+
+    function pref(key) {
+        return shell.prefs.values?.[key]?.value
+    }
+
+    function isLocked(key) {
+        return shell.prefs.values?.[key]?.locked === true
+    }
+
+    function tellLocked(option) {
+        Quickshell.execDetached(["notify-send", "-a", "Settings", "Set in your configuration", option])
+    }
+
+    function setPref(key, value) {
+        if (isLocked(key) || pref(key) === value)
+            return
+        const values = Object.assign({}, shell.prefs.values)
+        values[key] = { value: value, locked: false }
+        shell.prefs = Object.assign({}, shell.prefs, { values: values })
+        shell.pendingPrefs[key] = JSON.stringify(value)
+        prefTimer.restart()
+    }
+
+    // sliders send a lot of these
+    Timer {
+        id: prefTimer
+        interval: 250
+        onTriggered: {
+            const command = ["frogix-settings", "set"]
+            for (const key in shell.pendingPrefs)
+                command.push(key, shell.pendingPrefs[key])
+            shell.pendingPrefs = {}
+            Quickshell.execDetached(command)
+        }
+    }
+
+    Process {
+        id: prefsProc
+        command: ["frogix-settings", "dump"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    shell.prefs = JSON.parse(this.text)
+                } catch (e) {
+                    console.warn("frogix-settings dump failed")
+                }
+            }
+        }
+    }
+
+    Binding {
+        target: Motion
+        property: "calm"
+        value: shell.pref("look.reduceMotion") === true
+    }
+
+    property var lists: ({ opens: {}, startup: [], apps: [], layouts: [] })
+
+    function refreshLists() {
+        listsProc.running = true
+    }
+
+    Process {
+        id: listsProc
+        command: ["frogix-settings", "lists"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    shell.lists = JSON.parse(this.text)
+                } catch (e) {
+                    // keep what was there
+                }
+            }
+        }
+    }
+
+    function setStartup(action, id) {
+        startupProc.command = ["frogix-settings", "startup", action, id]
+        startupProc.running = true
+    }
+
+    Process {
+        id: startupProc
+        onExited: shell.refreshLists()
+    }
+
+    /* remapped keys, see Remap.qml. One command at a time and in order: the
+       remaps of a device are paused while a key is recorded */
+    property var remaps: []
+    property string remapError: ""
+    property var remapQueue: []
+
+    function remap(args) {
+        if (!shell.hasRemapper)
+            return
+        shell.remapQueue = shell.remapQueue.concat([args])
+        nextRemap()
+    }
+
+    function nextRemap() {
+        if (remapProc.running || shell.remapQueue.length === 0)
+            return
+        const args = shell.remapQueue[0]
+        shell.remapQueue = shell.remapQueue.slice(1)
+        remapProc.command = ["frogix-settings", "remap"].concat(args.length > 0 ? args : ["list"])
+        remapProc.running = true
+    }
+
+    Process {
+        id: remapProc
+        stdout: StdioCollector { id: remapOut }
+        stderr: StdioCollector { id: remapErr }
+        onExited: (code) => {
+            const what = remapProc.command[2]
+            if (what === "list") {
+                try {
+                    const now = JSON.parse(remapOut.text)
+                    // the order stays while the page is open
+                    const place = d => { const at = shell.remaps.findIndex(o => o.device === d.device); return at < 0 ? 99 : at }
+                    shell.remaps = now.sort((a, b) => place(a) - place(b))
+                } catch (e) {
+                    // keep what was there
+                }
+            } else {
+                shell.remapError = code === 0 ? "" : remapErr.text.trim()
+                if (what !== "pause" && shell.remapQueue.length === 0)
+                    shell.remapQueue = [[]]
+                // a key that was refused leaves the device paused
+                if (what === "add" && code !== 0)
+                    shell.remapQueue = [["resume", remapProc.command[3]]].concat(shell.remapQueue)
+            }
+            Qt.callLater(shell.nextRemap)
+        }
+    }
+
+    function toggleCaffeine() {
+        caffeineToggle.running = true
+    }
+
+    /* screens: a change is tried first, and only written down after a yes */
+    property var screenTrial: null
+
+    function screenKey(d) {
+        return d.name + "|" + d.description
+    }
+
+    function screenLocked(d, what) {
+        const all = shell.prefs.screens?.declared ?? {}
+        const mine = all[d.name.toLowerCase()] ?? all[d.description.toLowerCase()] ?? []
+        return mine.includes(what)
+    }
+
+    function tryScreen(d, change) {
+        const key = screenKey(d)
+        const back = shell.screenTrial && shell.screenTrial.key === key ? shell.screenTrial.back : ({ mode: d.mode, scale: d.scaleNumber, transform: d.turned, x: d.at.x, y: d.at.y })
+        if (shell.screenTrial && shell.screenTrial.key !== key)
+            revertScreen()
+        const so_far = shell.screenTrial?.key === key ? shell.screenTrial.change : {}
+        shell.screenTrial = { key: key, name: d.name, change: Object.assign({}, so_far, change), back: back, left: 15 }
+        showScreen(d.name, change)
+    }
+
+    function showScreen(name, change) {
+        const steps = []
+        const to = `niri msg output "$1" `
+        if (change.mode !== undefined)
+            steps.push(to + `mode ${change.mode}`)
+        if (change.scale !== undefined)
+            steps.push(to + `scale ${change.scale}`)
+        if (change.transform !== undefined)
+            steps.push(to + `transform ${change.transform}`)
+        if (change.x !== undefined)
+            steps.push(to + `position set -- ${Math.round(change.x)} ${Math.round(change.y)}`)
+        screenProc.command = ["sh", "-c", `${shell.niriSockInit} ${steps.join("; ")}`, "sh", name]
+        screenProc.running = true
+    }
+
+    function keepScreen() {
+        const t = shell.screenTrial
+        if (!t)
+            return
+        shell.screenTrial = null
+        const screens = Object.assign({}, shell.prefs.screens)
+        const saved = Object.assign({}, screens.saved)
+        saved[t.key] = Object.assign({}, saved[t.key], t.change)
+        screens.saved = saved
+        shell.prefs = Object.assign({}, shell.prefs, { screens: screens })
+        Quickshell.execDetached(["frogix-settings", "screen", t.key, JSON.stringify(saved[t.key])])
+    }
+
+    function revertScreen() {
+        const t = shell.screenTrial
+        if (!t)
+            return
+        shell.screenTrial = null
+        const back = {}
+        for (const what in t.change)
+            back[what] = t.back[what]
+        showScreen(t.name, back)
+    }
+
+    Process {
+        id: screenProc
+        onExited: screenSettled.restart()
+    }
+
+    Timer {
+        id: screenSettled
+        interval: 400
+        onTriggered: shell.refreshDisplays()
+    }
+
+    Timer {
+        interval: 1000
+        repeat: true
+        running: shell.screenTrial !== null
+        onTriggered: {
+            if (shell.screenTrial.left <= 1)
+                shell.revertScreen()
+            else
+                shell.screenTrial = Object.assign({}, shell.screenTrial, { left: shell.screenTrial.left - 1 })
+        }
+    }
+
+    /* updates, done by the frogix-upgrade program */
+    property var updates: ({})
+    property var updateJob: ({})
+    property bool updateAsked: false      // started from here, so show how it went
+    readonly property bool checkingUpdates: updateCheckProc.running
+    readonly property string stateDir: Quickshell.env("XDG_STATE_HOME") || `${Quickshell.env("HOME")}/.local/state`
+
+    function takeUpdates(text) {
+        try {
+            shell.updates = JSON.parse(text)
+        } catch (e) {
+            // keep what was there
+        }
+    }
+
+    function refreshUpdates(look) {
+        if (!shell.hasUpdates)
+            return
+        updateStatusProc.running = true
+        updateFile.reload()
+        if (look) {
+            shell.updateAsked = false
+            updateCheckProc.running = true
+        }
+    }
+
+    function startUpdate(what) {
+        shell.updateAsked = true
+        shell.updateJob = { running: true, step: "Starting", part: -1 }
+        updateStartProc.command = ["frogix-upgrade", "start"].concat(what)
+        updateStartProc.running = true
+    }
+
+    function restartComputer() {
+        shell.launchDetached(["systemctl", "reboot"])
+    }
+
+    Process {
+        id: updateStartProc
+    }
+
+    Process {
+        id: updateStatusProc
+        command: ["frogix-upgrade", "status"]
+        stdout: StdioCollector { onStreamFinished: shell.takeUpdates(this.text) }
+    }
+
+    Process {
+        id: updateCheckProc
+        command: ["frogix-upgrade", "check"]
+        stdout: StdioCollector { onStreamFinished: shell.takeUpdates(this.text) }
+    }
+
+    FileView {
+        id: updateFile
+        path: `${shell.stateDir}/frogix/upgrade.json`
+        printErrors: false
+        onLoaded: {
+            let job = null
+            try {
+                job = JSON.parse(text())
+            } catch (e) {
+                return
+            }
+            // what the file says about the time before this start
+            if (updateStartProc.running)
+                return
+            const ended = shell.updateJob.running && !job.running
+            shell.updateJob = job
+            if (ended)
+                shell.refreshUpdates(false)
+        }
+    }
+
+    Timer {
+        interval: 400
+        repeat: true
+        running: shell.updateJob.running === true
+        onTriggered: updateFile.reload()
+    }
+
+    /* wallpaper colour cache, done by wal-precache */
+    property var precacheStatus: ({})
+    property var precacheJob: ({})
+    property bool precacheAsked: false
+
+    function takePrecacheStatus(text) {
+        try {
+            shell.precacheStatus = JSON.parse(text)
+        } catch (e) {
+            // keep what was there
+        }
+    }
+
+    function refreshPrecache() {
+        precacheStatusProc.running = true
+        precacheFile.reload()
+    }
+
+    function startPrecache() {
+        shell.precacheAsked = true
+        shell.precacheJob = { running: true, step: "Starting", part: -1 }
+        precacheStartProc.command = ["wal-precache", "start"]
+        precacheStartProc.running = true
+    }
+
+    function stopPrecache() {
+        precacheStopProc.running = true
+    }
+
+    Process {
+        id: precacheStartProc
+    }
+
+    Process {
+        id: precacheStopProc
+        command: ["wal-precache", "stop"]
+        onExited: shell.refreshPrecache()
+    }
+
+    Process {
+        id: precacheStatusProc
+        command: ["wal-precache", "status"]
+        stdout: StdioCollector { onStreamFinished: shell.takePrecacheStatus(this.text) }
+    }
+
+    FileView {
+        id: precacheFile
+        path: `${shell.stateDir}/frogix/wal-precache.json`
+        printErrors: false
+        onLoaded: {
+            let job = null
+            try {
+                job = JSON.parse(text())
+            } catch (e) {
+                return
+            }
+            if (precacheStartProc.running)
+                return
+            const ended = shell.precacheJob.running && !job.running
+            shell.precacheJob = job
+            if (ended)
+                shell.refreshPrecache()
+        }
+    }
+
+    Timer {
+        interval: 400
+        repeat: true
+        running: shell.precacheJob.running === true
+        onTriggered: precacheFile.reload()
+    }
+
     function refreshWallpapers() {
         wallpapersProc.running = true
+        shell.refreshPrecache()
     }
 
     function openTaskManager() {
@@ -716,7 +1081,11 @@ ShellRoot {
         repeat: true
         running: shell.islandExpanded || shell.settingsOpen
         triggeredOnStart: true
-        onTriggered: aboutProc.running = true
+        onTriggered: {
+            aboutProc.running = true
+            if (!shell.checkingUpdates)
+                shell.refreshUpdates(false)
+        }
     }
 
     /* like waveFrom, for the settings window; ThemeWave asks niri where it is */
@@ -854,7 +1223,18 @@ ShellRoot {
                     const res = mode ? (mode.width + "\u00d7" + mode.height + (hz > 0 ? " @ " + hz + "Hz" : "")) : ""
                     const scale = o.logical ? Number(o.logical.scale).toFixed(1) + "\u00d7" : ""
                     const transform = o.logical && o.logical.transform && o.logical.transform !== "Normal" ? o.logical.transform : ""
+                    const turns = { Normal: "normal", "90": "90", "180": "180", "270": "270" }
+                    const id = (m) => `${m.width}x${m.height}@${(m.refresh_rate / 1000).toFixed(3)}`
+                    const seen = {}
                     out.push({
+                        description: [o.make, o.model, o.serial || "Unknown"].join(" "),
+                        mode: mode ? id(mode) : "",
+                        modes: (o.modes || []).filter(m => m.refresh_rate > 23000 && !seen[id(m)] && (seen[id(m)] = true)).sort((a, b) => b.width * b.height - a.width * a.height || b.refresh_rate - a.refresh_rate).map(m => ({
+                                key: id(m), label: `${m.width} \u00d7 ${m.height}, ${(m.refresh_rate / 1000).toFixed(m.refresh_rate % 1000 === 0 ? 0 : 2)} Hz`
+                            })),
+                        scaleNumber: o.logical ? o.logical.scale : 0,
+                        turned: o.logical ? (turns[o.logical.transform] ?? "") : "",
+                        at: o.logical ? { x: o.logical.x, y: o.logical.y, width: o.logical.width, height: o.logical.height } : null,
                         name: o.name || key,
                         model: [o.make || "", o.model || ""].join(" ").trim(),
                         res: res,
@@ -1079,7 +1459,8 @@ ShellRoot {
         }
 
         /* page: network, bluetooth, appearance, displays, sound,
-           notifications, shortcuts, computer, or empty for the last one */
+           input, notifications, apps, power, shortcuts, computer, updates, or
+           empty for the last one */
         function settings(page: string): void {
             shell.openSettings(page)
         }
@@ -1248,7 +1629,6 @@ ShellRoot {
             islandWindow.powerOpen = false
             islandWindow.trayOpen = false
         }
-        calendarOpen = false
         if (target === "windows")
             windowProc.running = true
         else if (target === "emoji")
@@ -1497,6 +1877,10 @@ ShellRoot {
             { title: "Displays", subtitle: "Settings  ·  Brightness and night light", keys: "displays monitor screen brightness settings", action: "settings", actionArg: "displays" },
             { title: "Sound", subtitle: "Settings  ·  Speakers, microphone and apps", keys: "sound audio volume speaker microphone settings", action: "settings", actionArg: "sound" },
             { title: "Notifications", subtitle: "Settings  ·  Choose which apps may pop up", keys: "notifications quiet settings", action: "settings", actionArg: "notifications" },
+            { title: "Mouse and Keyboard", subtitle: "Settings  ·  Speed, scrolling, layout", keys: "mouse keyboard touchpad pointer layout language input settings", action: "settings", actionArg: "input" },
+            { title: "Default Apps", subtitle: "Settings  ·  What opens what, and what starts by itself", keys: "apps default startup autostart open with browser settings", action: "settings", actionArg: "apps" },
+            { title: "Power", subtitle: "Settings  ·  When to lock, turn off the screen and sleep", keys: "power lock sleep screen idle timeout settings", action: "settings", actionArg: "power" },
+            { title: "Updates", subtitle: "Settings  ·  Install updates or go back", keys: "update upgrade version rollback changelog settings", action: "settings", actionArg: "updates" },
             { title: "Shortcuts", subtitle: "Settings  ·  Every keyboard shortcut", keys: "shortcuts keyboard hotkeys keys help settings", action: "settings", actionArg: "shortcuts" },
             { title: "This Computer", subtitle: "Settings  ·  Storage, memory and what is inside", keys: "about this computer storage memory disk specs system info settings", action: "settings", actionArg: "computer" },
             { title: "Lock Screen", subtitle: "System  ·  Lock session", keys: "lock screen hyprlock", action: "lock" },
@@ -2134,7 +2518,6 @@ ShellRoot {
     property var players: []
     property bool hasUnread: false
     property real lastMpris: 0
-    property var visHeights: [0.7, 0.3, 0.9, 0.45, 0.8, 0.35]
 
     /* lyrics for the header and the Media tab, fetched from lrclib.net and
        matched by Lyrics.js. lyricsTrack is the track they belong to, so
@@ -2245,27 +2628,6 @@ ShellRoot {
         onTriggered: mprisPoll.running = true
     }
 
-    Timer {
-        id: visTimer
-        interval: 130
-        running: shell.isPlaying
-        repeat: true
-        onRunningChanged: {
-            if (!running)
-                shell.visHeights = [0, 0, 0, 0, 0, 0]
-        }
-        onTriggered: {
-            shell.visHeights = [
-                0.15 + Math.random() * 0.85,
-                0.15 + Math.random() * 0.85,
-                0.15 + Math.random() * 0.85,
-                0.15 + Math.random() * 0.85,
-                0.15 + Math.random() * 0.85,
-                0.15 + Math.random() * 0.85
-            ]
-        }
-    }
-
     /* the player position now: the last polled one, drifted forward while
        playing so a line flips at its timestamp and not at the next poll */
     function playerPos() {
@@ -2282,6 +2644,25 @@ ShellRoot {
         triggeredOnStart: true
         /* switch half a second early so the next line can be anticipated */
         onTriggered: shell.lyricIndex = Lyrics.indexAt(shell.lyrics, shell.playerPos() + 0.5)
+    }
+
+    /* Browsers (qutebrowser publishes as chromium, plus firefox et al.)
+       expose MPRIS for every video tab. Music web apps (YouTube Music,
+       Spotify Web, Bandcamp, Navidrome, ...) set xesam:album while regular
+       videos leave it blank, so require an album (or a YouTube "- Topic"
+       art-track artist) before treating a browser tab as music. */
+    function isBrowserPlayer(name) {
+        const base = String(name || "").split(".")[0].toLowerCase()
+        return base === "chromium" || base === "chrome" || base === "firefox"
+            || base === "qutebrowser" || base === "librewolf" || base === "zen"
+            || base === "floorp" || base === "brave" || base === "vivaldi"
+            || base === "opera" || base === "plasma-browser-integration"
+    }
+
+    function isMusicEntry(entry) {
+        if (!isBrowserPlayer(entry.name))
+            return true
+        return entry.album.trim().length > 0 || /\s-\s*topic$/i.test(entry.artist.trim())
     }
 
     Process {
@@ -2308,6 +2689,8 @@ ShellRoot {
                         position: (parseFloat(parts[2]) || 0) / 1e6,
                         length: (parseFloat(parts[3]) || 0) / 1e6
                     }
+                    if (!shell.isMusicEntry(entry))
+                        continue
                     rawPlayers.push(entry)
                     if (entry.playing) {
                         if (playing === null)
@@ -2857,10 +3240,12 @@ ShellRoot {
                sizes: tall enough for a toast, or the whole screen until a
                panel has finished closing. the mask keeps the rest click-through */
             implicitHeight: (island.menuOpen || closeSettle.running) ? modelData.height : 300
-            exclusiveZone: Colors.barHeight
-            exclusionMode: ExclusionMode.Normal
+            /* ignore other layers' exclusive zones so the bar spans the full
+               monitor width instead of being inset by the side frame edges;
+               frameEdge ("top") reserves the bar and its inset for tiled windows */
+            exclusiveZone: -1
             color: "transparent"
-            readonly property bool menuOpen: island.expanded || island.powerOpen || island.trayOpen || shell.calendarOpen
+            readonly property bool menuOpen: island.expanded || island.powerOpen || island.trayOpen
             onMenuOpenChanged: if (!menuOpen) closeSettle.restart()
 
             Timer {
@@ -2870,15 +3255,11 @@ ShellRoot {
 
             WlrLayershell.keyboardFocus: island.menuOpen ? WlrKeyboardFocus.Exclusive : ((island.connView === "wifi" && island.pendingSsid.length > 0) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
             mask: Region {
-                /* the whole strip, so clicks on the bar never land behind it */
+                /* Leave the gaps between floating pills click-through. */
                 Region { item: strip }
-                item: (island.powerOpen || island.trayOpen || island.expanded || shell.calendarOpen) ? outsideCatcher : morph
-                Region {
-                    item: wsPill
-                }
-                Region {
-                    item: appPill
-                }
+                item: (island.powerOpen || island.trayOpen || island.expanded) ? outsideCatcher : morph
+                Region { item: workspaceBg }
+                Region { item: battery }
                 Region {
                     item: powerPill
                 }
@@ -2909,7 +3290,6 @@ ShellRoot {
                 island.trayMenuStack = []
                 island.trayOpen = false
                 island.expanded = false
-                shell.calendarOpen = false
             }
 
             SystemClock {
@@ -2994,12 +3374,8 @@ ShellRoot {
             }
 
             property string tab: "music"
-            readonly property int tabIndex: tab === "settings" ? 1 : 0
+            readonly property int tabIndex: tab === "calendar" ? 2 : (tab === "settings" ? 1 : 0)
             readonly property int panelMaxH: Math.min(690, modelData.height - 80)
-            /* calendar morph target: a 280-wide calendar plus 12px side padding,
-               and header row + gap + calendar height + bottom padding */
-            readonly property int calW: 324
-            readonly property int calH: calCard.implicitHeight + Colors.barHeight + 16
             property var trayMenuHandle: null
             property string trayMenuTitle: ""
             property var trayMenuStack: []
@@ -3074,12 +3450,10 @@ ShellRoot {
             property bool hasPlayer: shell.hasPlayer
             property bool isPlaying: shell.isPlaying
             property bool hasUnread: shell.hasUnread
-            property var visHeights: shell.visHeights
 
             function toggleExpand() {
                 expanded = !expanded
                 powerOpen = false
-                shell.calendarOpen = false
                 if (expanded) {
                     playerIndex = 0
                     shell.hasUnread = false
@@ -3124,76 +3498,80 @@ ShellRoot {
             Rectangle {
                 id: strip
                 width: parent.width
-                height: Colors.barHeight
+                height: shell.floatingBar ? 0 : Colors.barHeight
                 color: Colors.bg
+            }
+
+            function panelJoin(panel) {
+                return shell.floatingBar ? 0 : Math.max(0, Math.min(Colors.panelRadius, panel.height - Colors.barHeight))
             }
 
             Fillet {
                 atLeft: true
                 x: Colors.frame
                 y: Colors.barHeight
-                size: Colors.frameRadius
+                size: shell.floatingBar ? 0 : Colors.frameRadius
             }
 
             Fillet {
                 x: parent.width - Colors.frame - size
                 y: Colors.barHeight
-                size: Colors.frameRadius
+                size: shell.floatingBar ? 0 : Colors.frameRadius
             }
 
             Fillet {
                 anchors.right: morph.left
                 y: Colors.barHeight
-                size: Math.max(0, Math.min(Colors.panelRadius, morph.height - Colors.barHeight))
+                size: island.panelJoin(morph)
             }
 
             Fillet {
                 atLeft: true
                 anchors.left: morph.right
                 y: Colors.barHeight
-                size: Math.max(0, Math.min(Colors.panelRadius, morph.height - Colors.barHeight))
+                size: island.panelJoin(morph)
             }
 
             Fillet {
                 anchors.right: trayPill.left
                 y: Colors.barHeight
-                size: Math.max(0, Math.min(Colors.panelRadius, trayPill.height - Colors.barHeight))
+                size: island.panelJoin(trayPill)
             }
 
             Fillet {
                 atLeft: true
                 anchors.left: trayPill.right
                 y: Colors.barHeight
-                size: Math.max(0, Math.min(Colors.panelRadius, trayPill.height - Colors.barHeight))
+                size: island.panelJoin(trayPill)
             }
 
             Fillet {
                 anchors.right: powerPill.left
                 y: Colors.barHeight
-                size: Math.max(0, Math.min(Colors.panelRadius, powerPill.height - Colors.barHeight))
+                size: island.panelJoin(powerPill)
             }
 
             /* the power menu also touches the right side of the frame */
             Fillet {
                 anchors.right: powerPill.right
                 anchors.top: powerPill.bottom
-                size: Math.max(0, Math.min(Colors.panelRadius, powerPill.height - Colors.barHeight))
+                size: island.panelJoin(powerPill)
             }
 
         Rectangle {
                         id: morph
                         anchors.top: parent.top
-                        anchors.topMargin: 0
+                        anchors.topMargin: shell.barInset
                         anchors.horizontalCenter: parent.horizontalCenter
                         property bool miniPlayerOpen: false
                         readonly property bool notifExpanded: notifRow.active && notifHoverHandler.hovered
-                        readonly property bool miniActive: miniPlayerOpen && !island.expanded && !shell.calendarOpen && !notifRow.active && island.hasPlayer
-                        readonly property bool open: island.expanded || shell.calendarOpen
-                        width: island.expanded ? 740 : (shell.calendarOpen ? island.calW : (morph.notifExpanded ? 380 : (morph.miniActive ? Math.max(344, headRow.width + 28) : (notifRow.active ? notifRow.width + 28 : headRow.width + 28))))
-                        height: island.expanded ? Math.min(cols.implicitHeight + cols.y + 20, island.panelMaxH) : (shell.calendarOpen ? island.calH : (morph.notifExpanded ? Math.min(notifExpandedCard.implicitHeight + 24, 240) : (morph.miniActive ? Colors.barHeight + 56 : Colors.barHeight)))
+                        readonly property bool miniActive: miniPlayerOpen && !island.expanded && !notifRow.active && island.hasPlayer
+                        readonly property bool open: island.expanded
+                        width: island.expanded ? 740 : (morph.notifExpanded ? 380 : (morph.miniActive ? Math.max(344, headRow.width + 28) : (notifRow.active ? notifRow.width + 28 : headRow.width + 28)))
+                        height: island.expanded ? Math.min(cols.implicitHeight + cols.y + 20, island.panelMaxH) : (morph.notifExpanded ? Math.min(notifExpandedCard.implicitHeight + 24, 240) : (morph.miniActive ? Colors.barHeight + 56 : Colors.barHeight))
                         radius: (morph.open || morph.notifExpanded || morph.miniActive) ? Colors.panelRadius : Colors.barHeight / 2
-                        topLeftRadius: 0
-                topRightRadius: 0
+                        topLeftRadius: shell.floatingBar ? radius : 0
+                        topRightRadius: shell.floatingBar ? radius : 0
                 color: Colors.bg
                         border.width: 1
                         border.color: Colors.hairline
@@ -3214,10 +3592,8 @@ ShellRoot {
                 id: morphLeaveTimer
                 interval: 350
                 onTriggered: {
-                    if (!morphMenuHover.hovered && morph.open && !pwInput.activeFocus && !scratchEdit.activeFocus) {
+                    if (!morphMenuHover.hovered && morph.open && !pwInput.activeFocus && !scratchEdit.activeFocus)
                         island.expanded = false
-                        shell.calendarOpen = false
-                    }
                 }
             }
 
@@ -3229,7 +3605,7 @@ ShellRoot {
 
             HoverHandler {
                 id: pillHoverHandler
-                enabled: !island.expanded && !shell.calendarOpen && !notifRow.active && island.hasPlayer
+                enabled: !island.expanded && !notifRow.active && island.hasPlayer
                 onHoveredChanged: {
                     if (hovered) {
                         miniHoverDelay.restart()
@@ -3244,7 +3620,7 @@ ShellRoot {
                 id: miniHoverDelay
                 interval: 220
                 onTriggered: {
-                    if (pillHoverHandler.hovered && !island.expanded && !shell.calendarOpen && !notifRow.active && island.hasPlayer)
+                    if (pillHoverHandler.hovered && !island.expanded && !notifRow.active && island.hasPlayer)
                         morph.miniPlayerOpen = true
                 }
             }
@@ -3310,28 +3686,22 @@ ShellRoot {
                 }
 
 
-                Row {
+                Text {
+                    id: trackTitleText
+                    visible: island.hasPlayer && !lyricArea.visible && text.length > 0
+                    width: Math.min(implicitWidth, 220)
                     height: parent.height
-                    spacing: 2
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                    text: shell.trackName
+                    textFormat: Text.PlainText
+                    color: island.isPlaying ? Colors.fg : Colors.muted
+                    font.pixelSize: 13
+                    font.family: Look.boldFont
+                    font.weight: Font.Bold
 
-                    Repeater {
-                        model: 6
-
-                        delegate: Rectangle {
-                            required property int index
-                            width: 3
-                            radius: 1.5
-                            anchors.verticalCenter: parent.verticalCenter
-                            height: 3 + (island.hasPlayer ? island.visHeights[index] * 14 : 0)
-                            color: island.isPlaying ? Colors.accent : Colors.muted
-                            opacity: island.hasPlayer ? 1 : 0.35
-
-                            Behavior on height {
-                                NumberAnimation {
-                                    duration: 90
-                                }
-                            }
-                        }
+                    Behavior on color {
+                        ColorAnimation { duration: Motion.quick }
                     }
                 }
 
@@ -3381,6 +3751,7 @@ ShellRoot {
                         textFormat: Text.PlainText
                         color: Colors.alpha(Colors.accent, "d9")
                         font.pixelSize: 14
+                        font.family: Look.boldFont
                         font.weight: Font.Bold
                     }
 
@@ -3435,6 +3806,7 @@ ShellRoot {
                 }
 
                 Rectangle {
+                    visible: (island.activePlayer !== null && island.activePlayer.art.length > 0 && !island.expanded) || trackTitleText.visible || lyricArea.visible
                     width: 1
                     height: 11
                     radius: 0.5
@@ -3447,6 +3819,7 @@ ShellRoot {
                     text: Qt.formatDateTime(clk.date, "HH:mm")
                     color: Colors.fg
                     font.pixelSize: 15
+                    font.family: Look.boldFont
                     font.weight: Font.Black
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
@@ -3457,6 +3830,7 @@ ShellRoot {
                     text: Qt.formatDateTime(clk.date, "ddd d")
                     color: Colors.muted
                     font.pixelSize: 13
+                    font.family: Look.boldFont
                     font.weight: Font.Bold
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
@@ -3578,7 +3952,7 @@ ShellRoot {
 
                 Row {
                     id: notifRow
-                    readonly property bool active: shell.flashNotif !== null && !island.expanded && !shell.calendarOpen
+                    readonly property bool active: shell.flashNotif !== null && !island.expanded
                     onActiveChanged: {
                         if (!active)
                             shell.notifHovering = false
@@ -3605,6 +3979,7 @@ ShellRoot {
                         elide: Text.ElideRight
                         text: shell.flashNotif ? shell.flashNotif.summary : ""
                         font.pixelSize: 14
+                        font.family: Look.boldFont
                         font.weight: Font.Bold
                         color: Colors.fg
                     }
@@ -3670,6 +4045,7 @@ ShellRoot {
                                 elide: Text.ElideRight
                                 text: shell.flashNotif && shell.flashNotif.appName ? shell.flashNotif.appName : "Notification"
                                 font.pixelSize: 12
+                                font.family: Look.boldFont
                                 font.weight: Font.Bold
                                 color: shell.flashNotif && shell.flashNotif.urgency === 2 ? Colors.danger : Colors.accent
                             }
@@ -3707,6 +4083,7 @@ ShellRoot {
                         width: parent.width
                         text: shell.flashNotif ? shell.flashNotif.summary : ""
                         font.pixelSize: 14
+                        font.family: Look.boldFont
                         font.weight: Font.Bold
                         color: Colors.fg
                         wrapMode: Text.Wrap
@@ -3890,6 +4267,7 @@ ShellRoot {
                             text: island.activePlayer ? island.activePlayer.title : ""
                             color: Colors.fg
                             font.pixelSize: 14
+                            font.family: Look.boldFont
                             font.weight: Font.Bold
                             elide: Text.ElideRight
                         }
@@ -3976,9 +4354,9 @@ ShellRoot {
 
             MouseArea {
                 id: headHit
-                x: island.expanded ? hero.x : (morph.width - headRow.width) / 2
+                x: island.expanded ? hero.x : (morph.width - (headRow.width + 28)) / 2
                 y: island.expanded ? hero.y : 0
-                width: island.expanded ? hero.width : headRow.width
+                width: island.expanded ? hero.width : headRow.width + 28
                 height: island.expanded ? hero.height : Colors.barHeight
                 enabled: !notifRow.active
                 hoverEnabled: true
@@ -4021,18 +4399,11 @@ ShellRoot {
                     }
                     if (mouse.button === Qt.RightButton)
                         return
-                    /* the clock morphs the pill into the calendar, but only from
-                       the collapsed bar; when expanded the header just collapses */
-                    const p = clockText.mapFromItem(headHit, mouse.x, mouse.y)
-                    const onClock = p.x >= 0 && p.x <= clockText.width + 8 + dateText.width && p.y >= 0 && p.y <= clockText.height
-                    if (onClock && !island.expanded)
-                        shell.toggleCalendar()
-                    else
-                        island.toggleExpand()
+                    island.toggleExpand()
                 }
 
                 WheelHandler {
-                    enabled: !island.expanded && !shell.calendarOpen && !notifRow.active
+                    enabled: !island.expanded && !notifRow.active
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     onWheel: (event) => {
                         if (event.angleDelta.y === 0)
@@ -4041,23 +4412,6 @@ ShellRoot {
                         Wp.setSinkVolume(Wp.sinkVol + step)
                         event.accepted = true
                     }
-                }
-            }
-
-            Calendar {
-                id: calCard
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: Colors.barHeight + 4
-                opacity: shell.calendarOpen ? 1 : 0
-                visible: opacity > 0.01
-                scale: shell.calendarOpen ? 1 : 0.96
-
-                Behavior on opacity {
-                    NumberAnimation { duration: Motion.fade }
-                }
-
-                Behavior on scale {
-                    NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.swell }
                 }
             }
 
@@ -4080,6 +4434,7 @@ ShellRoot {
                     text: Qt.formatDateTime(clk.date, "HH:mm")
                     color: Colors.accent
                     font.pixelSize: 46
+                    font.family: Look.boldFont
                     font.weight: Font.Black
                     font.letterSpacing: -1
                 }
@@ -4091,6 +4446,7 @@ ShellRoot {
                         text: Qt.formatDateTime(clk.date, "dddd")
                         color: Colors.fg
                         font.pixelSize: 18
+                        font.family: Look.boldFont
                         font.weight: Font.ExtraBold
                     }
 
@@ -4098,6 +4454,7 @@ ShellRoot {
                         text: Qt.formatDateTime(clk.date, "d MMMM") + (calCard.weatherLoaded ? "  \u00b7  " + calCard.weatherTemp + " " + calCard.weatherDesc.toLowerCase() : "")
                         color: Colors.muted
                         font.pixelSize: 14
+                        font.family: Look.boldFont
                         font.weight: Font.Bold
                     }
                 }
@@ -4157,13 +4514,17 @@ ShellRoot {
                             "id": "settings",
                             "label": "Controls",
                             "icon": ""
+                        }, {
+                            "id": "calendar",
+                            "label": "Calendar",
+                            "icon": "\uf073"
                         }]
 
                         delegate: Item {
                             required property var modelData
                             required property int index
                             height: tabRow.height
-                            width: tabContent.implicitWidth + 28
+                            width: tabContent.implicitWidth + 22
 
                             Row {
                                 id: tabContent
@@ -4186,6 +4547,7 @@ ShellRoot {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.label
                                     font.pixelSize: 14
+                                    font.family: island.tab === modelData.id ? Look.boldFont : Qt.application.font.family
                                     font.weight: island.tab === modelData.id ? Font.Bold : Font.DemiBold
                                     color: island.tab === modelData.id ? Colors.accentText : (tabHover.containsMouse ? Colors.fg : Colors.muted)
 
@@ -4243,9 +4605,15 @@ ShellRoot {
                             NumberAnimation { target: leftCol; property: "opacity"; to: 1; duration: Motion.fade }
                         }
 
+                        property int lastTabIndex: 0
+
                         Connections {
                             target: island
-                            function onTabChanged() { leftCol.slide(island.tab === "settings" ? 1 : -1) }
+                            function onTabChanged() {
+                                const next = island.tabIndex
+                                leftCol.slide(next >= leftCol.lastTabIndex ? 1 : -1)
+                                leftCol.lastTabIndex = next
+                            }
                             function onConnViewChanged() { leftCol.slide(island.connView === "" ? -1 : 1) }
                         }
 
@@ -4406,6 +4774,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: musicCard.playerLabel + (island.players.length > 1 ? (" (" + (island.playerIndex + 1) + "/" + island.players.length + ")") : "")
                                                         font.pixelSize: 12
+                                                        font.family: Look.boldFont
                                                         font.weight: Font.Bold
                                                         color: Colors.fg
                                                         opacity: 0.9
@@ -4427,6 +4796,7 @@ ShellRoot {
                                                 text: musicCard.cur ? musicCard.cur.title : ""
                                                 color: Colors.fg
                                                 font.pixelSize: 15
+                                                font.family: Look.boldFont
                                                 font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
@@ -4639,6 +5009,7 @@ ShellRoot {
                                                 anchors.bottomMargin: 2
                                                 text: "1"
                                                 font.pixelSize: 12
+                                                font.family: Look.boldFont
                                                 font.weight: Font.Bold
                                                 color: Colors.accent
                                             }
@@ -4652,14 +5023,6 @@ ShellRoot {
                                             }
                                         }
                                     }
-                                }
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: Colors.cardRadius
-                                    color: "transparent"
-                                    border.width: 1
-                                    border.color: Colors.alpha(Colors.accent, "44")
                                 }
                             }
 
@@ -4781,6 +5144,7 @@ ShellRoot {
                                                     text: "Audio"
                                                     color: Colors.fg
                                                     font.pixelSize: 14
+                                                    font.family: Look.boldFont
                                                     font.weight: Font.Bold
                                                 }
 
@@ -5161,6 +5525,7 @@ ShellRoot {
                                                         text: "Apps"
                                                         color: Colors.fg
                                                         font.pixelSize: 14
+                                                        font.family: Look.boldFont
                                                         font.weight: Font.Bold
                                                     }
 
@@ -5439,7 +5804,10 @@ ShellRoot {
                                                             order: 10
                                                             icon: "\ue22b"
                                                             title: "Wallpaper"
-                                                            subtitle: shell.walCycleEnabled && shell.walCycleMins > 0 ? "Changes by itself" : "Stays the same"
+                                                            subtitle: shell.precacheJob.running === true
+                                                                ? (shell.precacheJob.total ? `Caching ${shell.precacheJob.done}/${shell.precacheJob.total}` : "Caching colours")
+                                                                : (shell.walCycleEnabled && shell.walCycleMins > 0 ? "Changes by itself" : "Stays the same")
+                                                            active: shell.precacheJob.running === true
                                                             onOpened: shell.openSettings("appearance")
                                                         }
 
@@ -5456,6 +5824,16 @@ ShellRoot {
                                                     Drives {
                                                         width: controls.width
                                                         onOpened: island.closeOverlays()
+                                                    }
+
+                                                    Tile {
+                                                        visible: (shell.updates.behind ?? 0) > 0 || shell.updateJob.running === true
+                                                        width: controls.width
+                                                        order: 12
+                                                        icon: "\uf019"
+                                                        title: shell.updateJob.running === true ? "Updating" : "Update ready"
+                                                        subtitle: shell.updateJob.running === true ? shell.updateJob.step : "See what is new"
+                                                        onOpened: shell.openSettings("updates")
                                                     }
 
                                                     // only turns up when something needs doing
@@ -5498,6 +5876,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Night Light"
                                                         font.pixelSize: 14
+                                                        font.family: Look.boldFont
                                                         font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
@@ -5539,6 +5918,7 @@ ShellRoot {
                                                                 anchors.centerIn: parent
                                                                 text: modelData.label
                                                                 font.pixelSize: 12
+                                                                font.family: selected ? Look.boldFont : Qt.application.font.family
                                                                 font.weight: selected ? Font.Bold : Font.Normal
                                                                 color: selected ? Colors.accentText : Colors.muted
                                                             }
@@ -5631,6 +6011,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Notes"
                                                         font.pixelSize: 14
+                                                        font.family: Look.boldFont
                                                         font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
@@ -5719,6 +6100,7 @@ ShellRoot {
                                                         text: "Display"
                                                         color: Colors.fg
                                                         font.pixelSize: 14
+                                                        font.family: Look.boldFont
                                                         font.weight: Font.Bold
                                                     }
 
@@ -5791,6 +6173,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Timer"
                                                         font.pixelSize: 14
+                                                        font.family: Look.boldFont
                                                         font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
@@ -5851,6 +6234,7 @@ ShellRoot {
                                                                 anchors.centerIn: parent
                                                                 text: modelData.label
                                                                 font.pixelSize: 14
+                                                                font.family: Look.boldFont
                                                                 font.weight: Font.Bold
                                                                 color: presetHover.containsMouse ? Colors.accent : Colors.fg
                                                             }
@@ -5947,6 +6331,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Screenshot"
                                                         font.pixelSize: 14
+                                                        font.family: Look.boldFont
                                                         font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
@@ -6011,6 +6396,7 @@ ShellRoot {
                                                                     elide: Text.ElideRight
                                                                     text: modelData.label
                                                                     font.pixelSize: 14
+                                                                    font.family: Look.boldFont
                                                                     font.weight: Font.Bold
                                                                     color: Colors.fg
                                                                 }
@@ -6063,6 +6449,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Screen Recording"
                                                         font.pixelSize: 14
+                                                        font.family: Look.boldFont
                                                         font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
@@ -6103,6 +6490,7 @@ ShellRoot {
                                                         Text {
                                                             text: shell.recording ? "Recording" : "Idle"
                                                             font.pixelSize: 14
+                                                            font.family: Look.boldFont
                                                             font.weight: Font.Bold
                                                             color: shell.recording ? Colors.danger : Colors.muted
                                                         }
@@ -6230,6 +6618,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Wi-Fi"
                                                         font.pixelSize: 14
+                                                        font.family: Look.boldFont
                                                         font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
@@ -6251,6 +6640,7 @@ ShellRoot {
                                                             anchors.centerIn: parent
                                                             text: shell.wifiOn ? "On" : "Off"
                                                             font.pixelSize: 12
+                                                            font.family: Look.boldFont
                                                             font.weight: Font.Bold
                                                             color: shell.wifiOn ? Colors.accentText : Colors.muted
                                                         }
@@ -6268,6 +6658,7 @@ ShellRoot {
                                                 text: "Wi-Fi networks"
                                                 color: Colors.fg
                                                 font.pixelSize: 14
+                                                font.family: Look.boldFont
                                                 font.weight: Font.Bold
                                             }
 
@@ -6473,6 +6864,7 @@ ShellRoot {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: "Bluetooth"
                                                         font.pixelSize: 14
+                                                        font.family: Look.boldFont
                                                         font.weight: Font.Bold
                                                         color: Colors.fg
                                                     }
@@ -6494,6 +6886,7 @@ ShellRoot {
                                                             anchors.centerIn: parent
                                                             text: shell.btOn ? "On" : "Off"
                                                             font.pixelSize: 12
+                                                            font.family: Look.boldFont
                                                             font.weight: Font.Bold
                                                             color: shell.btOn ? Colors.accentText : Colors.muted
                                                         }
@@ -6511,6 +6904,7 @@ ShellRoot {
                                                     text: "Bluetooth devices"
                                                     color: Colors.fg
                                                     font.pixelSize: 14
+                                                    font.family: Look.boldFont
                                                     font.weight: Font.Bold
                                                 }
 
@@ -6573,6 +6967,24 @@ ShellRoot {
                                                 }
 
                                             }
+
+                        Rectangle {
+                            id: calendarTab
+                            width: parent.width
+                            height: calCard.implicitHeight + 16
+                            radius: Colors.cardRadius
+                            color: Colors.card
+                            border.width: 1
+                            border.color: Colors.hairline
+                            visible: island.tab === "calendar"
+
+                            Calendar {
+                                id: calCard
+                                x: 0
+                                y: 8
+                                width: parent.width
+                            }
+                        }
                         }
 
                 Column {
@@ -6588,6 +7000,7 @@ ShellRoot {
                             text: "Notifications"
                             color: Colors.fg
                             font.pixelSize: 14
+                            font.family: Look.boldFont
                             font.weight: Font.Bold
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
@@ -6612,6 +7025,7 @@ ShellRoot {
                                     text: ns.trackedNotifications.values.length
                                     color: Colors.accentText
                                     font.pixelSize: 12
+                                    font.family: Look.boldFont
                                     font.weight: Font.Bold
                                 }
                             }
@@ -6864,6 +7278,7 @@ ShellRoot {
                                                             text: ncard.notif ? ncard.notif.appName : ""
                                                             color: ncard.notif && ncard.notif.urgency === 2 ? Colors.danger : Colors.accent
                                                             font.pixelSize: 12
+                                                            font.family: Look.boldFont
                                                             font.weight: Font.Bold
                                                             elide: Text.ElideRight
                                                         }
@@ -6888,6 +7303,7 @@ ShellRoot {
                                                                 anchors.centerIn: parent
                                                                 text: ncardWrap.stacked ? ("+" + (ncardWrap.stackCount - 1) + " more") : "Collapse"
                                                                 font.pixelSize: 12
+                                                                font.family: Look.boldFont
                                                                 font.weight: Font.Bold
                                                                 color: Colors.accentText
                                                             }
@@ -7079,10 +7495,19 @@ ShellRoot {
             }
         }
 
+            Rectangle {
+                id: workspaceBg
+                x: Colors.frame + shell.barInset
+                y: shell.barInset
+                width: wsPill.width > 0 ? wsPill.width + 8 : 0
+                height: Colors.barHeight
+                radius: height / 2
+                color: shell.floatingBar ? Colors.bg : "transparent"
+            }
+
             Workspaces {
                 id: wsPill
-                x: Colors.frame + 4
-                y: (Colors.barHeight - height) / 2
+                anchors.centerIn: workspaceBg
                 list: mainWs ? mainWs.list : []
                 onPicked: (idx) => shell.focusWorkspace(idx)
 
@@ -7098,76 +7523,15 @@ ShellRoot {
             }
 
         Rectangle {
-            id: appPill
-            anchors.left: wsPill.right
-            anchors.leftMargin: 10
-            y: 3
-            opacity: shell.activeAppName.length > 0 ? 1 : 0
-            visible: opacity > 0.01
-            scale: appPillHover.pressed ? 0.95 : 1
-            Behavior on opacity { NumberAnimation { duration: Motion.fade } }
-            Behavior on scale { NumberAnimation { duration: Motion.quick } }
-            width: Math.min(appPillRow.implicitWidth + 24, 236)
-            height: Colors.barHeight - 6
-            radius: height / 2
-            color: appPillHover.containsMouse ? Colors.card : "transparent"
-            border.width: 1
-            border.color: Colors.hairline
-            clip: true
-
-            Behavior on width {
-                NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
-            }
-
-            Behavior on border.color {
-                ColorAnimation { duration: Motion.quick }
-            }
-
-            Row {
-                id: appPillRow
-                x: 12
-                height: parent.height
-                spacing: 8
-
-                IconImage {
-                    visible: shell.activeAppIcon.length > 0
-                    width: 18
-                    height: 18
-                    implicitSize: 18
-                    anchors.verticalCenter: parent.verticalCenter
-                    source: shell.activeAppIcon
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, 186)
-                    text: shell.activeAppName
-                    color: Colors.fg
-                    font.pixelSize: 14
-                    font.weight: Font.Bold
-                    elide: Text.ElideRight
-                }
-            }
-
-            MouseArea {
-                id: appPillHover
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: shell.openLauncher("windows")
-            }
-        }
-
-        Rectangle {
             id: trayPill
             anchors.right: battery.left
-            anchors.rightMargin: 0
-            y: 0
+            anchors.rightMargin: shell.barInset
+            y: shell.barInset
             width: trayOpen ? (trayMenuHandle !== null ? 290 : 230) : Colors.barHeight
             height: trayOpen ? (trayCol.implicitHeight + 20) : Colors.barHeight
             radius: trayOpen ? Colors.cardRadius : Colors.barHeight / 2
-                topLeftRadius: 0
-                topRightRadius: 0
+            topLeftRadius: shell.floatingBar ? radius : 0
+            topRightRadius: shell.floatingBar ? radius : 0
                 color: Colors.bg
             border.width: 1
             border.color: Colors.hairline
@@ -7246,7 +7610,6 @@ ShellRoot {
                 enabled: !trayOpen
                 onClicked: {
                     island.expanded = false
-                    shell.calendarOpen = false
                     island.powerOpen = false
                     island.trayMenuHandle = null
                     island.trayMenuStack = []
@@ -7297,6 +7660,7 @@ ShellRoot {
                         anchors.verticalCenter: parent.verticalCenter
                         text: island.trayMenuTitle
                         font.pixelSize: 12
+                        font.family: Look.boldFont
                         font.weight: Font.Bold
                         color: Colors.fg
                         elide: Text.ElideRight
@@ -7442,23 +7806,32 @@ ShellRoot {
             }
         }
 
+        Rectangle {
+            anchors.fill: battery
+            visible: shell.floatingBar && battery.present
+            radius: height / 2
+            color: Colors.bg
+        }
+
         Battery {
             id: battery
             anchors.right: powerPill.left
+            anchors.rightMargin: battery.present ? shell.barInset : 0
+            y: shell.barInset
         }
 
         Rectangle {
                         id: powerPill
                         property string confirmLabel: ""
                         anchors.right: parent.right
-                        anchors.rightMargin: Colors.frame
-                        y: 0
+                        anchors.rightMargin: Colors.frame + shell.barInset
+                        y: shell.barInset
                         width: powerOpen ? (confirmLabel.length > 0 ? 236 : 190) : Colors.barHeight
                         height: powerOpen ? (powerCol.implicitHeight + 20) : Colors.barHeight
                         radius: powerOpen ? Colors.cardRadius : Colors.barHeight / 2
-                        topLeftRadius: 0
-                topRightRadius: 0
-                bottomRightRadius: 0
+                        topLeftRadius: shell.floatingBar ? radius : 0
+                        topRightRadius: shell.floatingBar ? radius : 0
+                        bottomRightRadius: shell.floatingBar ? radius : 0
                 color: Colors.bg
                         border.width: 1
                         border.color: Colors.hairline
@@ -7547,7 +7920,6 @@ ShellRoot {
                 enabled: !powerOpen
                 onClicked: {
                     island.expanded = false
-                    shell.calendarOpen = false
                     trayOpen = false
                     powerOpen = true
                 }
@@ -7605,6 +7977,7 @@ ShellRoot {
                             anchors.verticalCenter: parent.verticalCenter
                             text: armed ? ("Confirm " + modelData.label + "?") : modelData.label
                             font.pixelSize: 14
+                            font.family: Look.boldFont
                             font.weight: Font.Bold
                             color: armed ? Colors.dangerText : Colors.fg
 
@@ -7637,13 +8010,15 @@ ShellRoot {
     }
     }
 
-    /* sides and bottom of the frame. the two sides and the bottom each reserve
-       their own strip, so tiled windows stay inside and scroll under it */
+    /* the four edges of the frame each reserve their own strip, so tiled
+       windows stay inside and scroll under it. reserving the top here rather
+       than on the island keeps the island at full screen width so the top
+       corner fillets and power menu sit flush against the side strips */
     Variants {
         model: {
             const out = []
             for (const s of Quickshell.screens.filter(s => s === shell.mainScreen))
-                for (const edge of ["left", "right", "bottom"])
+                for (const edge of ["top", "left", "right", "bottom"])
                     out.push({ screen: s, edge: edge })
             return out
         }
@@ -7655,14 +8030,14 @@ ShellRoot {
             screen: modelData.screen
             anchors {
                 top: frameEdge.edge !== "bottom"
-                bottom: true
+                bottom: frameEdge.edge !== "top"
                 left: frameEdge.edge !== "right"
                 right: frameEdge.edge !== "left"
             }
             implicitWidth: Colors.frame
-            implicitHeight: Colors.frame
-            exclusiveZone: Colors.frame
-            color: Colors.bg
+            implicitHeight: frameEdge.edge === "top" ? shell.barReservation : Colors.frame
+            exclusiveZone: frameEdge.edge === "top" ? shell.barReservation : Colors.frame
+            color: frameEdge.edge === "top" ? "transparent" : Colors.bg
             mask: Region {}
         }
     }
@@ -7848,6 +8223,7 @@ ShellRoot {
                         anchors.verticalCenter: parent.verticalCenter
                         text: shell.osdLabel
                         font.pixelSize: 14
+                        font.family: Look.boldFont
                         font.weight: Font.Bold
                         color: shell.osdMuted ? Colors.muted : Colors.fg
                     }
@@ -7892,6 +8268,7 @@ ShellRoot {
                         width: 50
                         text: shell.osdMuted ? "Muted" : Math.round(shell.osdValue * 100) + "%"
                         font.pixelSize: 17
+                        font.family: Look.boldFont
                         font.weight: Font.Black
                         color: shell.osdMuted ? Colors.muted : Colors.fg
                     }
@@ -8013,6 +8390,7 @@ ShellRoot {
                             Text {
                                 text: "Shortcuts"
                                 font.pixelSize: 15
+                                font.family: Look.boldFont
                                 font.weight: Font.Bold
                                 color: Colors.fg
                                 anchors.verticalCenter: parent.verticalCenter
@@ -8070,6 +8448,7 @@ ShellRoot {
                                                 anchors.centerIn: parent
                                                 text: modelData.label
                                                 font.pixelSize: 12
+                                                font.family: Look.boldFont
                                                 font.weight: Font.Bold
                                                 font.capitalization: Font.Capitalize
                                                 color: hotkeyCard.tab === modelData.id ? Colors.accentText : (hkTabHover.containsMouse ? Colors.fg : Colors.muted)
@@ -8155,7 +8534,7 @@ ShellRoot {
         PanelWindow {
             id: launcherWin
             required property var modelData
-            readonly property int dropY: modelData === shell.mainScreen ? Colors.barHeight : 0
+            readonly property int dropY: modelData === shell.mainScreen ? shell.barExtent : 0
             screen: modelData
             anchors {
                 top: true
@@ -8207,7 +8586,9 @@ ShellRoot {
                 property bool shown: false
                 property bool closing: shell.launcherClosing
                 readonly property int openWidth: 740
-                readonly property int openHeight: Math.min(560, launcherWin.height - 100)
+                /* 160px header/margins + 6 * 60px rows - 3px trailing spacing = 517px
+                   so 6 complete rows fit cleanly with zero sliced text at the bottom edge */
+                readonly property int openHeight: Math.min(517, launcherWin.height - 100)
 
                 onClosingChanged: launcherPanel.shown = !launcherPanel.closing
 

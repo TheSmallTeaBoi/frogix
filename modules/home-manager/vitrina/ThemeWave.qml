@@ -4,16 +4,19 @@ import Quickshell.Io
 import Quickshell.Wayland
 import "."
 
-/* Changes the theme of the whole desktop at once.
+/* Changes the theme of the whole desktop at once with a glowing refractive
+   circular wave (shaders/wave.frag.qsb) across all non-fullscreen screens.
 
-   Every app recolours in its own time and way, and few can animate it. So
-   set-wal prepares the palette on the side and hands over here: each screen
-   is covered with a picture of itself, `command` recolours everything behind
-   it, and the old picture is wiped away by one circle that crosses all
-   screens. A change nobody asked for (the wallpaper timer, sunset) fades.
+   set-wal prepares the palette, GTK/icon themes, and pre-decoded wallpaper
+   off-screen first. Once the screen snapshot is captured, we apply the new
+   palette behind the overlay, wait for rice-apply to finish (capped so a slow
+   hook can never freeze the screen) plus a brief settle beat for Qt, GTK and
+   Electron apps to commit their repainted frames, and then wipe the old
+   picture away in one wave.
 
-   Clicks and keys go through the picture. A screen showing a fullscreen
-   window is left alone, so games and videos never freeze. */
+   Automatic changes (shuffle timer, sunrise/sunset, login) bypass ThemeWave
+   entirely via RICE_STYLE=fade. A screen showing a fullscreen window is left
+   alone so games and videos never freeze. */
 Scope {
     id: root
 
@@ -59,12 +62,12 @@ Scope {
     function y0(win) { return win.layout.window_offset_in_tile ? win.layout.window_offset_in_tile[1] : 0 }
 
     function run(style, cmd) {
-        if (busy) {
+        if (busy || applier.running) {
             queued = { style: style, command: cmd } // only the latest matters
             return
         }
         command = cmd
-        fading = style === "fade"
+        fading = (style === "fade" || Motion.calm)
         captured = 0
         progress = 0
         phase = "capture"
@@ -100,34 +103,59 @@ Scope {
         if (phase !== "capture")
             return
         captureLimit.stop()
+        shown.stop()
         phase = "apply"
         Colors.snap = true
         // no picture to show (some drivers can't capture): let niri hold and
         // cross-fade the screen instead of flashing every app's change
-        if (covered.length > 0 && captured === 0)
+        if (covered.length > 0 && captured === 0) {
             hold.running = true
-        else
-            applier.running = true
+        } else {
+            launchApplier()
+            if (covered.length === 0) {
+                finish()
+            } else {
+                // Wait for rice-apply (onExited -> settle) so Qt, GTK and
+                // Electron apps finish repainting behind the cover; cap the
+                // wait so a stuck hook can never freeze the screen.
+                revealCap.restart()
+            }
+        }
+    }
+
+    function launchApplier() {
+        applier.command = ["env", "RICE_STYLE=wave", root.command]
+        applier.running = true
     }
 
     function reveal() {
         if (phase !== "apply")
             return
+        revealCap.stop()
+        settle.stop()
         phase = "reveal"
         sweep.restart()
     }
 
+    function flushQueue() {
+        if (busy || applier.running || !queued)
+            return
+        const q = queued
+        queued = null
+        run(q.style, q.command)
+    }
+
     function finish() {
         sweep.stop()
+        shown.stop()
+        captureLimit.stop()
+        revealCap.stop()
+        settle.stop()
         failsafe.stop()
         covered = []
         Colors.snap = false
         phase = "idle"
-        if (queued) {
-            const q = queued
-            queued = null
-            run(q.style, q.command)
-        }
+        flushQueue()
     }
 
     Process {
@@ -149,23 +177,31 @@ Scope {
     Process {
         id: hold
         command: ["niri", "msg", "action", "do-screen-transition", "--delay-ms", "400"]
-        onExited: applier.running = true
+        onExited: {
+            root.launchApplier()
+            root.finish()
+        }
     }
 
     Process {
         id: applier
-        command: [root.command]
-        onExited: settle.restart()
+        onExited: {
+            if (root.phase === "apply")
+                settle.restart()
+            root.flushQueue()
+        }
     }
 
     // a screen that is off never delivers its picture
-    Timer { id: captureLimit; interval: 300; onTriggered: root.apply() }
-    // the picture has to be on screen before anything changes behind it
-    Timer { id: shown; interval: 50; onTriggered: root.apply() }
-    // apps are told by now; this is for them to redraw
+    Timer { id: captureLimit; interval: 220; onTriggered: root.apply() }
+    // one frame so the compositor presents the captured cover before colours swap
+    Timer { id: shown; interval: 16; onTriggered: root.apply() }
+    // apps have been told once rice-apply exits; give Qt/GTK/Electron time to commit a frame
     Timer { id: settle; interval: 180; onTriggered: root.reveal() }
+    // upper bound in case a hook in rice-apply stalls
+    Timer { id: revealCap; interval: 450; onTriggered: root.reveal() }
     // whatever goes wrong, never leave a picture over the screen
-    Timer { id: failsafe; interval: 6000; onTriggered: root.finish() }
+    Timer { id: failsafe; interval: 4000; onTriggered: root.finish() }
 
     NumberAnimation {
         id: sweep

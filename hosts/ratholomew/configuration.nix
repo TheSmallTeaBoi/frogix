@@ -10,6 +10,14 @@
     ./hardware-configuration.nix
   ];
 
+  # Full shell access. Approvals come to me: the automatic reviewer is a second
+  # model whose requests likely draw on the same Codex plan limits.
+  environment.etc."codex/config.toml".text = ''
+    sandbox_mode = "danger-full-access"
+    approval_policy = "on-request"
+    approvals_reviewer = "user"
+  '';
+
   nixpkgs.hostPlatform = "x86_64-linux";
   networking.hostName = "ratholomew"; # Define your hostname.
   system.stateVersion = "23.11"; # Did you read the comment?
@@ -148,8 +156,6 @@
     torbox.enable = true;
     "torbox-music-sync".enable = true;
     "torbox-music-sync".musicDir = "/storage/Music";
-
-    display.autoLogin = true;
 
     # Populate /etc/shadow declaratively from sops so tmpfs root reboots never
     # lock out login/sudo (key: user_password_hash in modules/system/secrets/secrets.yaml).
@@ -336,6 +342,8 @@
     frogix.niri.keepOnOutputs = [ "HDMI-A-3" ];
 
     frogix.wallpapersDir = "/storage/Walls";
+    # frogix comes from here, so nobody else updates flake.lock
+    frogix.updateNotifier.updatePackages = true;
     frogix.pywal = {
       darkBackend = "frogix";
       lightBackend = "frogix";

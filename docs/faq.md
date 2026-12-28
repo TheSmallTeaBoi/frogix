@@ -23,6 +23,12 @@ home-manager replaced files it manages. the previous version is kept as
 `<file>.back`. this comes from `home-manager.backupFileExtension` in the
 wiring.
 
+### a row in Settings has a lock
+
+your configuration sets that option, and the row says which one. remove it from
+your host, or wrap the value in `lib.mkDefault`, and rebuild. choices made in
+Settings live in `~/.config/frogix/settings.json`.
+
 ### changing `stateVersion`
 
 do not. `frogix.home.stateVersion` / `system.stateVersion` record the release

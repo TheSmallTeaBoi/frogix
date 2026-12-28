@@ -133,6 +133,7 @@ Column {
         Text {
             text: root.about.name ?? ""
             font.pixelSize: 24
+            font.family: Look.boldFont
             font.weight: Font.Black
             color: Colors.accent
         }
@@ -190,6 +191,7 @@ Column {
             anchors.centerIn: parent
             text: "See what's running"
             font.pixelSize: 13
+            font.family: Look.boldFont
             font.weight: Font.Bold
             color: Colors.fg
         }

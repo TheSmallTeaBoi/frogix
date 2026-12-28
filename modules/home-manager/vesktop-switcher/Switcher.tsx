@@ -3,11 +3,12 @@
 import { classNameFactory } from "@utils/css";
 import { GuildReadStateStore, React, SelectedGuildStore, useEffect, useMemo, useRef, useState, useStateFromStores } from "@webpack/common";
 
+import { actionItems, Controls } from "./actions";
 import { browseSections, collectItems, FREQUENT, guildUnreads, homeSections, Item, Kind, markRead, navigate, pendingItems, search, Section } from "./items";
 
 const cl = classNameFactory("vc-fsw-");
 
-const SYMBOL: Record<Kind, string> = { dm: "@", text: "#", voice: "🔊", thread: "↳", guild: "" };
+const SYMBOL: Record<Kind, string> = { dm: "@", text: "#", voice: "🔊", thread: "↳", guild: "", action: "⌘" };
 
 /** undefined: everything, null: DMs, string: one server */
 type Scope = { guildId: string | null; name: string; } | undefined;
@@ -96,9 +97,12 @@ export function Switcher({ onClose, page }: Props) {
         const inScope = !scope ? items
             : scope.guildId === null ? items.filter(i => i.kind === "dm")
                 : items.filter(i => i.guildId === scope.guildId && i.kind !== "guild");
-        if (query.trim()) return [{ title: "", items: search(inScope, query.trim(), 60) }];
+        if (query.trim()) {
+            const pool = !scope ? [...inScope, ...actionItems(page?.openFriends)] : inScope;
+            return [{ title: "", items: search(pool, query.trim(), 60) }];
+        }
         return scope ? browseSections(items, scope.guildId) : homeSections(items);
-    }, [items, query, scope]);
+    }, [items, query, scope, page?.openFriends]);
 
     const rows = useMemo(() => sections.flatMap(s => s.items), [sections]);
     // Tracked by key, so a new message reordering the list does not move the selection
@@ -222,6 +226,7 @@ export function Switcher({ onClose, page }: Props) {
                         {page.requests > 0 && <span className={cl("mentions")}>{page.requests}</span>}
                     </button>
                 )}
+                <Controls onClose={onClose} />
             </div>
             <div ref={results} className={cl("results")} role="listbox">
                 <div ref={cursor} className={cl("cursor")} />

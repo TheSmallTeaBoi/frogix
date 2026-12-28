@@ -66,6 +66,7 @@ Column {
                                         anchors.centerIn: parent
                                         text: root.keycap(cap.modelData)
                                         font.pixelSize: 12
+                                        font.family: Look.boldFont
                                         font.weight: Font.Bold
                                         color: Colors.fg
                                     }

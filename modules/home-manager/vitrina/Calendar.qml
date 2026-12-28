@@ -3,10 +3,9 @@ import Quickshell
 import Quickshell.Io
 import "."
 
-/* Month calendar, opened from the island clock (see shell.qml). Rendered as
-   bare content inside the island's morphing pill, which supplies the card
-   chrome. It follows today until the user pages away, and shares the pywal
-   palette through the Colors singleton. */
+/* Month calendar for the island's Calendar tab (see shell.qml). It follows
+   today until the user pages away, and shares the pywal palette through the
+   Colors singleton. */
 Item {
     id: root
 
@@ -40,7 +39,7 @@ Item {
 
     Process {
         id: weatherProc
-        command: ["curl", "-fsS", "--max-time", "4", "https://api.open-meteo.com/v1/forecast?latitude=-31.42&longitude=-64.18&current=temperature_2m,weather_code&timezone=auto"]
+        command: ["curl", "-fsS", "--max-time", "4", Look.weatherUrl]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -63,10 +62,10 @@ Item {
     Timer {
         interval: 1800000
         repeat: true
-        running: true
+        running: Look.hasWeather
         triggeredOnStart: true
         onTriggered: {
-            if (!weatherProc.running)
+            if (Look.hasWeather && !weatherProc.running)
                 weatherProc.running = true
         }
     }
@@ -76,7 +75,7 @@ Item {
         precision: SystemClock.Minutes
     }
 
-    readonly property int cellW: 38
+    readonly property int cellW: Math.floor((width - 24) / 7)
     readonly property int cellH: 32
 
     property int viewYear: clock.date.getFullYear()
@@ -141,6 +140,7 @@ Item {
             text: Qt.formatDate(new Date(root.viewYear, root.viewMonth, 1), "MMMM yyyy")
             color: Colors.fg
             font.pixelSize: 15
+            font.family: Look.boldFont
             font.weight: Font.Bold
         }
 
@@ -223,6 +223,7 @@ Item {
                 text: modelData
                 color: Colors.muted
                 font.pixelSize: 12
+                font.family: Look.boldFont
                 font.weight: Font.Bold
             }
         }
@@ -264,6 +265,7 @@ Item {
                         anchors.centerIn: parent
                         text: modelData.label
                         font.pixelSize: 14
+                        font.family: modelData.isToday ? Look.boldFont : Qt.application.font.family
                         font.weight: modelData.isToday ? Font.Bold : Font.Normal
                         color: modelData.isToday ? Colors.accentText : (modelData.inMonth ? (modelData.weekend ? Colors.muted : Colors.fg) : Colors.alpha(Colors.muted, "66"))
                     }
@@ -306,6 +308,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.weatherTemp
                 font.pixelSize: 14
+                font.family: Look.boldFont
                 font.weight: Font.Bold
                 color: Colors.fg
             }

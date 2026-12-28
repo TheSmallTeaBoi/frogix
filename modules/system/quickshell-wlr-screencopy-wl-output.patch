@@ -1,0 +1,200 @@
+diff -ruN a/src/wayland/screencopy/wlr_screencopy/wlr_screencopy.cpp b/src/wayland/screencopy/wlr_screencopy/wlr_screencopy.cpp
+--- a/src/wayland/screencopy/wlr_screencopy/wlr_screencopy.cpp	2026-12-26 17:03:50.563932429 -0300
++++ b/src/wayland/screencopy/wlr_screencopy/wlr_screencopy.cpp	2026-12-26 17:03:50.570932415 -0300
+@@ -158,11 +158,27 @@
+ 	emit this->frameCaptured();
+ }
+ 
++const ::wl_output_listener WlrScreencopyContext::OutputTransformQuery::kListener = {
++    &OutputTransformQuery::handleGeometry,
++    &OutputTransformQuery::handleMode,
++    &OutputTransformQuery::handleDone,
++    &OutputTransformQuery::handleScale,
++    &OutputTransformQuery::handleName,
++    &OutputTransformQuery::handleDescription,
++};
++
+ WlrScreencopyContext::OutputTransformQuery::OutputTransformQuery(WlrScreencopyContext* context)
+     : context(context) {}
+ 
+ WlrScreencopyContext::OutputTransformQuery::~OutputTransformQuery() {
+-	if (this->isInitialized()) this->release();
++	this->releaseOutput();
++}
++
++void WlrScreencopyContext::OutputTransformQuery::releaseOutput() {
++	if (this->mOutput != nullptr) {
++		wl_output_release(this->mOutput);
++		this->mOutput = nullptr;
++	}
+ }
+ 
+ void WlrScreencopyContext::OutputTransformQuery::setScreen(
+@@ -174,28 +190,73 @@
+ 		[[nodiscard]] int globalId() const { return this->m_outputId; }
+ 	};
+ 
+-	if (this->isInitialized()) this->release();
++	this->releaseOutput();
+ 
+-	this->init(
++	// Use a dedicated C wl_output_listener rather than inheriting
++	// QtWayland::wl_output: QWaylandScreen::fromWlOutput() identifies
++	// QWaylandScreen proxies solely by checking whether wl_proxy_get_listener()
++	// equals &QtWayland::wl_output::m_wl_output_listener, then casts to
++	// QWaylandScreen* (-0x10). Sharing that listener causes wl_surface.enter
++	// for this proxy to poison QWaylandSurface::m_screens and segfault.
++	this->mOutput = static_cast<::wl_output*>(wl_registry_bind(
+ 	    screen->display()->wl_registry(),
+-	    static_cast<QWaylandScreenReflector*>(screen)->globalId(), // NOLINT
++	    static_cast<uint32_t>(static_cast<QWaylandScreenReflector*>(screen)->globalId()), // NOLINT
++	    &wl_output_interface,
+ 	    3
+-	);
++	));
++	if (this->mOutput != nullptr) {
++		wl_output_add_listener(this->mOutput, &kListener, this);
++	}
+ }
+ 
+-void WlrScreencopyContext::OutputTransformQuery::output_geometry(
+-    qint32 /*x*/,
+-    qint32 /*y*/,
+-    qint32 /*width*/,
+-    qint32 /*height*/,
+-    qint32 /*subpixel*/,
+-    const QString& /*make*/,
+-    const QString& /*model*/,
+-    qint32 transform
++void WlrScreencopyContext::OutputTransformQuery::handleGeometry(
++    void* data,
++    ::wl_output* /*output*/,
++    int32_t /*x*/,
++    int32_t /*y*/,
++    int32_t /*physicalWidth*/,
++    int32_t /*physicalHeight*/,
++    int32_t /*subpixel*/,
++    const char* /*make*/,
++    const char* /*model*/,
++    int32_t transform
+ ) {
+-	auto newTransform = this->transform == -1;
+-	this->transform = transform;
+-	this->context->updateTransform(newTransform);
++	auto* self = static_cast<OutputTransformQuery*>(data);
++	auto newTransform = self->transform == -1;
++	self->transform = transform;
++	self->context->updateTransform(newTransform);
+ }
+ 
++void WlrScreencopyContext::OutputTransformQuery::handleMode(
++    void* /*data*/,
++    ::wl_output* /*output*/,
++    uint32_t /*flags*/,
++    int32_t /*width*/,
++    int32_t /*height*/,
++    int32_t /*refresh*/
++) {}
++
++void WlrScreencopyContext::OutputTransformQuery::handleDone(
++    void* /*data*/,
++    ::wl_output* /*output*/
++) {}
++
++void WlrScreencopyContext::OutputTransformQuery::handleScale(
++    void* /*data*/,
++    ::wl_output* /*output*/,
++    int32_t /*factor*/
++) {}
++
++void WlrScreencopyContext::OutputTransformQuery::handleName(
++    void* /*data*/,
++    ::wl_output* /*output*/,
++    const char* /*name*/
++) {}
++
++void WlrScreencopyContext::OutputTransformQuery::handleDescription(
++    void* /*data*/,
++    ::wl_output* /*output*/,
++    const char* /*description*/
++) {}
++
+ } // namespace qs::wayland::screencopy::wlr
+diff -ruN a/src/wayland/screencopy/wlr_screencopy/wlr_screencopy_p.hpp b/src/wayland/screencopy/wlr_screencopy/wlr_screencopy_p.hpp
+--- a/src/wayland/screencopy/wlr_screencopy/wlr_screencopy_p.hpp	2026-12-26 17:03:50.562777777 -0300
++++ b/src/wayland/screencopy/wlr_screencopy/wlr_screencopy_p.hpp	2026-12-26 17:03:50.565932425 -0300
+@@ -1,11 +1,12 @@
+ #pragma once
+ 
+-#include <private/qwayland-wayland.h>
++#include <cstdint>
+ #include <private/qwaylandscreen_p.h>
+ #include <qcontainerfwd.h>
+ #include <qtclasshelpermacros.h>
+ #include <qtypes.h>
+ #include <qwayland-wlr-screencopy-unstable-v1.h>
++#include <wayland-client-protocol.h>
+ 
+ #include "../manager.hpp"
+ 
+@@ -45,29 +46,46 @@
+ private:
+ 	void submitFrame();
+ 
+-	class OutputTransformQuery: public QtWayland::wl_output {
++	class OutputTransformQuery {
+ 	public:
+ 		OutputTransformQuery(WlrScreencopyContext* context);
+-		~OutputTransformQuery() override;
++		~OutputTransformQuery();
+ 		Q_DISABLE_COPY_MOVE(OutputTransformQuery);
+ 
+ 		qint32 transform = -1;
+ 		void setScreen(QtWaylandClient::QWaylandScreen* screen);
+ 
+-	protected:
+-		void output_geometry(
+-		    qint32 x,
+-		    qint32 y,
+-		    qint32 width,
+-		    qint32 height,
+-		    qint32 subpixel,
+-		    const QString& make,
+-		    const QString& model,
+-		    qint32 transform
+-		) override;
+-
+ 	private:
++		void releaseOutput();
++
++		static void handleGeometry(
++		    void* data,
++		    ::wl_output* output,
++		    int32_t x,
++		    int32_t y,
++		    int32_t physicalWidth,
++		    int32_t physicalHeight,
++		    int32_t subpixel,
++		    const char* make,
++		    const char* model,
++		    int32_t transform
++		);
++		static void handleMode(
++		    void* data,
++		    ::wl_output* output,
++		    uint32_t flags,
++		    int32_t width,
++		    int32_t height,
++		    int32_t refresh
++		);
++		static void handleDone(void* data, ::wl_output* output);
++		static void handleScale(void* data, ::wl_output* output, int32_t factor);
++		static void handleName(void* data, ::wl_output* output, const char* name);
++		static void handleDescription(void* data, ::wl_output* output, const char* description);
++
++		static const ::wl_output_listener kListener;
+ 		WlrScreencopyContext* context;
++		::wl_output* mOutput = nullptr;
+ 	};
+ 
+ 	WlrScreencopyManager* manager;

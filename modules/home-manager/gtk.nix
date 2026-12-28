@@ -37,17 +37,21 @@ in
       gtk3.extraConfig = {
         gtk-application-prefer-dark-theme = 1;
         gtk-cursor-theme-size = 8;
+        gtk-decoration-layout = ":";
       };
 
-      # pin the legacy default explicitly (HM 26.05 changed the default to null);
-      # keeps gtk4 apps on adw-gtk3-dark exactly as before the warning appeared
-      gtk4.theme = config.gtk.theme;
+      # When pywal is enabled, gtk4-colors.css and the frogix-{a,b} themes own
+      # GTK4 styling cleanly in both dark and light modes. Pinning adw-gtk3-dark
+      # here writes a static @import into ~/.config/gtk-4.0/gtk.css at USER
+      # priority, overriding live theme switches and leaking dark CSS into light.
+      gtk4.theme = if config.frogix.pywal.enable then null else config.gtk.theme;
 
       gtk4.extraConfig = {
         gtk-application-prefer-dark-theme = 1;
         gtk-theme-name = "adw-gtk3-dark";
         gtk-icon-theme-name = "Papirus-Dark";
         gtk-cursor-theme-size = 8;
+        gtk-decoration-layout = ":";
       };
     };
 
@@ -71,10 +75,13 @@ in
       size = 8;
       package = pkgs.bibata-cursors;
     };
+    # Omit qt.style.name: HM turns it into QT_STYLE_OVERRIDE, which triggers
+    # qt6ct's "not configured correctly" warning and blocks qt5ct/qt6ct from
+    # applying their palette and stylesheets. qt5ct.conf / qt6ct.conf select
+    # Fusion directly (pywal.nix).
     qt = {
       enable = true;
       platformTheme.name = "qtct";
-      style.name = "fusion";
     };
 
     # qt5ct / qt6ct so qt5 + qt6 both read the pywal palette.

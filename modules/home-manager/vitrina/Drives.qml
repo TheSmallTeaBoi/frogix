@@ -114,6 +114,7 @@ Column {
                     text: drive.modelData.name
                     elide: Text.ElideRight
                     font.pixelSize: 14
+                    font.family: Look.boldFont
                     font.weight: Font.Bold
                     color: Colors.fg
                 }

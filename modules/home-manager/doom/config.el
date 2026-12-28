@@ -39,6 +39,11 @@
   (when (file-exists-p pywal-file)
     (load-file pywal-file)))
 
+;; Render emoji with system Noto Color Emoji glyphs instead of prompting to
+;; download an image pack on first launch (which blocks startup and emacsclient).
+(setq emojify-download-emojis-p nil
+      emojify-display-style 'unicode)
+
 ;; This determines the style of line numbers in effect. If set to `nil', line
 ;; numbers are disabled. For relative line numbers, set this to `relative'.
 (setq display-line-numbers-type 'relative)

@@ -109,51 +109,59 @@
   }
 
   // -------------------------------------------------------------------------
-  // 2. Minimal QWebChannel JSON-RPC client over qt.webChannelTransport
-  //    (avoids shipping 16KB qwebchannel.js to every page)
+  // 2. Shared QWebChannel JSON-RPC hub over qt.webChannelTransport
+  //    (avoids shipping 16KB qwebchannel.js and lets qute-ublock and
+  //     qute-darkreader share one ApplicationWorld channel without collisions)
   // -------------------------------------------------------------------------
-  function initRpc() {
-    if (STATE.rpcInitSent) return;
+  function getRpcHub() {
+    if (window.__quteWebChannelHub) return window.__quteWebChannelHub;
     const t = window.qt && window.qt.webChannelTransport;
-    if (!t || typeof t.send !== 'function') return;
-    STATE.rpcInitSent = true;
+    if (!t || typeof t.send !== 'function') return null;
+    const hub = {
+      ready: false,
+      nextId: 1,
+      pending: new Map(),
+      queue: [],
+      call(object, method, args, cb) {
+        const fire = () => {
+          const id = hub.nextId++;
+          if (cb) hub.pending.set(id, cb);
+          t.send(JSON.stringify({ type: 6, id, object, method, args }));
+        };
+        if (hub.ready) fire();
+        else hub.queue.push(fire);
+      },
+    };
+    const prevOnMessage = typeof t.onmessage === 'function' ? t.onmessage : null;
     t.onmessage = (ev) => {
       let msg;
-      try { msg = JSON.parse(ev.data); } catch (_) { return; }
-      if (msg.type === 10) { // response
-        const cb = STATE.rpcPending.get(msg.id);
-        if (cb) {
-          STATE.rpcPending.delete(msg.id);
-          cb(msg.data);
-        }
+      try { msg = JSON.parse(ev.data); } catch (_) {
+        if (prevOnMessage) prevOnMessage(ev);
+        return;
+      }
+      if (msg.type === 10 && hub.pending.has(msg.id)) {
+        const cb = hub.pending.get(msg.id);
+        hub.pending.delete(msg.id);
+        cb(msg.data);
+      } else if (prevOnMessage) {
+        prevOnMessage(ev);
       }
     };
-    const initId = STATE.rpcNextId++;
-    STATE.rpcPending.set(initId, () => {
-      STATE.rpcReady = true;
-      const q = STATE.rpcQueue.splice(0);
+    const initId = hub.nextId++;
+    hub.pending.set(initId, () => {
+      hub.ready = true;
+      const q = hub.queue.splice(0);
       for (let i = 0; i < q.length; i++) q[i]();
     });
     t.send(JSON.stringify({ type: 3, id: initId }));
+    window.__quteWebChannelHub = hub;
+    return hub;
   }
 
   function callPython(method, args, cb) {
-    const t = window.qt && window.qt.webChannelTransport;
-    if (!t) return;
-    initRpc();
-    const fire = () => {
-      const id = STATE.rpcNextId++;
-      STATE.rpcPending.set(id, cb);
-      t.send(JSON.stringify({
-        type: 6, // invokeMethod
-        id,
-        object: 'ubo',
-        method,
-        args,
-      }));
-    };
-    if (STATE.rpcReady) fire();
-    else STATE.rpcQueue.push(fire);
+    const hub = getRpcHub();
+    if (!hub) return;
+    hub.call('ubo', method, args, cb);
   }
 
   // -------------------------------------------------------------------------

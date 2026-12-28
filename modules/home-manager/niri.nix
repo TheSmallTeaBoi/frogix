@@ -89,6 +89,28 @@ in
     '';
   };
 
+  options.frogix.idle =
+    let
+      minutes =
+        default: description:
+        lib.mkOption {
+          type = lib.types.ints.unsigned;
+          inherit default;
+          description = "minutes without input until ${description}; 0 for never";
+        };
+    in
+    {
+      lock = minutes 8 "the screen locks";
+      screenOff = minutes 25 "the screens turn off";
+      sleep = minutes 0 "the computer goes to sleep";
+      commands = lib.mkOption {
+        type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything);
+        internal = true;
+        default = { };
+        description = "hypridle settings behind the times above, for `frogix-settings idle`";
+      };
+    };
+
   config = lib.mkIf cfg.enable {
 
     # hyprlock: config is pywal-rendered (modules/home-manager/pywal.nix) and
@@ -132,7 +154,7 @@ in
       enable = true;
       settings = {
 
-        include = lib.mkIf config.frogix.pywal.enable [ "~/.cache/wal/niri-colors.kdl" ];
+        include = lib.mkIf config.frogix.pywal.enable [ { _args = [ "~/.cache/wal/niri-colors.kdl" ]; } ];
 
         prefer-no-csd = { };
 
@@ -253,18 +275,8 @@ in
             screens.outputs != [ ] || left_screen != null || main_screen != null || right_screen != null
           ) (map injectPosition (withRoles ++ others));
 
+        # mouse, touchpad and keyboard come from input.nix
         input = {
-          keyboard = {
-            xkb = {
-              options = "compose:menu";
-            };
-            repeat-delay = 180;
-            repeat-rate = 60;
-          };
-          mouse = {
-            accel-profile = "flat";
-          };
-          focus-follows-mouse = { };
           warp-mouse-to-focus = { };
           workspace-auto-back-and-forth = { };
         };
@@ -278,16 +290,7 @@ in
             ];
           }
           # spawn-at-startup does not run through a shell: each list entry is one
-          # argv token, so this must be split into real arguments (the old
-          # single "hyprlock --grace 0" string was exec'd as one binary name and
-          # silently never launched).
-          {
-            _args = [
-              "${pkgs.hyprlock}/bin/hyprlock"
-              "--grace"
-              "0"
-            ];
-          }
+          # argv token
           {
             _args = [
               "sh"
@@ -792,35 +795,36 @@ in
 
     };
 
-    services.hypridle = {
-      enable = true;
-      settings = {
-        # niri has no hyprland-lock-notify-v1, so hypridle cannot wait for the
-        # locker to be up. lock_cmd/before_sleep_cmd still fire on the logind
-        # lock/before-sleep signals as a best-effort safety net; the island's
-        # suspend action uses vitrina-lock-suspend, which is deterministic.
-        general = {
-          lock_cmd = "pgrep -u \"$(id -u)\" -x hyprlock >/dev/null 2>&1 || hyprlock --no-fade-in";
-          before_sleep_cmd = if config.frogix.vitrina.enable then "vitrina-lock" else "hyprlock --grace 0";
-          after_sleep_cmd = "niri msg action power-on-monitors${lib.optionalString config.frogix.pywal.enable "; sleep 0.5 && wal-restore repaint"}";
-          inhibit_sleep = 1;
-        };
-        listener = [
-          {
-            timeout = 500;
-            on-timeout = "${pkgs.bash}/bin/bash -c 'pgrep -u \"$(id -u)\" -x hyprlock >/dev/null 2>&1 || hyprlock --grace 120${lib.optionalString config.frogix.pywal.enable "; wal-restore unlock"}'";
-          }
-        ]
-        ++ lib.optional (powerOffOutputs != [ ]) {
-          timeout = 1500;
-          on-timeout = "${pkgs.bash}/bin/bash -c '${
-            lib.concatMapStringsSep "; " (o: "niri msg output ${o} off") powerOffOutputs
-          }'";
-          on-resume = "${pkgs.bash}/bin/bash -c '${
-            lib.concatMapStringsSep "; " (o: "niri msg output ${o} on") powerOffOutputs
-          }${lib.optionalString config.frogix.pywal.enable "; sleep 0.5 && wal-restore repaint"}'";
-        };
+    # the times can also be chosen in the Settings app, so frogix-settings
+    # writes hypridle's file when it starts
+    services.hypridle.enable = true;
+    systemd.user.services.hypridle.Service.ExecStart =
+      lib.mkForce "${lib.getExe config.frogix.settings.package} idle";
+
+    frogix.idle.commands = {
+      # niri has no hyprland-lock-notify-v1, so hypridle cannot wait for the
+      # locker to be up. lock_cmd/before_sleep_cmd still fire on the logind
+      # lock/before-sleep signals as a best-effort safety net; the island's
+      # suspend action uses vitrina-lock-suspend, which is deterministic.
+      general = {
+        lock_cmd = "pgrep -u \"$(id -u)\" -x hyprlock >/dev/null 2>&1 || hyprlock --no-fade-in";
+        before_sleep_cmd = if config.frogix.vitrina.enable then "vitrina-lock" else "hyprlock --grace 0";
+        after_sleep_cmd = "niri msg action power-on-monitors${lib.optionalString config.frogix.pywal.enable "; sleep 0.5 && wal-restore repaint"}";
+        inhibit_sleep = 1;
       };
+      lock = {
+        on-timeout = "${pkgs.bash}/bin/bash -c 'pgrep -u \"$(id -u)\" -x hyprlock >/dev/null 2>&1 || hyprlock --grace 120${lib.optionalString config.frogix.pywal.enable "; wal-restore unlock"}'";
+      };
+      screenOff = lib.optionalAttrs (powerOffOutputs != [ ]) {
+        on-timeout = "${pkgs.bash}/bin/bash -c '${
+          lib.concatMapStringsSep "; " (o: "niri msg output ${o} off") powerOffOutputs
+        }'";
+        on-resume = "${pkgs.bash}/bin/bash -c '${
+          lib.concatMapStringsSep "; " (o: "niri msg output ${o} on") powerOffOutputs
+        }${lib.optionalString config.frogix.pywal.enable "; sleep 0.5 && wal-restore repaint"}'";
+      };
+      sleep.on-timeout =
+        if config.frogix.vitrina.enable then "vitrina-lock-suspend" else "systemctl suspend";
     };
 
   };

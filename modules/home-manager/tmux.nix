@@ -62,34 +62,40 @@ in
           # tmux underlines the current window by default; keep it flat.
           set -g window-status-current-style "nounderscore"
 
-          # Palette push, re-run every time set-wal reloads this file (see
-          # pywal.nix). `#[...]` are tmux format escapes; the shell only
-          # substitutes the pywal variables. Each block resets to bg/fg so a
-          # neighbouring segment never inherits the accent pill.
-          #
-          # run-shell expands formats in its argument, so the format codes
-          # below are written as `##I`/`##W`: the outer expansion turns each
-          # `##` into a literal `#`, leaving `#I`/`#W` for the inner `tmux set`
-          # to store and render. Without this the window index/name expand to
-          # nothing at config-load time.
-          run-shell -b 'if [ -r ~/.cache/wal/roles.sh ]; then
+          # Status bar uses bg=default so it blends seamlessly with Kitty's
+          # live terminal background and window_padding_width (no mismatched
+          # stripe at the bottom), and uses Kitty's reserved 256-color OSC 4
+          # role slots (250=accent, 251=on_accent, 252=second, 254=subtle,
+          # 255=border) so status pills and borders recolour simultaneously
+          # with Kitty on every theme switch.
+          set -g status-style "bg=default,fg=default"
+          set -g status-left ""
+          set -g status-right "#[fg=colour254,bg=default,nobold,nounderscore]  alt + space  for menu "
+          set -g window-status-format "#[fg=colour254,bg=default,nounderscore] #I  #W "
+          set -g window-status-current-format "#[fg=colour250,bg=default,nobold,nounderscore]${pillLeft}#[fg=colour251,bg=colour250,bold,nounderscore] #I  #W #[fg=colour250,bg=default,nobold,nounderscore]${pillRight}"
+          set -g window-status-activity-style "fg=colour252,bg=default,nounderscore"
+          set -g pane-border-style "fg=colour255"
+          set -g pane-active-border-style "fg=colour250"
+          set -g mode-style "bg=colour250,fg=colour251"
+          set -g clock-mode-colour "colour250"
+          set -g display-panes-colour "colour254"
+          set -g display-panes-active-colour "colour250"
+          set -g menu-border-lines rounded
+          set -g popup-border-lines rounded
+
+          # Overlay/popup/bell surfaces use exact hex roles from pywal; re-run
+          # synchronously when rice-apply sources this file.
+          run-shell 'if [ -r ~/.cache/wal/roles.sh ]; then
             . ~/.cache/wal/colors.sh
             . ~/.cache/wal/roles.sh
             tmux \
-              set -g status-style "bg=$background,fg=$foreground" \; \
-              set -g status-left "" \; \
-              set -g status-right "#[fg=$subtle,bg=$background,nobold,nounderscore]  alt + space  for menu " \; \
-              set -g window-status-format "#[fg=$subtle,bg=$background,nounderscore] ##I  ##W " \; \
-              set -g window-status-current-format "#[fg=$accent,bg=$background,nobold,nounderscore]${pillLeft}#[fg=$on_accent,bg=$accent,bold,nounderscore] ##I  ##W #[fg=$accent,bg=$background,nobold,nounderscore]${pillRight}" \; \
-              set -g window-status-activity-style "fg=$second,bg=$background,nounderscore" \; \
               set -g window-status-bell-style "fg=$on_warning,bg=$warning,bold,nounderscore" \; \
-              set -g pane-border-style "fg=$border" \; \
-              set -g pane-active-border-style "fg=$accent" \; \
               set -g message-style "bg=$overlay,fg=$foreground" \; \
-              set -g mode-style "bg=$accent,fg=$on_accent" \; \
-              set -g clock-mode-colour "$accent" \; \
-              set -g display-panes-colour "$subtle" \; \
-              set -g display-panes-active-colour "$accent"
+              set -g menu-style "bg=$overlay,fg=$foreground" \; \
+              set -g menu-selected-style "bg=$accent,fg=$on_accent,bold" \; \
+              set -g menu-border-style "bg=$overlay,fg=$overlay" \; \
+              set -g popup-style "bg=$overlay,fg=$foreground" \; \
+              set -g popup-border-style "bg=$overlay,fg=$overlay"
           fi'
 
           # Reorder windows when one gets deleted.

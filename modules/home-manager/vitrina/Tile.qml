@@ -91,6 +91,7 @@ Rectangle {
         anchors.bottomMargin: 11
         text: root.status.length > 0 ? root.status : root.title
         font.pixelSize: 12
+        font.family: Look.boldFont
         font.weight: Font.Bold
         color: root.active ? root.ink : Colors.muted
     }
@@ -109,6 +110,7 @@ Rectangle {
             elide: Text.ElideRight
             text: root.title
             font.pixelSize: 15
+            font.family: Look.boldFont
             font.weight: Font.ExtraBold
             color: root.ink
         }

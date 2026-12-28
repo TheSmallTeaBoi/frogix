@@ -18,6 +18,7 @@ Item {
         text: "LYRICS"
         color: Colors.muted
         font.pixelSize: 12
+        font.family: Look.boldFont
         font.weight: Font.Bold
         font.letterSpacing: 1.2
     }
@@ -64,6 +65,7 @@ Item {
             color: current ? Colors.accent : Colors.fg
             opacity: current || !root.synced ? 1 : 0.5
             font.pixelSize: 14
+            font.family: current ? Look.boldFont : Qt.application.font.family
             font.weight: current ? Font.Bold : Font.Normal
 
             Behavior on opacity {

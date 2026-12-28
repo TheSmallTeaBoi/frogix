@@ -57,14 +57,29 @@ let
 in
 {
   options.frogix.daylight = {
+    nightLight = lib.mkOption {
+      type = lib.types.enum [
+        "off"
+        "on"
+        "auto"
+      ];
+      default = "off";
+      description = "warmer screen colours: always, or from sunset to sunrise with auto";
+    };
+    warmth = lib.mkOption {
+      type = lib.types.ints.between 2500 6000;
+      default = 4000;
+      description = "colour temperature of the night light in kelvin; lower is warmer";
+    };
     latitude = lib.mkOption {
       type = lib.types.nullOr (lib.types.numbers.between (-90) 90);
       default = null;
       example = 51.5;
       description = ''
         latitude used to work out sunrise and sunset for the auto appearance
-        and auto night light modes; set together with longitude. When unset,
-        the fixed sunrise and sunset times below apply
+        and auto night light modes, and for vitrina's weather readout; set
+        together with longitude. When unset, the fixed sunrise and sunset times
+        below apply and weather is hidden
       '';
     };
     longitude = lib.mkOption {
