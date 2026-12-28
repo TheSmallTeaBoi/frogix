@@ -10,7 +10,7 @@ in
   options.frogix.networkd.enable = lib.mkOption {
     type = lib.types.bool;
     default = config.frogix.enable;
-    description = "dhcpcd + iwd network stack";
+    description = "NetworkManager network stack";
   };
   options.frogix.networkd.firewall = lib.mkOption {
     type = lib.types.bool;
@@ -20,30 +20,27 @@ in
   options.frogix.networkd.interfaces = lib.mkOption {
     type = lib.types.listOf lib.types.str;
     default = [ ];
-    description = "interfaces dhcpcd is allowed to manage (empty = all non-wireless interfaces; iwd manages wireless DHCP)";
+    description = "wired interfaces NetworkManager is allowed to manage (empty = all of them; wireless ones are always managed)";
   };
 
   config = lib.mkIf cfg.enable {
     networking.firewall.enable = cfg.firewall;
-    networking.dhcpcd = {
+
+    networking.networkmanager = {
       enable = true;
-      wait = "background";
-      allowInterfaces = lib.mkIf (cfg.interfaces != [ ]) cfg.interfaces;
-      # iwd runs its own DHCP client on Wi-Fi (EnableNetworkConfiguration = true),
-      # so keep dhcpcd off wireless interfaces when no explicit allowlist is set.
-      denyInterfaces = lib.mkIf (cfg.interfaces == [ ]) [
-        "wlan*"
-        "wlp*"
-      ];
+      unmanaged = lib.mkIf (cfg.interfaces != [ ]) (
+        [
+          "*"
+          "except:type:wifi"
+        ]
+        ++ map (name: "except:interface-name:${name}") cfg.interfaces
+      );
     };
 
-    networking.wireless.iwd = {
-      enable = true;
-      settings = {
-        General = {
-          EnableNetworkConfiguration = true;
-        };
-      };
-    };
+    # join and change networks without the admin password
+    users.users.${config.frogix.user}.extraGroups = [ "networkmanager" ];
+
+    # booting does not wait for a network
+    systemd.services.NetworkManager-wait-online.enable = lib.mkDefault false;
   };
 }

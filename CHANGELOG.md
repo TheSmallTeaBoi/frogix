@@ -4,6 +4,34 @@ User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first. Each entry starts with a `## YYYY-MM-DD — <title>`
 heading; `frogix-changelog` uses those headings to track what you have read.
 
+## 2026-12-27 — NetworkManager, and prompts for Wi-Fi and Bluetooth
+
+- **Breaking:** `frogix.networkd` now runs NetworkManager instead of dhcpcd and
+  iwd. Saved Wi-Fi networks do not carry over, so join them again. Apply with
+  `nixos-rebuild boot` and reboot, so the network is not swapped underneath you.
+  `frogix.networkd.interfaces` now limits wired interfaces only.
+- `iwctl` is gone; use `nmcli` or vitrina's network settings.
+- vitrina now asks for Wi-Fi and VPN passwords and Bluetooth pairing codes. If
+  you run your own agents (blueman, nm-applet), set
+  `frogix."vitrina-agent".enable = false`.
+
+## 2026-12-27 — "Open with" and permission questions in vitrina
+
+- When an app asks what to open something with, or for permission to do
+  something, vitrina now asks instead of GNOME's or GTK's dialog. Turn it off
+  with `frogix."vitrina-portal".enable = false`.
+
+## 2026-12-27 — Bouncy lock, unlock and login
+
+- The lock screen is now part of vitrina and animated: a ringed circle brings it
+  in, the clock and password drop into place, and unlocking closes it over your
+  desktop. hyprlock takes over if it can't start.
+- The login screen moves the same way, and the session opens with a matching
+  round reveal. `frogix.look.reduceMotion` turns the movement into fades.
+- `vitrina-lock` now takes `--instant`, `--grace <seconds>` and `--wait`. Point
+  any keybind of yours that runs `hyprlock` at `vitrina-lock`.
+- Rebuild, then log out and back in.
+
 ## 2026-12-27 — Floating bar spacing
 
 - Match the space above and below floating pills to Niri's window gap,

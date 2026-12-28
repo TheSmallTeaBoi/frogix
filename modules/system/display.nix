@@ -27,6 +27,9 @@ let
     AccentText="#10131a"
     Field="#1d2029"
     Error="#f08a94"
+    Second="#bbca7f"
+    Third="#5db199"
+    Calm="${lib.boolToString config.home-manager.users.${config.frogix.user}.frogix.look.reduceMotion}"
     Font="${config.home-manager.users.${config.frogix.user}.frogix.look.uiFont}"
     BoldFont="${config.home-manager.users.${config.frogix.user}.frogix.look.boldFont}"
     Picture="${../home-manager/wallpaper.png}"
@@ -79,6 +82,9 @@ in
     ]);
 
     programs.niri.enable = true;
+
+    # the lock screen checks passwords against this
+    security.pam.services.hyprlock = { };
 
     # 2026-12-26: Quickshell 0.3.2's WlrScreencopyContext::OutputTransformQuery
     # inherits QtWayland::wl_output, so its secondary wl_output proxy shares

@@ -13,4 +13,6 @@ Singleton {
     readonly property int gap: 6
     readonly property int barHeight: 28
     readonly property int frame: 4
+    readonly property string uiFont: "sans-serif"
+    readonly property string boldFont: "sans-serif"
 }

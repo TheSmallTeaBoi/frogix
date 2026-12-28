@@ -238,28 +238,94 @@ let
     '';
   };
 
-  # lock the session, idempotently, and only return once hyprlock is up.
-  # niri does not implement hyprland-lock-notify-v1, so hypridle cannot wait
-  # for the locker before sleep; this is used as its before_sleep_cmd and by
-  # the island's suspend action.
-  vitrina-lock = pkgs.writeShellApplication {
-    name = "vitrina-lock";
+  # what the vitrina-locker unit runs: the lock screen (vitrina/Lock.qml), and
+  # hyprlock if that can't run. Leaving the screen unlocked is never an outcome:
+  # niri keeps the session locked when a locker dies, until another takes over.
+  vitrina-locker = pkgs.writeShellApplication {
+    name = "vitrina-locker";
     runtimeInputs = with pkgs; [
+      quickshell
       hyprlock
-      procps
       coreutils
     ];
     text = ''
-      uid="$(id -u)"
-      if ! pgrep -u "$uid" -x hyprlock >/dev/null 2>&1; then
-        hyprlock --no-fade-in >/dev/null 2>&1 &
+      flag="$XDG_RUNTIME_DIR/vitrina-locked"
+      rm -f "$flag"
+      trap 'rm -f "$flag"' EXIT
+      # without its PAM service no password would ever be accepted
+      if [ -e /etc/pam.d/hyprlock ] && quickshell -p "${config.xdg.configHome}/vitrina/Lock.qml"; then
+        exit 0
       fi
-      for _ in $(seq 1 150); do
-        pgrep -u "$uid" -x hyprlock >/dev/null 2>&1 && break
+      (sleep 0.5 && touch "$flag") &
+      if [ "''${VITRINA_LOCK_INSTANT:-0}" = 1 ]; then
+        hyprlock --no-fade-in
+      else
+        hyprlock --grace "''${VITRINA_LOCK_GRACE:-0}"
+      fi
+    '';
+  };
+
+  # lock the session, idempotently, and return once it is locked (--wait: once
+  # it is unlocked again). The locker is its own systemd unit, so restarting
+  # whoever asked (hypridle, the shell) does not take the lock screen with it.
+  # niri does not implement hyprland-lock-notify-v1, so hypridle cannot wait
+  # for the locker before sleep; `vitrina-lock --instant` does.
+  vitrina-lock = pkgs.writeShellApplication {
+    name = "vitrina-lock";
+    runtimeInputs = with pkgs; [
+      systemd
+      quickshell
+      coreutils
+    ];
+    text = ''
+      instant=0
+      grace=0
+      wait=0
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --instant) instant=1 ;;
+          --grace)
+            grace="''${2:?--grace needs seconds}"
+            shift
+            ;;
+          --wait) wait=1 ;;
+          *)
+            echo "usage: vitrina-lock [--instant] [--grace seconds] [--wait]" >&2
+            exit 2
+            ;;
+        esac
+        shift
+      done
+
+      running() {
+        systemctl --user is-active --quiet vitrina-locker.service
+      }
+
+      flag="$XDG_RUNTIME_DIR/vitrina-locked"
+      if running; then
+        # asked again without a grace time: the one still running ends
+        if [ "$grace" = 0 ]; then
+          qs -p "${config.xdg.configHome}/vitrina/Lock.qml" ipc call lock seal >/dev/null 2>&1 || true
+        fi
+      else
+        rm -f "$flag"
+        export VITRINA_LOCK_INSTANT="$instant" VITRINA_LOCK_GRACE="$grace"
+        systemd-run --user --quiet --collect --unit=vitrina-locker \
+          --setenv=VITRINA_LOCK_INSTANT --setenv=VITRINA_LOCK_GRACE \
+          --setenv=WAYLAND_DISPLAY --setenv=FROGIX_MAIN_SCREEN \
+          ${lib.getExe vitrina-locker} || running
+      fi
+
+      for _ in $(seq 1 250); do
+        [ -e "$flag" ] && break
+        running || break
         sleep 0.02
       done
-      # let hyprlock paint the lock surface before we report success
-      sleep 0.5
+      [ -e "$flag" ] || { echo "the screen did not lock" >&2; exit 1; }
+
+      if [ "$wait" = 1 ]; then
+        while running; do sleep 0.3; done
+      fi
     '';
   };
 
@@ -272,7 +338,7 @@ let
       pkgs.systemd
     ];
     text = ''
-      vitrina-lock
+      vitrina-lock --instant
       systemctl suspend
     '';
   };
@@ -751,6 +817,7 @@ let
         inherit (look) gap barHeight frame;
       }
       ++ [
+        "    readonly property string uiFont: ${builtins.toJSON look.uiFont}"
         "    readonly property string boldFont: ${builtins.toJSON look.boldFont}"
         "    readonly property bool hasWeather: ${lib.boolToString hasWeather}"
         "    readonly property string weatherUrl: ${builtins.toJSON weatherUrl}"
@@ -765,7 +832,7 @@ in
   options.frogix."vitrina".enable = lib.mkOption {
     type = lib.types.bool;
     default = config.frogix.enable;
-    description = "quickshell shell packages + config";
+    description = "quickshell shell packages + config, including the lock screen (vitrina-lock)";
   };
 
   config = lib.mkIf cfg.enable {
@@ -867,7 +934,7 @@ in
         # match via quickshell's runtime registry first: after a crash-handler
         # auto-restart, argv drops "-p .../vitrina" so pgrep alone misses it.
         if ${pkgs.quickshell}/bin/qs kill --any-display -p "${config.xdg.configHome}/vitrina" >/dev/null 2>&1 \
-          || ${pkgs.procps}/bin/pkill -u "$uid" -f "/bin/(\.quickshell-wrapped|quickshell) .*vitrina" >/dev/null 2>&1; then
+          || ${pkgs.procps}/bin/pkill -u "$uid" -f "/bin/(\.quickshell-wrapped|quickshell) .*vitrina$" >/dev/null 2>&1; then
           sleep 0.3
           niri_sock="''${NIRI_SOCKET:-}"
           if [ -z "$niri_sock" ]; then

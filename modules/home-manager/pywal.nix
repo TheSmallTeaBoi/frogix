@@ -2250,7 +2250,7 @@ in
         }
       '';
 
-      # vitrina lock screen (hyprlock). the whole config is templated because
+      # the fallback lock screen (hyprlock). the whole config is templated because
       # hyprlock has no colour-only include: niri.nix symlinks
       # ~/.config/hypr/hyprlock.conf at ${walCache}/hyprlock.conf.
       "wal/templates/login.conf".text = ''
@@ -2261,6 +2261,8 @@ in
         AccentText="{on_accent}"
         Field="{raised}"
         Error="{error}"
+        Second="{second}"
+        Third="{third}"
         Picture="/var/lib/frogix-login/picture"
       '';
       "wal/templates/hyprlock.conf".text = ''

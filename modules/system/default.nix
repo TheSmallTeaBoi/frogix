@@ -1,6 +1,8 @@
 { lib, ... }:
 {
   imports = [
+    ./vitrina-agent.nix
+    ./vitrina-portal.nix
     ./core.nix
     ./bailian-cli.nix
     ./computer-use-linux.nix

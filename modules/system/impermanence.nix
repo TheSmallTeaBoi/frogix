@@ -191,6 +191,10 @@ in
       ++ lib.optional cfg.persistLogs "/var/log"
       ++ lib.optional config.hardware.bluetooth.enable "/var/lib/bluetooth"
       ++ lib.optional config.networking.wireless.iwd.enable "/var/lib/iwd"
+      ++ lib.optionals config.networking.networkmanager.enable [
+        "/etc/NetworkManager/system-connections"
+        "/var/lib/NetworkManager"
+      ]
       ++ lib.optional config.services.tailscale.enable "/var/lib/tailscale"
       ++ lib.optional config.services.displayManager.sddm.enable "/var/lib/sddm"
       ++ lib.optional config.frogix.display.enable "/var/lib/frogix-login"

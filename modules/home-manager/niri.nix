@@ -84,7 +84,7 @@ in
       other declared screen (main, left, right) is powered off and back on
       with the rest. a host whose monitor cannot be blanked — it returns in
       the wrong mode, or the output drop reflows the layout — lists it here;
-      hyprlock's black background then covers that screen instead of
+      the lock screen's black then covers that screen instead of
       blanking it.
     '';
   };
@@ -330,6 +330,14 @@ in
           }
         ]
         ++ lib.optionals config.frogix.vitrina.enable [
+          # the opening after the login screen
+          {
+            _args = [
+              "${pkgs.quickshell}/bin/quickshell"
+              "-p"
+              "${config.xdg.configHome}/vitrina/Intro.qml"
+            ];
+          }
           {
             _args = [
               "${pkgs.bash}/bin/bash"
@@ -807,13 +815,23 @@ in
       # lock/before-sleep signals as a best-effort safety net; the island's
       # suspend action uses vitrina-lock-suspend, which is deterministic.
       general = {
-        lock_cmd = "pgrep -u \"$(id -u)\" -x hyprlock >/dev/null 2>&1 || hyprlock --no-fade-in";
-        before_sleep_cmd = if config.frogix.vitrina.enable then "vitrina-lock" else "hyprlock --grace 0";
+        lock_cmd =
+          if config.frogix.vitrina.enable then
+            "vitrina-lock"
+          else
+            "pgrep -u \"$(id -u)\" -x hyprlock >/dev/null 2>&1 || hyprlock --no-fade-in";
+        before_sleep_cmd =
+          if config.frogix.vitrina.enable then "vitrina-lock --instant" else "hyprlock --grace 0";
         after_sleep_cmd = "niri msg action power-on-monitors${lib.optionalString config.frogix.pywal.enable "; sleep 0.5 && wal-restore repaint"}";
         inhibit_sleep = 1;
       };
       lock = {
-        on-timeout = "${pkgs.bash}/bin/bash -c 'pgrep -u \"$(id -u)\" -x hyprlock >/dev/null 2>&1 || hyprlock --grace 120${lib.optionalString config.frogix.pywal.enable "; wal-restore unlock"}'";
+        on-timeout = "${pkgs.bash}/bin/bash -c '${
+          if config.frogix.vitrina.enable then
+            "vitrina-lock --grace 120 --wait"
+          else
+            "pgrep -u \"$(id -u)\" -x hyprlock >/dev/null 2>&1 || hyprlock --grace 120"
+        }${lib.optionalString config.frogix.pywal.enable "; wal-restore unlock"}'";
       };
       screenOff = lib.optionalAttrs (powerOffOutputs != [ ]) {
         on-timeout = "${pkgs.bash}/bin/bash -c '${

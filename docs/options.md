@@ -1001,7 +1001,7 @@ false
 
 
 
-dhcpcd + iwd network stack
+NetworkManager network stack
 
 
 
@@ -1045,7 +1045,7 @@ true
 
 
 
-interfaces dhcpcd is allowed to manage (empty = all non-wireless interfaces; iwd manages wireless DHCP)
+wired interfaces NetworkManager is allowed to manage (empty = all of them; wireless ones are always managed)
 
 
 
@@ -2583,6 +2583,56 @@ string
 
 
 
+## frogix.vitrina-agent.enable
+
+
+
+ask Bluetooth pairing questions, and Wi-Fi and VPN passwords, in vitrina.
+Without something to ask, devices that want a code do not pair and
+vitrina cannot join a secured network it has no password for. Turn it off
+to use other agents such as blueman or nm-applet. Needs vitrina.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
+## frogix.vitrina-portal.enable
+
+
+
+draw the “Open with” window and the permission questions (camera,
+microphone, running in the background and so on) that apps put to the
+desktop portal in vitrina instead of GNOME’s and GTK’s dialogs. Needs the
+niri session and vitrina. Apps with dialogs of their own keep them.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
 ## frogix.wine.enable
 
 
@@ -3952,7 +4002,7 @@ declared screens hypridle must not DPMS-blank at its timeout. every
 other declared screen (main, left, right) is powered off and back on
 with the rest. a host whose monitor cannot be blanked — it returns in
 the wrong mode, or the output drop reflows the layout — lists it here;
-hyprlock’s black background then covers that screen instead of
+the lock screen’s black then covers that screen instead of
 blanking it.
 
 
@@ -4813,7 +4863,7 @@ false
 
 
 
-quickshell shell packages + config
+quickshell shell packages + config, including the lock screen (vitrina-lock)
 
 
 

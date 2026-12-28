@@ -602,6 +602,21 @@ ShellRoot {
         screen: shell.mainScreen
     }
 
+    AppChooser {
+        id: appChooser
+        screen: shell.mainScreen
+    }
+
+    AskPermission {
+        id: permission
+        screen: shell.mainScreen
+    }
+
+    AskAgent {
+        id: agentPrompt
+        screen: shell.mainScreen
+    }
+
     /* ---------------------------------------------------------------- settings window */
     property bool settingsOpen: false
     property string settingsPage: "appearance"
@@ -1469,6 +1484,39 @@ ShellRoot {
             shell.toggleCalendar()
         }
 
+        /* the portal asking what to open something with */
+        function choose(request: string): string {
+            appChooser.choose(request)
+            return "ok"
+        }
+
+        function unchoose(handle: string): string {
+            appChooser.unchoose(handle)
+            return "ok"
+        }
+
+        /* the portal asking whether an app may do something */
+        function permit(request: string): string {
+            permission.permit(request)
+            return "ok"
+        }
+
+        function unpermit(handle: string): string {
+            permission.unpermit(handle)
+            return "ok"
+        }
+
+        /* Bluetooth pairing and network passwords */
+        function prompt(request: string): string {
+            agentPrompt.prompt(request)
+            return "ok"
+        }
+
+        function unprompt(id: string): string {
+            agentPrompt.unprompt(id)
+            return "ok"
+        }
+
         /* set-wal hands over here once a palette is ready */
         function retheme(style: string, command: string): string {
             themeWave.run(style, command)
@@ -1736,7 +1784,7 @@ ShellRoot {
             }
             closeLauncher()
             if (act === "lock")
-                runPower(["hyprlock", "--grace", "0"])
+                runPower(["vitrina-lock"])
             else if (act === "suspend")
                 runPower(["vitrina-lock-suspend"])
             else if (act === "reboot")
@@ -2974,15 +3022,16 @@ ShellRoot {
         onTriggered: shell.osdVisible = false
     }
 
-    function wifiConnect(ssid, pw) {
+    /* NetworkManager asks vitrina-agent for any password it is missing */
+    function wifiConnect(ssid) {
         wifiAct.running = false
-        wifiAct.command = pw.length > 0 ? ["iwctl", "station", shell.wifiDev, "connect", ssid, "--passphrase", pw] : ["iwctl", "station", shell.wifiDev, "connect", ssid]
+        wifiAct.command = ["nmcli", "device", "wifi", "connect", ssid]
         wifiAct.running = true
     }
 
     function wifiDisconnect() {
         wifiAct.running = false
-        wifiAct.command = ["iwctl", "station", shell.wifiDev, "disconnect"]
+        wifiAct.command = ["nmcli", "device", "disconnect", shell.wifiDev]
         wifiAct.running = true
     }
 
@@ -3046,36 +3095,30 @@ ShellRoot {
 
     Process {
         id: wifiNetsProc
-        command: ["sh", "-c", "[ -n \"$1\" ] || exit 0; iwctl station \"$1\" get-networks 2>/dev/null; echo '===CONN'; iwctl station \"$1\" show 2>/dev/null | grep -i 'connected network'", "sh", shell.wifiDev]
+        command: ["sh", "-c", "[ -n \"$1\" ] || exit 0; nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID device wifi list ifname \"$1\" 2>/dev/null", "sh", shell.wifiDev]
         stdout: StdioCollector {
             onStreamFinished: {
-                const raw = this.text.replace(/\x1b\[[0-9;]*m/g, "")
-                const parts = raw.split("===CONN")
-                const table = parts[0] ?? ""
-                const connPart = parts[1] ?? ""
-                const cm = connPart.match(/connected network\s+(.+)$/im)
-                const connectedSsid = cm ? cm[1].trim() : ""
-                shell.wifiSsid = connectedSsid
-                const nets = []
-                const lines = table.split("\n")
-                for (let i = 0; i < lines.length; i++) {
-                    const t = lines[i].trim()
-                    if (t.length === 0 || t.startsWith("---") || t.indexOf("Network name") >= 0 || t.indexOf("Available networks") >= 0)
+                // one line per access point; the name is last, with \ before
+                // any : or \ in it
+                const found = new Map()
+                for (const line of this.text.split("\n")) {
+                    const m = line.match(/^([^:]*):(\d+):([^:]*):(.+)$/)
+                    if (!m)
                         continue
-                    const cleaned = t.replace(/^>\s*/, "")
-                    const cols = cleaned.split(/\s{2,}/)
-                    if (cols.length < 2)
-                        continue
-                    const ssid = cols[0]
-                    const security = cols[1] ?? ""
-                    nets.push({
+                    const ssid = m[4].replace(/\\(.)/g, "$1")
+                    const net = {
                         ssid: ssid,
-                        security: security,
-                        secured: security.length > 0 && security !== "open",
-                        signal: cols[2] ?? "",
-                        connected: t.startsWith(">") || (connectedSsid.length > 0 && ssid === connectedSsid)
-                    })
+                        secured: m[3] !== "" && m[3] !== "--",
+                        strength: parseInt(m[2], 10),
+                        signal: "*".repeat(Math.max(1, Math.ceil(m[2] / 25))),
+                        connected: m[1] === "*"
+                    }
+                    const seen = found.get(ssid)
+                    if (!seen || net.connected || (!seen.connected && net.strength > seen.strength))
+                        found.set(ssid, net)
                 }
+                const nets = [...found.values()].sort((a, b) => b.connected - a.connected || b.strength - a.strength)
+                shell.wifiSsid = nets.length > 0 && nets[0].connected ? nets[0].ssid : ""
                 shell.wifiNets = nets
             }
         }
@@ -3253,7 +3296,7 @@ ShellRoot {
                 interval: Motion.panel + 60
             }
 
-            WlrLayershell.keyboardFocus: island.menuOpen ? WlrKeyboardFocus.Exclusive : ((island.connView === "wifi" && island.pendingSsid.length > 0) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
+            WlrLayershell.keyboardFocus: island.menuOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             mask: Region {
                 /* Leave the gaps between floating pills click-through. */
                 Region { item: strip }
@@ -3412,7 +3455,6 @@ ShellRoot {
                 trayMenuHandle = null
                 trayMenuStack = []
             }
-            property string pendingSsid: ""
             property string connView: ""
             property var players: shell.players
             property int playerIndex: 0
@@ -3592,7 +3634,7 @@ ShellRoot {
                 id: morphLeaveTimer
                 interval: 350
                 onTriggered: {
-                    if (!morphMenuHover.hovered && morph.open && !pwInput.activeFocus && !scratchEdit.activeFocus)
+                    if (!morphMenuHover.hovered && morph.open && !scratchEdit.activeFocus)
                         island.expanded = false
                 }
             }
@@ -6594,7 +6636,6 @@ ShellRoot {
                                                         hoverEnabled: true
                                                         cursorShape: Qt.PointingHandCursor
                                                         onClicked: {
-                                                            island.pendingSsid = ""
                                                             island.connView = ""
                                                         }
                                                     }
@@ -6727,102 +6768,11 @@ ShellRoot {
                                                                 anchors.fill: parent
                                                                 hoverEnabled: true
                                                                 onClicked: {
-                                                                    if (modelData.connected) {
+                                                                    if (modelData.connected)
                                                                         shell.wifiDisconnect()
-                                                                    } else if (modelData.secured) {
-                                                                        island.pendingSsid = modelData.ssid
-                                                                        pwInput.forceActiveFocus()
-                                                                    } else {
-                                                                        shell.wifiConnect(modelData.ssid, "")
-                                                                    }
+                                                                    else
+                                                                        shell.wifiConnect(modelData.ssid)
                                                                 }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-
-                                                Rectangle {
-                                                    visible: island.connView === "wifi" && island.pendingSsid.length > 0
-                                                    width: parent.width
-                                                    height: 30
-                                                    radius: Colors.controlRadius
-                                                    color: Colors.card
-                                                    border.width: 1
-                                                    border.color: Colors.hairline
-
-                                                    Text {
-                                                        id: pwBack
-                                                        anchors.left: parent.left
-                                                        anchors.leftMargin: 8
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: "\uf060"
-                                                        font.family: "Maple Mono NF"
-                                                        font.pixelSize: 14
-                                                        color: pwBackHover.containsMouse ? Colors.accent : Colors.muted
-
-                                                        MouseArea {
-                                                            id: pwBackHover
-                                                            anchors.fill: parent
-                                                            anchors.margins: -6
-                                                            hoverEnabled: true
-                                                            onClicked: {
-                                                                island.pendingSsid = ""
-                                                                pwInput.text = ""
-                                                            }
-                                                        }
-                                                    }
-
-                                                    Text {
-                                                        anchors.left: pwInput.left
-                                                        anchors.verticalCenter: pwInput.verticalCenter
-                                                        visible: pwInput.text.length === 0
-                                                        text: "Password for " + island.pendingSsid
-                                                        font.pixelSize: 14
-                                                        color: Colors.muted
-                                                        elide: Text.ElideRight
-                                                        width: pwInput.width
-                                                    }
-
-                                                    TextInput {
-                                                        id: pwInput
-                                                        anchors.left: pwBack.right
-                                                        anchors.leftMargin: 10
-                                                        anchors.right: pwGo.left
-                                                        anchors.rightMargin: 10
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        height: 20
-                                                        verticalAlignment: TextInput.AlignVCenter
-                                                        echoMode: TextInput.Password
-                                                        font.pixelSize: 14
-                                                        color: Colors.fg
-                                                        clip: true
-                                                        selectByMouse: true
-                                                        onAccepted: {
-                                                            shell.wifiConnect(island.pendingSsid, text)
-                                                            island.pendingSsid = ""
-                                                            text = ""
-                                                        }
-                                                    }
-
-                                                    Text {
-                                                        id: pwGo
-                                                        anchors.right: parent.right
-                                                        anchors.rightMargin: 8
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: "\uf061"
-                                                        font.family: "Maple Mono NF"
-                                                        font.pixelSize: 14
-                                                        color: pwGoHover.containsMouse ? Colors.accent : Colors.muted
-
-                                                        MouseArea {
-                                                            id: pwGoHover
-                                                            anchors.fill: parent
-                                                            anchors.margins: -6
-                                                            hoverEnabled: true
-                                                            onClicked: {
-                                                                shell.wifiConnect(island.pendingSsid, pwInput.text)
-                                                                island.pendingSsid = ""
-                                                                pwInput.text = ""
                                                             }
                                                         }
                                                     }
@@ -7940,7 +7890,7 @@ ShellRoot {
 
                 Repeater {
                     model: [
-                        { icon: "\uf023", label: "Lock", confirm: false, cmd: ["hyprlock", "--grace", "0"] },
+                        { icon: "\uf023", label: "Lock", confirm: false, cmd: ["vitrina-lock"] },
                         { icon: "\uf2f5", label: "Log out", confirm: true, cmd: ["niri", "msg", "action", "quit", "--skip-confirmation"] },
                         { icon: "\uf186", label: "Sleep", confirm: false, cmd: ["vitrina-lock-suspend"] },
                         { icon: "\uf021", label: "Restart", confirm: true, cmd: ["systemctl", "reboot"] },
