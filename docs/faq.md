@@ -5,6 +5,26 @@
 flakes only see git-tracked files. `git add -A` before rebuilding — new files
 are invisible until you do.
 
+### adding your own flake inputs
+
+add them to `flake.nix`, between the two "your own inputs" comments at the top
+of `inputs`:
+
+```nix
+foo = {
+  url = "github:owner/foo";
+  inputs.nixpkgs.follows = "nixpkgs"; # only if foo has a nixpkgs input
+};
+```
+
+every module gets `inputs`, so use it straight from your host, for example
+`imports = [ inputs.foo.nixosModules.default ];`. then run `nix flake lock`,
+commit `flake.nix` and `flake.lock`, and rebuild.
+
+`frogix-update` keeps your inputs. it takes the `flake.lock` of frogix, so
+shared packages are the versions frogix uses, and adds yours at their latest
+version. put a commit hash in the `url` to hold one still.
+
 ### the firewall
 
 `frogix.networkd.firewall` defaults to **on** (the universal default). gaming

@@ -1,17 +1,24 @@
 .pragma library
 
-/* Lyrics matching against lrclib.net. Pure functions with no shell state:
-   shell.qml calls urls() to know what to fetch and pick() to choose from the
+/* Lyrics matching. Pure functions with no shell state: shell.qml calls urls()
+   to know what to fetch from lrclib.net, extraRequest() for what to hand
+   lyrics_sources.py about the other sources, and pick() to choose from the
    combined results.
 
    lrclib is crowd-sourced: one song commonly has twenty entries covering the
    album cut, sped-up versions and remixes, and some carry a duration that
    contradicts their own timestamps. So title and artist decide whether an
    entry is the right song, and runtime decides whether its timestamps can be
-   trusted for the recording that is playing. */
+   trusted for the recording that is playing.
+
+   Word timing is preferred, but it comes from a different field (lyricsfile,
+   YAML) and a wrong one is far more noticeable than a wrong line, so it has
+   to pass stricter checks than line timing does. */
 
 /* lrclib's own exact lookup allows 2s; web players round theirs, so one more */
 const SYNC_TOLERANCE = 3
+/* word timing is only shown when the runtime agrees this closely */
+const WORD_TOLERANCE = 2
 /* a silence longer than this blanks the line instead of leaving it up */
 const LONG_GAP = 12
 const MIN_LENGTH = 30
@@ -170,6 +177,23 @@ function urls(track) {
     return out
 }
 
+/* what lyrics_sources.py searches for, or "" when it should not be asked:
+   without a runtime nothing it found could be trusted */
+function extraRequest(track) {
+    const len = Number(track.length) || 0
+    const rs = readings(track)
+    if (len <= 0 || urls(track).length === 0 || rs.length === 0)
+        return ""
+    const queries = []
+    const add = (title, artist) => {
+        if (!queries.some(q => norm(q.title) === norm(title) && norm(q.artist) === norm(artist)))
+            queries.push({ title: title, artist: artist })
+    }
+    for (const r of rs.slice(0, 2))
+        add(r.title, r.artists[0])
+    return JSON.stringify({ length: len, queries: queries })
+}
+
 function editDistance(a, b) {
     let prev = []
     for (let j = 0; j <= b.length; j++)
@@ -221,6 +245,141 @@ function artistMatch(evidence, candidate) {
     return best
 }
 
+/* a YAML scalar as lrclib's writers emit it: plain, 'single' or "double"
+   quoted, already unfolded onto one line */
+function scalar(raw) {
+    const s = raw.trim()
+    if (s[0] === "'")
+        return s.slice(1, -1).replace(/''/g, "'")
+    if (s[0] !== '"')
+        return s
+    const named = { n: "\n", t: "\t", r: "\r", "0": "\0" }
+    return s.slice(1, -1).replace(/\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)/g, (all, c) =>
+        c.length > 1 ? String.fromCodePoint(parseInt(c.slice(1), 16)) : (named[c] || c))
+}
+
+/* the lines: section of a Lyricsfile as [{ text, start_ms, words: [...] }].
+   Not a YAML parser: it reads the two levels of lists the format has. */
+function lyricsfileLines(doc) {
+    const out = []
+    let inside = false
+    let level = -1
+    let line = null
+    let item = null
+    let key = ""
+    let column = 0
+    let value = ""
+    const flush = () => {
+        if (item && key.length > 0)
+            item[key] = key === "text" ? scalar(value) : Number(value)
+        key = ""
+    }
+    for (const row of String(doc || "").split(/\r?\n/)) {
+        if (!inside) {
+            inside = /^lines:\s*$/.test(row)
+            continue
+        }
+        const m = row.match(/^( *)(- )?([a-z_]+):(?: (.*))?$/)
+        const indent = row.length - row.replace(/^ +/, "").length
+        /* deeper than the key, or blank: the rest of a folded string */
+        if (key === "text" && (row.trim().length === 0 || indent > column)) {
+            if (value.endsWith("\\") && value[0] === '"')
+                value = value.slice(0, -1) + row.trim()
+            else
+                value += " " + row.trim()
+            continue
+        }
+        if (!m) {
+            if (row.length > 0 && indent === 0)
+                break
+            continue
+        }
+        if (indent === 0 && !m[2])
+            break
+        flush()
+        if (m[2]) {
+            if (level < 0)
+                level = indent
+            if (indent === level) {
+                line = { words: [] }
+                out.push(line)
+                item = line
+            } else if (line) {
+                item = {}
+                line.words.push(item)
+            }
+        } else if (line && indent === level + 2) {
+            item = line
+        }
+        column = indent + (m[2] ? 2 : 0)
+        if (m[3] === "text" || m[3] === "start_ms") {
+            key = m[3]
+            value = m[4] || ""
+        }
+    }
+    flush()
+    return out
+}
+
+/* word timing from evenly slicing each line is generated, not listened to */
+function isEven(words) {
+    const step = words[1].time - words[0].time
+    return words.every((w, i) => i === 0 || Math.abs(w.time - words[i - 1].time - step) < 0.011)
+}
+
+/* lines like parse() returns, from an entry's lyricsfile, or null unless its
+   word timing holds together. A line whose words do not spell the line, run
+   backwards or fall outside the track loses them and lights as a whole. */
+function parseWords(entry, len) {
+    const doc = String(entry.lyricsfile || "")
+    /* no [offset:] equivalent has been seen; do not guess its direction */
+    if (!entry.hasWordSync || /^ +offset_ms: *-?[1-9]/m.test(doc))
+        return null
+    /* other sources arrive decoded, lrclib's as a YAML document */
+    const source = entry.lines || lyricsfileLines(doc).map(l => ({
+        time: l.start_ms / 1000,
+        text: l.text,
+        words: l.words.map(w => ({ time: w.start_ms / 1000, text: String(w.text || "").trim(), space: /\s$/.test(w.text) }))
+    }))
+    const out = []
+    let sung = 0
+    let worded = 0
+    let long = 0
+    let even = 0
+    for (const l of source) {
+        const text = String(l.text || "").replace(/\s+/g, " ").trim()
+        const time = l.time
+        if (!(time >= 0))
+            return null
+        let words = l.words.filter(w => w.text.length > 0)
+        const spelled = words.map(w => w.text).join("").replace(/\s/g, "") === text.replace(/\s/g, "")
+        const ordered = words.every((w, i) => w.time >= (i > 0 ? words[i - 1].time : time - 1) && w.time <= len + 1)
+        const stacked = words.length > 2 && words[0].time === words[words.length - 1].time
+        if (!spelled || !ordered || stacked)
+            words = []
+        if (text.length > 0) {
+            sung++
+            if (words.length > 0)
+                worded++
+            if (words.length > 3) {
+                long++
+                if (isEven(words))
+                    even++
+            }
+        }
+        out.push({ time: time, text: text, words: words })
+    }
+    if (sung < 2 || worded < sung * 0.8 || even > long / 2)
+        return null
+    return out.sort((a, b) => a.time - b.time)
+}
+
+/* share of a's lines that start within 2s of one of b's */
+function agreement(a, b) {
+    const hits = a.filter(t => b.some(u => Math.abs(t - u) <= 2))
+    return a.length > 0 ? hits.length / a.length : 0
+}
+
 function median(list) {
     const s = list.slice().sort((a, b) => a - b)
     return s[Math.floor(s.length / 2)]
@@ -250,7 +409,18 @@ function parseResponses(text) {
     return { entries: entries, answered: answered }
 }
 
-/* { synced, lines: [{ time, text }] }, or null when nothing is the same song.
+/* whether an entry that does not say what song it is has the words of one
+   that does */
+function corroborated(entry, known) {
+    const sung = (entry.lines || []).map(l => squash(l.text)).filter(t => t.length > 0)
+    return sung.length > 0 && known.length > 0 && sung.filter(t => known.indexOf(t) >= 0).length >= sung.length * 0.6
+}
+
+function untimed(lines) {
+    return lines.map(l => ({ time: l.time, text: l.text, words: [] }))
+}
+
+/* { synced, worded, lines: [{ time, text, words }] }, or null when nothing is the same song.
    synced is false when the song is right but no entry fits this recording. */
 function pick(track, entries) {
     const len = Number(track.length) || 0
@@ -259,7 +429,10 @@ function pick(track, entries) {
     const album = norm(track.album)
     const timed = []
     let loose = null
-    for (const e of entries) {
+    /* all the text known to be this song's, for corroborated() */
+    let known = ""
+    const ordered = entries.filter(e => !e.unverified).concat(entries.filter(e => e.unverified))
+    for (const e of ordered) {
         const core = coreTitle(e.trackName)
         let title = 0
         let artist = 0
@@ -273,16 +446,20 @@ function pick(track, entries) {
                 exact = norm(r.title) === norm(cleanTitle(e.trackName))
             }
         }
-        if (title === 0 || artist === 0)
+        if (title === 0 || artist === 0 || (e.unverified && !corroborated(e, known)))
             continue
+        if (!e.unverified && title === 2 && artist === 2)
+            known += squash(e.plainLyrics || String(e.syncedLyrics || "").replace(/\[[^\]]*\]/g, "") || (e.lines || []).map(l => l.text).join(""))
         const off = len > 0 && e.duration > 0 ? Math.abs(len - e.duration) : Infinity
-        const lines = parse(e.syncedLyrics)
+        const fits = off <= SYNC_TOLERANCE && versionTags(e.trackName).join() === tags
+        const worded = fits && off <= WORD_TOLERANCE && title === 2 && artist === 2 ? parseWords(e, len) : null
+        const lines = worded || (e.lines ? untimed(e.lines) : parse(e.syncedLyrics))
         const sung = lines.filter(l => l.text.length > 0)
         const score = (exact ? 0 : 2) + (2 - title) * 2 + (2 - artist) * 2 + (album.length > 0 && norm(e.albumName) !== album ? 1 : 0)
         /* lines past the end of the track mean the entry was timed to another
            recording, whatever duration it claims */
-        if (off <= SYNC_TOLERANCE && sung.length > 1 && sung[sung.length - 1].time <= len + 1 && versionTags(e.trackName).join() === tags) {
-            timed.push({ score: score + off, lines: lines, first: sung[0].time, last: sung[sung.length - 1].time })
+        if (fits && sung.length > 1 && sung[sung.length - 1].time <= len + 1) {
+            timed.push({ score: score + off, lines: lines, worded: worded !== null, starts: sung.map(l => l.time), first: sung[0].time, last: sung[sung.length - 1].time })
             continue
         }
         /* nothing vouches for the recording here, so be strict on the names */
@@ -301,9 +478,15 @@ function pick(track, entries) {
         for (const t of timed)
             t.score += Math.min(6, Math.abs(t.first - first)) + Math.min(6, Math.abs(t.last - last) / 2)
         timed.sort((a, b) => a.score - b.score)
-        return { synced: true, lines: withGaps(timed[0].lines) }
+        /* a word-timed entry also has to agree line by line with the typical
+           other entry, or it was timed to another edit of the same length */
+        const best = timed.find(t => t.worded && (timed.length < 3 || median(timed.filter(u => u !== t).map(u => agreement(t.starts, u.starts))) >= 0.5))
+        if (best)
+            return { synced: true, worded: true, lines: withGaps(best.lines) }
+        /* word timing that was not trusted is not shown */
+        return { synced: true, worded: false, lines: withGaps(untimed(timed[0].lines)) }
     }
-    return loose ? { synced: false, lines: loose.lines } : null
+    return loose ? { synced: false, worded: false, lines: loose.lines } : null
 }
 
 /* LRC to sorted { time, text }. A row may carry several leading [mm:ss.xx]
@@ -336,7 +519,7 @@ function parse(raw) {
                 const end = i + 1 < tags.length ? tags[i + 1].index : head[2].length
                 const w = head[2].slice(tags[i].index + tags[i].match.length, end).trim()
                 if (w.length > 0)
-                    words.push({ time: Math.max(0, parseInt(tags[i].mm) * 60 + parseFloat(tags[i].ss + "." + (tags[i].frac || "0")) - offset), text: w })
+                    words.push({ time: Math.max(0, parseInt(tags[i].mm) * 60 + parseFloat(tags[i].ss + "." + (tags[i].frac || "0")) - offset), text: w, space: true })
             }
         } catch (e) {
             words = []
@@ -352,7 +535,7 @@ function parse(raw) {
                by the same delta from the first stamp rather than staying put */
             const delta = lineTime - stampTime(stamps[0])
             out.push({ time: lineTime, text: line,
-                       words: words.map(w => ({ time: Math.max(0, w.time + delta), text: w.text })) })
+                       words: words.map(w => ({ time: Math.max(0, w.time + delta), text: w.text, space: w.space })) })
         }
     }
     out.sort((a, b) => a.time - b.time)
@@ -372,8 +555,11 @@ function withGaps(lines) {
             continue
         }
         out.push(l)
-        if (next - l.time > LONG_GAP)
-            out.push({ time: l.time + Math.min(LONG_GAP - 3, Math.max(5, l.text.length * 0.12)), text: "" })
+        if (next - l.time > LONG_GAP) {
+            /* never blank a line while its words are still being sung */
+            const sungUntil = l.words && l.words.length > 0 ? l.words[l.words.length - 1].time + 3 : 0
+            out.push({ time: Math.max(sungUntil, l.time + Math.min(LONG_GAP - 3, Math.max(5, l.text.length * 0.12))), text: "" })
+        }
     }
     return out
 }
@@ -383,6 +569,39 @@ function indexAt(lines, pos) {
     for (let i = 0; i < lines.length && lines[i].time <= pos; i++)
         idx = i
     return idx
+}
+
+/* the start of a line's text up to the last word sung at pos, or null when
+   the line has no word timing */
+function sungText(line, pos) {
+    if (!line || !line.words || line.words.length === 0)
+        return null
+    const lit = wordIndexAt(line, pos)
+    let end = 0
+    for (let i = 0; i <= lit; i++) {
+        const at = line.text.indexOf(line.words[i].text, end)
+        if (at >= 0)
+            end = at + line.words[i].text.length
+    }
+    return line.text.slice(0, end)
+}
+
+/* a line's words grouped so that wrapping never splits one: syllables that
+   touch stay together, except in scripts written without spaces */
+function wordGroups(words) {
+    const unspaced = /[\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/
+    const out = []
+    let joined = false
+    for (let i = 0; i < words.length; i++) {
+        const w = words[i]
+        const part = { text: w.text, space: w.space, index: i }
+        if (joined && !unspaced.test(w.text.charAt(0)))
+            out[out.length - 1].push(part)
+        else
+            out.push([part])
+        joined = !w.space && !unspaced.test(w.text.charAt(w.text.length - 1))
+    }
+    return out
 }
 
 /* how many leading words of a line are lit at pos. -1 for no word timing

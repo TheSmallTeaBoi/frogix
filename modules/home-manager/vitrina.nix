@@ -579,6 +579,12 @@ let
     text = "exec ${pkgs.python3.interpreter} ${./vitrina/about.py}";
   };
 
+  # vitrina/lyrics_sources.py, for lyrics lrclib has no word timing for
+  vitrina-lyrics = pkgs.writeShellApplication {
+    name = "vitrina-lyrics";
+    text = ''exec ${pkgs.python3.interpreter} ${./vitrina/lyrics_sources.py} "$@"'';
+  };
+
   # removable drives for vitrina/Drives.qml. a disk with anything mounted
   # outside the places udisks uses belongs to the system and is left out.
   vitrina-drives = pkgs.writeShellApplication {
@@ -847,6 +853,24 @@ in
       };
     };
 
+  options.frogix."vitrina".extraLyrics =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        When lrclib.net has no word-by-word timing for a song, also ask
+        NetEase, Kugou, the AMLL TTML database (on GitHub) and BetterLyrics.
+        Each is sent the song's title and artist. Turn it off to use lrclib
+        only.
+      '';
+    }
+    // {
+      ui = {
+        displayName = "More lyrics sources";
+        summary = "Ask other services for word timing";
+      };
+    };
+
   options.frogix."vitrina".workspaceIcons =
     lib.mkOption {
       type = lib.types.listOf (
@@ -1019,6 +1043,7 @@ in
       vitrina-walcycle
       vitrina-wallpapers
       vitrina-about
+      vitrina-lyrics
       vitrina-drives
       vitrina-sysstats
     ];
@@ -1080,7 +1105,7 @@ in
       source = pkgs.runCommand "vitrina-config" { nativeBuildInputs = [ pkgs.qt6.qtshadertools ]; } ''
         cp -r ${./vitrina} $out
         chmod -R u+w $out
-        rm $out/about.py
+        rm $out/about.py $out/lyrics_sources.py
         for f in $out/shaders/*.frag; do
           qsb --glsl "100 es,120,150" --hlsl 50 --msl 12 -o "$f.qsb" "$f"
         done

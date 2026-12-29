@@ -56,6 +56,17 @@ Column {
     }
 
     SetGroup {
+        title: "Lyrics"
+
+        PrefToggle {
+            host: root.host
+            pref: "vitrina.extraLyrics"
+            title: "More lyrics sources"
+            note: "Sends song titles to NetEase, Kugou, BetterLyrics and GitHub"
+        }
+    }
+
+    SetGroup {
         title: "Speakers and headphones"
 
         Volume {

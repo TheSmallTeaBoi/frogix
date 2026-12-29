@@ -2,6 +2,11 @@
   description = "Me when the linux";
 
   inputs = {
+    # your own inputs go here (docs/faq.md): frogix never edits between these
+    # two comments, so updates merge cleanly
+
+    # end of your own inputs
+
     # NixOS official package source, using the unstable branch here
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

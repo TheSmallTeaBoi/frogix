@@ -76,6 +76,8 @@ The flake wires flake-input NixOS modules (`home-manager`, `sops-nix`,
 `musnix`, `niri-nix`, `infract`, `nix-index-database`) in `hostModules` in
 `flake.nix`. A new flake input that provides a NixOS module goes there; one
 that provides a home-manager module goes in `modules/home-manager/default.nix`.
+Never put one between the "your own inputs" comments in `flake.nix`: that spot
+is for forks, and `frogix-update` merges around it.
 
 ## The `frogix.*` option contract
 

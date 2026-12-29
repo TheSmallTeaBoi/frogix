@@ -11,19 +11,95 @@ let
   # clean flake builds expose the git commit in inputs.self.rev; dirty trees
   # omit it, so fall back to empty string and rely on last-seen-upstream-rev.
   builtRev = inputs.self.rev or "";
-  changelogFile = ../../CHANGELOG.md;
+  localChangelog = ../../CHANGELOG.md;
+  # Raw file URL for https repos; ssh/other URLs fetch via git instead.
+  upstreamRaw =
+    let
+      url = lib.removeSuffix ".git" cfg.repoUrl;
+    in
+    lib.optionalString (lib.hasPrefix "https://" url) "${url}/raw/${cfg.branch}/CHANGELOG.md";
 
   frogix-changelog = pkgs.writeShellApplication {
     name = "frogix-changelog";
     runtimeInputs = with pkgs; [
       coreutils
+      curl
       gawk
+      git
     ];
     text = ''
-      CHANGELOG_FILE="${changelogFile}"
+      REPO_URL=${lib.escapeShellArg cfg.repoUrl}
+      BRANCH=${lib.escapeShellArg cfg.branch}
+      RAW_URL=${lib.escapeShellArg upstreamRaw}
+      LOCAL_CHANGELOG="${localChangelog}"
       STATE_DIR="''${XDG_STATE_HOME:-$HOME/.local/state}/frogix"
       STATE_FILE="$STATE_DIR/last-seen-changelog"
+      CACHE_FILE="$STATE_DIR/upstream-changelog.md"
+      CACHE_TIME="$STATE_DIR/upstream-changelog.fetched"
+      CHANGELOG_FILE="$LOCAL_CHANGELOG"
 
+      # Fetch the changelog from upstream, not the copy baked into this build:
+      # entries should show up after the daily check, not after a rebuild.
+      # The shell hook reads the cache only, so opening a shell stays offline.
+      refresh_changelog() {
+        if [ -n "$RAW_URL" ]; then
+          tmp="$(mktemp)" || return 1
+          if timeout 15 curl -fsSL --max-time 15 "$RAW_URL" -o "$tmp" 2>/dev/null && grep -q '^## ' "$tmp"; then
+            mkdir -p "$STATE_DIR"
+            mv "$tmp" "$CACHE_FILE"
+            date +%s > "$CACHE_TIME"
+            return 0
+          fi
+          rm -f "$tmp"
+        fi
+        # git fallback for ssh (or otherwise non-https) repo URLs
+        tmpdir="$(mktemp -d)" || return 1
+        if GIT_TERMINAL_PROMPT=0 timeout 30 git init -q --bare "$tmpdir/repo" 2>/dev/null \
+           && GIT_TERMINAL_PROMPT=0 timeout 30 git -C "$tmpdir/repo" fetch --quiet --depth 1 --no-tags "$REPO_URL" "$BRANCH" 2>/dev/null \
+           && git -C "$tmpdir/repo" show "FETCH_HEAD:CHANGELOG.md" > "$tmpdir/changelog.md" 2>/dev/null \
+           && grep -q '^## ' "$tmpdir/changelog.md"; then
+          mkdir -p "$STATE_DIR"
+          mv "$tmpdir/changelog.md" "$CACHE_FILE"
+          date +%s > "$CACHE_TIME"
+          rm -rf "$tmpdir"
+          return 0
+        fi
+        rm -rf "$tmpdir"
+        return 1
+      }
+
+      resolve_changelog() {
+        if [ -f "$CACHE_FILE" ]; then
+          CHANGELOG_FILE="$CACHE_FILE"
+        else
+          CHANGELOG_FILE="$LOCAL_CHANGELOG"
+        fi
+      }
+
+      refresh_if_stale() {
+        fetched=0
+        [ -f "$CACHE_TIME" ] && fetched="$(cat "$CACHE_TIME" 2>/dev/null || echo 0)"
+        [ -z "$fetched" ] && fetched=0
+        case "$fetched" in *[!0-9]*) fetched=0 ;; esac
+        if [ ! -f "$CACHE_FILE" ] || [ $(( $(date +%s) - fetched )) -ge 3600 ]; then
+          refresh_changelog || true
+        fi
+        resolve_changelog
+      }
+
+      cmd="''${1:-unread}"
+      if [ "$cmd" = "--refresh" ]; then
+        refresh_changelog || true
+        exit 0
+      fi
+      case "$cmd" in
+        --all|all|unread|--unread)
+          refresh_if_stale
+          ;;
+        *)
+          resolve_changelog
+          ;;
+      esac
       latest_heading="$(awk '/^## / { print; exit }' "$CHANGELOG_FILE")"
 
       print_unread() {
@@ -46,7 +122,6 @@ let
         ' "$CHANGELOG_FILE"
       }
 
-      cmd="''${1:-unread}"
       case "$cmd" in
         --all|all)
           cat "$CHANGELOG_FILE"
@@ -112,12 +187,14 @@ let
           ;;
         -h|--help|help)
           cat <<'EOF'
-      Usage: frogix-changelog [unread | --all | --ack | --summary]
+      Usage: frogix-changelog [unread | --all | --ack | --summary | --refresh]
 
         unread      Show changelog entries added since you last read them and mark as read (default)
+                    (fetches from upstream first if the cache is stale)
         --all       Show the full frogix changelog
         --ack       Mark the current changelog as read without printing
         --summary   Print a compact one-line-per-entry reminder if anything is unread
+        --refresh   Fetch the changelog from upstream now; used by the update timer
       EOF
           ;;
         *)
@@ -309,11 +386,14 @@ let
       git
       gnugrep
       gnused
+      nix
     ];
     text = ''
       REPO_URL=${lib.escapeShellArg cfg.repoUrl}
       BRANCH=${lib.escapeShellArg cfg.branch}
       DEFAULT_REPO_DIR=${lib.escapeShellArg "${config.home.homeDirectory}/frogix"}
+      # whoever maintains flake.lock must not have it replaced by upstream's
+      OWNS_LOCK=${if cfg.updatePackages then "1" else "0"}
       # a private ref, so the user's own remotes and branches stay untouched
       UPSTREAM=refs/frogix/upstream
 
@@ -324,10 +404,13 @@ let
 
       Safely update a frogix fork or clone (default: $DEFAULT_REPO_DIR) from
       $REPO_URL ($BRANCH):
-        1. Fails if any file outside hosts/ was changed, committed or not.
+        1. Fails if any file outside hosts/ was changed, committed or not. Your
+           own flake inputs are fine once flake.nix and flake.lock are committed.
         2. Stashes uncommitted hosts/ changes (including untracked/staged files).
         3. Merges upstream. Under hosts/, your version wins any conflict.
-        4. Re-applies the stashed hosts/ changes and stages hosts/ for flakes.
+        4. If you have your own flake inputs, takes upstream's flake.lock and
+           adds them to it at their latest version.
+        5. Re-applies the stashed hosts/ changes and stages hosts/ for flakes.
       EOF
           exit 0
           ;;
@@ -395,7 +478,7 @@ let
         for p in "''${bad_paths[@]}"; do
           printf '  - %s\n' "$p" >&2
         done
-        printf 'Revert or commit/handle those changes manually before running frogix-update.\n' >&2
+        printf 'Commit them if they are your own inputs in flake.nix and flake.lock; revert anything else.\n' >&2
         exit 1
       fi
 
@@ -430,12 +513,27 @@ let
         exit 1
       fi
 
+      merge_by_hand() {
+        printf 'Merge by hand instead, resolving any conflicts:\n' >&2
+        printf '  git -C %q fetch %q %q\n' "$REPO_DIR" "$REPO_URL" "$BRANCH" >&2
+        printf '  git -C %q merge -X no-renames FETCH_HEAD\n' "$REPO_DIR" >&2
+      }
+
       # Changes the user committed outside hosts/ can conflict with upstream in
-      # ways only they can judge.
+      # ways only they can judge. Their own flake inputs are the exception:
+      # flake.nix merges as text and flake.lock is made again from upstream's.
       bad_commits=()
+      own_inputs=0
       while IFS= read -r -d "" p; do
         case "$p" in
           hosts/*|hosts) ;;
+          flake.nix|flake.lock)
+            if [ "$OWNS_LOCK" -eq 1 ]; then
+              bad_commits+=("$p")
+            else
+              own_inputs=1
+            fi
+            ;;
           *) bad_commits+=("$p") ;;
         esac
       done < <(repo diff --no-renames --name-only -z "$base" HEAD)
@@ -445,9 +543,7 @@ let
         for p in "''${bad_commits[@]}"; do
           printf '  - %s\n' "$p" >&2
         done
-        printf 'Merge by hand instead, resolving any conflicts:\n' >&2
-        printf '  git -C %q fetch %q %q\n' "$REPO_DIR" "$REPO_URL" "$BRANCH" >&2
-        printf '  git -C %q merge -X no-renames FETCH_HEAD\n' "$REPO_DIR" >&2
+        merge_by_hand
         exit 1
       fi
 
@@ -514,8 +610,37 @@ let
       # rewriting them would need a force-push. Rename detection is
       # off because git would apply upstream template changes to a host that was
       # renamed from the template.
+      merge_message="Merge upstream frogix (''${remote_rev:0:7})"
+      flake_conflict=0
+
+      # Upstream's lock keeps every shared package at the version frogix was
+      # tested with; `nix flake lock` only adds the inputs missing from it.
+      merge_own_inputs() {
+        repo merge -q --no-commit --no-ff -X no-renames -m "$merge_message" "$UPSTREAM" >/dev/null || true
+        [ -f "$git_dir/MERGE_HEAD" ] || return 1
+        repo checkout -q "$UPSTREAM" -- flake.lock || return 1
+        if [ -n "$(repo ls-files --unmerged -- flake.nix)" ]; then
+          flake_conflict=1
+          return 1
+        fi
+        if has_conflicts; then
+          keep_mine ours || return 1
+        fi
+        printf 'Adding your own inputs to flake.lock...\n'
+        nix --extra-experimental-features 'nix-command flakes' flake lock "$REPO_DIR" || return 1
+        repo add -- flake.lock || return 1
+        # like a plain `git merge`, which does not run the pre-commit hook
+        repo commit -q --no-verify --no-edit || return 1
+        printf '  shared packages are at the versions frogix uses, your own inputs at their latest\n'
+      }
+
       update_upstream() {
-        repo merge -q --no-edit -X no-renames -m "Merge upstream frogix (''${remote_rev:0:7})" "$UPSTREAM" >/dev/null && return 0
+        if [ "$own_inputs" -eq 1 ]; then
+          merge_own_inputs && return 0
+          repo merge --abort >/dev/null 2>&1 || true
+          return 1
+        fi
+        repo merge -q --no-edit -X no-renames -m "$merge_message" "$UPSTREAM" >/dev/null && return 0
         if has_conflicts && keep_mine ours && repo commit -q --no-edit; then
           return 0
         fi
@@ -527,6 +652,10 @@ let
       if ! update_upstream; then
         printf 'frogix-update: update failed; restoring hosts/ changes.\n' >&2
         restore_stash || true
+        if [ "$flake_conflict" -eq 1 ]; then
+          printf 'frogix-update: you and upstream changed the same lines of flake.nix.\n' >&2
+          merge_by_hand
+        fi
         exit 1
       fi
 
@@ -571,8 +700,8 @@ in
         default = config.frogix.enable;
         description = ''
           periodically check upstream frogix for new commits and surface unread
-          CHANGELOG.md entries after a rebuild (desktop notifications, terminal
-          shell hook, and the frogix-update / frogix-update-check /
+          CHANGELOG.md entries fetched from upstream (desktop notifications,
+          terminal shell hook, and the frogix-update / frogix-update-check /
           frogix-changelog commands)
         '';
       }
@@ -589,7 +718,7 @@ in
       lib.mkOption {
         type = lib.types.str;
         default = "https://github.com/thesmallteaboi/frogix.git";
-        description = "git URL of upstream frogix: polled for new commits and merged by frogix-update. Leave it alone on a fork; it is not the address of your own repository";
+        description = "git URL of upstream frogix: polled for new commits, merged by frogix-update, and the changelog is fetched from it. Leave it alone on a fork; it is not the address of your own repository";
       }
       // {
         ui = {
@@ -618,8 +747,9 @@ in
         description = ''
           offer to update flake.lock, and with it every package, in the Settings
           app. Only for whoever maintains the repository: packages normally arrive
-          with frogix updates, and frogix-update refuses to merge over a changed
-          flake.lock
+          with frogix updates, and frogix-update puts the shared ones back to
+          upstream's versions. With this on it refuses to merge over your
+          flake.nix and flake.lock commits instead
         '';
       }
       // {
@@ -691,6 +821,7 @@ in
         Type = "oneshot";
         ExecStart = [
           (lib.getExe frogix-update-check)
+          "${lib.getExe frogix-changelog} --refresh"
         ]
         ++ lib.optional hasUpdater "${lib.getExe frogix-upgrade} check";
       };

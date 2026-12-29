@@ -4706,8 +4706,8 @@ false
 
 
 periodically check upstream frogix for new commits and surface unread
-CHANGELOG.md entries after a rebuild (desktop notifications, terminal
-shell hook, and the frogix-update / frogix-update-check /
+CHANGELOG.md entries fetched from upstream (desktop notifications,
+terminal shell hook, and the frogix-update / frogix-update-check /
 frogix-changelog commands)
 
 
@@ -4796,7 +4796,7 @@ string
 
 
 
-git URL of upstream frogix: polled for new commits and merged by frogix-update. Leave it alone on a fork; it is not the address of your own repository
+git URL of upstream frogix: polled for new commits, merged by frogix-update, and the changelog is fetched from it. Leave it alone on a fork; it is not the address of your own repository
 
 
 
@@ -4842,8 +4842,9 @@ true
 
 offer to update flake.lock, and with it every package, in the Settings
 app. Only for whoever maintains the repository: packages normally arrive
-with frogix updates, and frogix-update refuses to merge over a changed
-flake.lock
+with frogix updates, and frogix-update puts the shared ones back to
+upstream’s versions. With this on it refuses to merge over your
+flake.nix and flake.lock commits instead
 
 
 
@@ -4948,6 +4949,31 @@ false
 
 
 
+## frogix.vitrina.extraLyrics
+
+
+
+When lrclib.net has no word-by-word timing for a song, also ask
+NetEase, Kugou, the AMLL TTML database (on GitHub) and BetterLyrics.
+Each is sent the song’s title and artist. Turn it off to use lrclib
+only.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+
 ## frogix.vitrina.workspaceIcons
 
 
@@ -4971,8 +4997,6 @@ icons for games, code, chat, video, music, mail, documents, pictures, web, termi
 
 ## frogix.vitrina.workspaceIcons.*.apps
 
-
-
 app ids, where * stands for anything, or title:text for a window title containing text
 
 
@@ -4992,6 +5016,8 @@ list of string
 
 
 ## frogix.vitrina.workspaceIcons.*.icon
+
+
 
 a glyph of Maple Mono NF
 

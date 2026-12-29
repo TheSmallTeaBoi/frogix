@@ -23,6 +23,7 @@ let
     "look.floatingBar"
     "look.reduceMotion"
     "look.idleMotion"
+    "vitrina.extraLyrics"
     "daylight.nightLight"
     "daylight.warmth"
     "input.mouse.speed"

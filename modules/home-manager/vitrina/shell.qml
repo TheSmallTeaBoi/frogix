@@ -2603,6 +2603,8 @@ ShellRoot {
     /* playhead in seconds, for the word-by-word lighting in LyricsView */
     property real lyricPos: 0
     readonly property string lyricLine: (isPlaying && lyricsSynced && lyricIndex >= 0 && lyricIndex < lyrics.length) ? lyrics[lyricIndex].text : ""
+    /* how much of lyricLine has been sung, null without word timing */
+    readonly property var lyricSung: lyricLine.length > 0 ? Lyrics.sungText(lyrics[lyricIndex], lyricPos) : null
 
     function clearAll() {
         const vals = []
@@ -2711,7 +2713,8 @@ ShellRoot {
        moves the highlighted line */
     Timer {
         id: lyricTick
-        interval: 250
+        /* a quarter second is fine for lines but visibly late for words */
+        interval: shell.lyricSung !== null ? 50 : 250
         running: shell.lyricsSynced && (shell.isPlaying || shell.islandExpanded)
         repeat: true
         triggeredOnStart: true
@@ -2834,9 +2837,9 @@ ShellRoot {
                     return
                 }
                 const found = Lyrics.pick(lyricsProc.track, res.entries)
-                shell.lyricIndex = -1
-                shell.lyricsSynced = found !== null && found.synced
-                shell.lyrics = found ? found.lines : []
+                shell.showLyrics(found)
+                if ((found === null || !found.worded) && shell.pref("vitrina.extraLyrics") === true)
+                    shell.fetchExtraLyrics(lyricsProc.track, res.entries, found)
             }
         }
         onExited: {
@@ -2845,6 +2848,57 @@ ShellRoot {
                 Qt.callLater(shell.fetchLyrics)
             }
         }
+    }
+
+    /* the sources besides lrclib, asked only when it has no word timing */
+    Process {
+        id: extraLyricsProc
+        property var track: null
+        property var entries: []
+        property var shown: null
+        property var next: null
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (extraLyricsProc.track !== shell.lyricsTrack || extraLyricsProc.next !== null)
+                    return
+                const extra = Lyrics.parseResponses(this.text).entries
+                const found = Lyrics.pick(extraLyricsProc.track, extraLyricsProc.entries.concat(extra))
+                const shown = extraLyricsProc.shown
+                /* only worth swapping in if it is better timed */
+                if (found !== null && (found.worded || shown === null || (found.synced && !shown.synced)))
+                    shell.showLyrics(found)
+            }
+        }
+        onExited: {
+            if (next !== null)
+                Qt.callLater(() => {
+                    const n = next
+                    next = null
+                    shell.fetchExtraLyrics(n.track, n.entries, n.shown)
+                })
+        }
+    }
+
+    function fetchExtraLyrics(track, entries, shown) {
+        const request = Lyrics.extraRequest(track)
+        if (request.length === 0 || track !== lyricsTrack)
+            return
+        if (extraLyricsProc.running) {
+            extraLyricsProc.next = { track: track, entries: entries, shown: shown }
+            extraLyricsProc.running = false
+            return
+        }
+        extraLyricsProc.track = track
+        extraLyricsProc.entries = entries
+        extraLyricsProc.shown = shown
+        extraLyricsProc.command = ["vitrina-lyrics", request]
+        extraLyricsProc.running = true
+    }
+
+    function showLyrics(found) {
+        lyricIndex = -1
+        lyricsSynced = found !== null && found.synced
+        lyrics = found ? found.lines : []
     }
 
     /* browsers publish a new title before the matching duration, and flick
@@ -3520,6 +3574,8 @@ ShellRoot {
             property bool hasPlayer: shell.hasPlayer
             property bool isPlaying: shell.isPlaying
             property bool hasUnread: shell.hasUnread
+            /* a playing song takes the clock's place in the pill */
+            readonly property bool songShown: hasPlayer && isPlaying && (shell.trackName.length > 0 || shell.lyricLine.length > 0)
 
             function toggleExpand() {
                 expanded = !expanded
@@ -3635,8 +3691,9 @@ ShellRoot {
                         readonly property bool notifExpanded: notifRow.active && notifHoverHandler.hovered
                         readonly property bool miniActive: miniPlayerOpen && !island.expanded && !notifRow.active && island.hasPlayer
                         readonly property bool open: island.expanded
-                        width: island.expanded ? 740 : (morph.notifExpanded ? 380 : (morph.miniActive ? Math.max(344, headRow.width + 28) : (notifRow.active ? notifRow.width + 28 : headRow.width + 28)))
-                        height: island.expanded ? Math.min(cols.implicitHeight + cols.y + 20, island.panelMaxH) : (morph.notifExpanded ? Math.min(notifExpandedCard.implicitHeight + 24, 240) : (morph.miniActive ? Colors.barHeight + 56 : Colors.barHeight))
+                        readonly property bool miniLyrics: miniActive && shell.lyrics.length > 0
+                        width: island.expanded ? 740 : (morph.notifExpanded ? 380 : (morph.miniActive ? Math.max(morph.miniLyrics ? 580 : 344, headRow.width + 28) : (notifRow.active ? notifRow.width + 28 : headRow.width + 28)))
+                        height: island.expanded ? Math.min(cols.implicitHeight + cols.y + 20, island.panelMaxH) : (morph.notifExpanded ? Math.min(notifExpandedCard.implicitHeight + 24, 240) : (morph.miniActive ? Colors.barHeight + miniPlayerCard.height + 12 : Colors.barHeight))
                         radius: (morph.open || morph.notifExpanded || morph.miniActive) ? Colors.panelRadius : Colors.barHeight / 2
                         topLeftRadius: shell.floatingBar ? radius : 0
                         topRightRadius: shell.floatingBar ? radius : 0
@@ -3817,10 +3874,40 @@ ShellRoot {
                         verticalAlignment: Text.AlignVCenter
                         text: shell.lyricLine
                         textFormat: Text.PlainText
-                        color: Colors.alpha(Colors.accent, "d9")
+                        /* with word timing this is the unsung part, and the
+                           sung part is drawn over it */
+                        color: shell.lyricSung !== null ? Colors.fg : Colors.alpha(Colors.accent, "d9")
                         font.pixelSize: 14
                         font.family: Look.boldFont
                         font.weight: Font.Bold
+
+                        TextMetrics {
+                            id: sungMetrics
+                            font: lyricText.font
+                            text: shell.lyricSung ?? ""
+                        }
+
+                        /* the same text clipped, so both stay glyph for glyph
+                           in place */
+                        Item {
+                            width: sungMetrics.advanceWidth
+                            height: parent.height
+                            visible: shell.lyricSung !== null
+                            clip: true
+
+                            Behavior on width {
+                                NumberAnimation { duration: Motion.quick }
+                            }
+
+                            Text {
+                                height: parent.height
+                                verticalAlignment: Text.AlignVCenter
+                                text: lyricText.text
+                                textFormat: Text.PlainText
+                                color: Colors.accent
+                                font: lyricText.font
+                            }
+                        }
                     }
 
                     /* restart per line (not per text value) so a repeated
@@ -3874,7 +3961,7 @@ ShellRoot {
                 }
 
                 Rectangle {
-                    visible: (island.activePlayer !== null && island.activePlayer.art.length > 0 && !island.expanded) || trackTitleText.visible || lyricArea.visible
+                    visible: !island.songShown && ((island.activePlayer !== null && island.activePlayer.art.length > 0 && !island.expanded) || trackTitleText.visible || lyricArea.visible)
                     width: 1
                     height: 11
                     radius: 0.5
@@ -3890,6 +3977,7 @@ ShellRoot {
                     readonly property bool unread: island.hasUnread && !island.expanded
                     signal ripple()
                     signal settle()
+                    visible: !island.songShown
                     height: parent.height
                     onUnreadChanged: if (!unread) settle()
 
@@ -3960,12 +4048,23 @@ ShellRoot {
                 Text {
                     id: dateText
                     text: Qt.formatDateTime(clk.date, "ddd d")
+                    visible: !island.songShown
                     color: Colors.muted
                     font.pixelSize: 13
                     font.family: Look.boldFont
                     font.weight: Font.Bold
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
+                }
+
+                /* stands in for the clock's unread ripple while a song hides it */
+                Rectangle {
+                    visible: island.songShown && clockText.unread
+                    width: 7
+                    height: 7
+                    radius: 3.5
+                    color: Colors.accent
+                    anchors.verticalCenter: parent.verticalCenter
                 }
 
                 Text {
@@ -4321,7 +4420,7 @@ ShellRoot {
                     x: 12
                     y: Colors.barHeight
                     width: morph.width - 24
-                    height: 44
+                    height: morph.miniLyrics ? 44 + 10 + miniLyricsView.height : 44
                     z: 2
                     opacity: morph.miniActive ? 1 : 0
                     visible: opacity > 0.01
@@ -4349,6 +4448,18 @@ ShellRoot {
                         }
                     }
 
+                    LyricsView {
+                        id: miniLyricsView
+                        y: 54
+                        width: parent.width
+                        height: implicitHeight
+                        visible: shell.lyrics.length > 0
+                        lines: shell.lyrics
+                        synced: shell.lyricsSynced
+                        currentLine: shell.lyricIndex
+                        lyricPos: shell.lyricPos
+                    }
+
                     ClippingRectangle {
                         id: miniArt
                         width: 40
@@ -4356,7 +4467,7 @@ ShellRoot {
                         radius: Colors.controlRadius
                         color: Colors.cardHover
                         anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
+                        y: 2
 
                         Image {
                             anchors.fill: parent
@@ -4382,7 +4493,7 @@ ShellRoot {
                         anchors.leftMargin: 10
                         anchors.right: miniCtls.left
                         anchors.rightMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.verticalCenter: miniArt.verticalCenter
                         spacing: 2
 
                         Text {
@@ -4407,7 +4518,7 @@ ShellRoot {
                     Row {
                         id: miniCtls
                         anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.verticalCenter: miniArt.verticalCenter
                         spacing: 10
 
                         Text {

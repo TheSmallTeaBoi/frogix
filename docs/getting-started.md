@@ -83,6 +83,8 @@ open Settings, Updates and press Update, or do the same by hand: run
 sync the fork on GitHub or add a remote.
 
 your `hosts/` directory is safe, committed or not: if upstream touched the same
-file, your version wins, and hosts you deleted stay deleted. if you changed
-anything outside `hosts/`, it stops without touching anything. for committed
-changes, it prints the git commands to merge by hand.
+file, your version wins, and hosts you deleted stay deleted.
+[your own flake inputs](faq.md#adding-your-own-flake-inputs) are kept too, once
+committed. if you changed anything else outside `hosts/`, it stops without
+touching anything. for committed changes, it prints the git commands to merge
+by hand.

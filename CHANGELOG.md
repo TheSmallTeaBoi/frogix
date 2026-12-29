@@ -3,6 +3,42 @@
 User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first.
 
+## 2026-12-29 — Songs take over the bar clock
+
+- While a song plays, its title or current lyric line replaces the time and
+  date in the bar. The clock comes back when you pause.
+- Hovering the bar pill now shows the scrolling lyrics under the mini player,
+  when the song has them.
+
+## 2026-12-29 — `frogix-update` keeps your own flake inputs
+
+- Add your own inputs between the "your own inputs" comments in `flake.nix` and
+  commit it with `flake.lock`: `frogix-update` and Settings, Updates now merge
+  them instead of refusing.
+- Shared packages always get the versions frogix uses, so a `nix flake update`
+  committed in your fork is undone by the next update. Your own inputs move to
+  their latest version; put a commit hash in the URL to hold one still.
+- With `frogix.updateNotifier.updatePackages` on, it still refuses.
+
+## 2026-12-29 — Changelog notifications fetch from upstream
+
+- `frogix-changelog` now fetches `CHANGELOG.md` from upstream (cached locally)
+  instead of only reading the copy from your current build, so new entries show
+  up after the daily update check instead of after a rebuild. The shell
+  reminder still reads the cache only, so opening a shell stays fast and
+  offline-safe.
+
+## 2026-12-29 — Lyrics prefer word-by-word timing
+
+- Vitrina now reads lrclib's word timing and lights the current line word by
+  word, in the bar and in the Media tab. It is used only when title, artist, version and
+  length (within 2s) match and the timing agrees with other entries for the
+  song; otherwise you get line timing as before.
+- When lrclib has no word timing, Vitrina also asks NetEase, Kugou, AMLL TTML
+  DB and BetterLyrics (without a key, so only songs it already has). **They are
+  sent the song's title and artist.** Turn this off with
+  `frogix.vitrina.extraLyrics` or Settings, Sound, "More lyrics sources".
+
 ## 2026-12-28 — The desktop moves a little
 
 - Every few seconds a glint crosses whatever is selected (workspaces, Settings,

@@ -77,26 +77,37 @@ Item {
                 visible: row.litWord >= 0
                 anchors.left: parent.left
                 anchors.right: parent.right
-                spacing: 5
+                /* gaps come from the words: syllables of one word touch */
+                spacing: 0
 
                 Repeater {
-                    model: wordFlow.visible ? row.modelData.words : []
+                    model: wordFlow.visible ? Lyrics.wordGroups(row.modelData.words) : []
 
-                    delegate: Text {
+                    /* one word, in as many syllables as it is timed in */
+                    delegate: Row {
+                        id: group
                         required property var modelData
-                        required property int index
-                        readonly property bool lit: index <= row.litWord
 
-                        text: modelData.text
-                        textFormat: Text.PlainText
-                        wrapMode: Text.NoWrap
-                        color: lit ? Colors.accent : Colors.fg
-                        font.pixelSize: 14
-                        font.family: lit ? Look.boldFont : Qt.application.font.family
-                        font.weight: lit ? Font.Bold : Font.Normal
+                        Repeater {
+                            model: group.modelData
 
-                        Behavior on color {
-                            ColorAnimation { duration: Motion.quick }
+                            delegate: Text {
+                                required property var modelData
+                                readonly property bool lit: modelData.index <= row.litWord
+
+                                text: modelData.text
+                                rightPadding: modelData.space ? 5 : 0
+                                textFormat: Text.PlainText
+                                wrapMode: Text.NoWrap
+                                color: lit ? Colors.accent : Colors.fg
+                                font.pixelSize: 14
+                                font.family: Look.boldFont
+                                font.weight: Font.Bold
+
+                                Behavior on color {
+                                    ColorAnimation { duration: Motion.quick }
+                                }
+                            }
                         }
                     }
                 }
