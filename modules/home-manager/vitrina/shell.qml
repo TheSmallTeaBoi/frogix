@@ -3874,9 +3874,9 @@ ShellRoot {
                         verticalAlignment: Text.AlignVCenter
                         text: shell.lyricLine
                         textFormat: Text.PlainText
-                        /* with word timing this is the unsung part, and the
-                           sung part is drawn over it */
-                        color: shell.lyricSung !== null ? Colors.fg : Colors.alpha(Colors.accent, "d9")
+                        /* with word timing the two halves below draw the line
+                           instead, and this only sizes it */
+                        color: shell.lyricSung !== null ? "transparent" : Colors.alpha(Colors.accent, "d9")
                         font.pixelSize: 14
                         font.family: Look.boldFont
                         font.weight: Font.Bold
@@ -3887,10 +3887,12 @@ ShellRoot {
                             text: shell.lyricSung ?? ""
                         }
 
-                        /* the same text clipped, so both stay glyph for glyph
-                           in place */
+                        /* the same text clipped on each side of the split, so
+                           both stay glyph for glyph in place. never one over
+                           the other: the edges underneath show as a rim */
                         Item {
-                            width: sungMetrics.advanceWidth
+                            id: sungPart
+                            width: Math.round(sungMetrics.advanceWidth)
                             height: parent.height
                             visible: shell.lyricSung !== null
                             clip: true
@@ -3905,6 +3907,24 @@ ShellRoot {
                                 text: lyricText.text
                                 textFormat: Text.PlainText
                                 color: Colors.accent
+                                font: lyricText.font
+                            }
+                        }
+
+                        Item {
+                            x: sungPart.width
+                            width: Math.max(0, lyricText.width - x)
+                            height: parent.height
+                            visible: sungPart.visible
+                            clip: true
+
+                            Text {
+                                x: -parent.x
+                                height: parent.height
+                                verticalAlignment: Text.AlignVCenter
+                                text: lyricText.text
+                                textFormat: Text.PlainText
+                                color: Colors.fg
                                 font: lyricText.font
                             }
                         }

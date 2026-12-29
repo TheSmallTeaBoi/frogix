@@ -3,6 +3,11 @@
 User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first.
 
+## 2026-12-29 — No more white rim on sung lyrics
+
+- Word-timed lyrics in the bar no longer show a thin white edge around the
+  words already sung.
+
 ## 2026-12-29 — AI agents know how to set up your machine
 
 - `AGENTS.md` now starts with instructions for agents working on your own
