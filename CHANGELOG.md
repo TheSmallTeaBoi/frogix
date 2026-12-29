@@ -3,6 +3,14 @@
 User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first.
 
+## 2026-12-29 — Discord's sidebar is no longer cut off on wide screens
+
+- In landscape, the server rail and DM/channel list now always have enough
+  room. Names and the user panel were squeezed, with the list running under the
+  chat.
+- The name above "Edit Profiles" in Discord's settings, and the selected tab on
+  profiles, no longer have their letters shaved off.
+
 ## 2026-12-29 — No more white rim on sung lyrics
 
 - Word-timed lyrics in the bar no longer show a thin white edge around the

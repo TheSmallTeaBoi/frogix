@@ -974,7 +974,7 @@ li[class*="containerDefault_"] [class*="modeSelected_"] > [class*="link_"],
 a[class*="interactiveSelected_"],
 div[class*="side_"] div[class*="item_"][class*="selected_"],
 div[class*="tabBar_"] div[class*="item_"][class*="selected_"],
-[role="tab"][aria-selected="true"] {
+[role="tab"][aria-selected="true"]:not([class*="tabBarItem_"]) {
     background-color: var(--vt-accent) !important;
     color: var(--vt-text-on-accent) !important;
     border-radius: var(--vt-radius-sm) !important;
@@ -1106,7 +1106,9 @@ article[class*="embedFull_"] {
 
 div[class*="attachment_"],
 div[class*="fileWrapper_"],
-div[class*="textContainer_"] {
+/* Text-file previews only: the settings profile header is a textContainer_
+   too, and rounding it shaved the first letters. */
+[id^="message-accessories-"] div[class*="textContainer_"] {
     background-color: var(--vt-surface-2) !important;
     border: none !important;
     border-radius: var(--vt-radius-card) !important;
@@ -1165,8 +1167,16 @@ div[class*="menu_"] div[class*="item_"][class*="focused_"]:not([class*="colorDan
         flex-shrink: 0;
     }
 
+    /* Discord's narrowest sidebar is smaller than rail + gap + a readable
+       list: the list slid under the chat, and names and the user panel were
+       cut off. Dragging the sidebar wider still works. */
+    div[data-fullscreen] > div[class*="content_"] > div[class*="sidebar_"]:not([class*="hidden_"]) {
+        min-width: calc(var(--vt-rail-w) + var(--vt-gap) + 260px) !important;
+    }
+
     [class*="sidebarList_"] {
-        min-width: 210px;
+        flex: 1 1 0 !important;
+        min-width: 0 !important;
     }
 
     /* User & voice panel stays persistently visible in landscape */
@@ -1672,7 +1682,7 @@ li[class*="containerDefault_"] [class*="modeSelected_"] > [class*="link_"],
 a[class*="interactiveSelected_"],
 div[class*="side_"] div[class*="item_"][class*="selected_"],
 div[class*="tabBar_"] div[class*="item_"][class*="selected_"],
-[role="tab"][aria-selected="true"] {
+[role="tab"][aria-selected="true"]:not([class*="tabBarItem_"]) {
     background-image: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.3), transparent) !important;
     background-repeat: no-repeat !important;
     background-size: 45% 100% !important;
@@ -1703,7 +1713,7 @@ div[class*="tabBar_"] div[class*="item_"][class*="selected_"],
     a[class*="interactiveSelected_"],
     [class*="modeSelected_"] > [class*="link_"],
     [class*="item_"][class*="selected_"],
-    [role="tab"][aria-selected="true"] {
+    [role="tab"][aria-selected="true"]:not([class*="tabBarItem_"]) {
         animation: none !important;
     }
 }
