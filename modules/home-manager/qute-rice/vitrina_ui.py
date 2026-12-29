@@ -1114,15 +1114,43 @@ def _invert_completion_model(model: completionmodel.CompletionModel) -> None:
     model.delete_cur_item = types.MethodType(_inv_delete, model)
 
 
+def _wrap_completion_focus_command() -> None:
+    """Invert Tab / Shift-Tab (and Ctrl-Tab) in completion-item-focus for bottom-up mode.
+
+    qutebrowser's @cmdutils.register stores the unbound class method on
+    objects.commands['completion-item-focus'].handler, bypassing instance
+    overrides. Wrapping the command handler flips Tab/Shift-Tab while keeping
+    Up/Down (--history) and PgUp/PgDown moving visually up/down.
+    """
+    cmd = objects.commands.get("completion-item-focus")
+    if cmd is None or getattr(cmd.handler, "_frogix_inverted", False):
+        return
+    orig_handler = cmd.handler
+    flip = {
+        "next": "prev",
+        "prev": "next",
+        "next-category": "prev-category",
+        "prev-category": "next-category",
+    }
+
+    def _handler(view, which, history=False):
+        if str(config.val.statusbar.position) != "top" and not history:
+            which = flip.get(which, which)
+        return orig_handler(view, which, history=history)
+
+    _handler._frogix_inverted = True
+    cmd.handler = _handler
+
+
 def _install_inverted_completion(comp) -> None:
     """Patch CompletionView to display and navigate bottom-up when statusbar is at the bottom."""
+    _wrap_completion_focus_command()
     if getattr(comp, "_frogix_inverted_installed", False):
         return
     comp._frogix_inverted_installed = True
 
     orig_set_model = comp.set_model
     orig_set_pattern = comp.set_pattern
-    orig_focus = comp.completion_item_focus
 
     def _is_bottom() -> bool:
         return str(config.val.statusbar.position) != "top"
@@ -1143,26 +1171,8 @@ def _install_inverted_completion(comp) -> None:
         if _is_bottom():
             QTimer.singleShot(0, _scroll_to_anchor)
 
-    _FLIP = {
-        "next": "prev",
-        "prev": "next",
-        "next-category": "prev-category",
-        "prev-category": "next-category",
-        "next-page": "prev-page",
-        "prev-page": "next-page",
-    }
-
-    def _focus(self, which, history=False):
-        if _is_bottom() and not history:
-            which = _FLIP.get(which, which)
-        elif _is_bottom() and history:
-            if not (self._cmd.text() == ":" or self._cmd.history.is_browsing() or not self._active):
-                which = _FLIP.get(which, which)
-        return orig_focus(which, history=history)
-
     comp.set_model = types.MethodType(_set_model, comp)
     comp.set_pattern = types.MethodType(_set_pattern, comp)
-    comp.completion_item_focus = types.MethodType(_focus, comp)
 
 
 class _VitrinaDownloadDelegate(QStyledItemDelegate):
