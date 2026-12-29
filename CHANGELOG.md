@@ -3,6 +3,16 @@
 User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first.
 
+## 2026-12-29 — qutebrowser matches Vitrina
+
+- Tabs are now rounded pills on a sunken bar, with a solid accent pill that
+  slides between them (and a gentle idle glint, following `frogix.look`).
+- Completions, prompts, and keyhints now rise out of the status bar with
+  Vitrina's concave corner fillets, a live pill search header and sliding
+  accent selection pill in completions, and floating toast pills for messages.
+- Downloads, hints, menus, and tooltips use Vitrina's rounded, borderless
+  tonal surfaces and update live with your palette.
+
 ## 2026-12-29 — Discord's sidebar is no longer cut off on wide screens
 
 - In landscape, the server rail and DM/channel list now always have enough

@@ -19,7 +19,7 @@ def color(c, options):
 
     completion = c.colors.completion
     completion.fg = p["foreground"]
-    completion.even.bg = completion.odd.bg = p["background"]
+    completion.even.bg = completion.odd.bg = p["sunken"]
     completion.category.bg = p["sunken"]
     completion.category.fg = p["subtle"]
     completion.category.border.top = completion.category.border.bottom = p["sunken"]
@@ -29,11 +29,11 @@ def color(c, options):
     completion.item.selected.border.bottom = p["accent"]
     completion.item.selected.match.fg = p["on_accent"]
     completion.match.fg = p["accent"]
-    completion.scrollbar.bg = p["background"]
+    completion.scrollbar.bg = p["sunken"]
     completion.scrollbar.fg = p["border"]
 
     downloads = c.colors.downloads
-    downloads.bar.bg = p["background"]
+    downloads.bar.bg = p["sunken"]
     downloads.start.bg = p["selection"]
     downloads.start.fg = p["on_selection"]
     downloads.stop.bg = p["success"]
@@ -46,9 +46,18 @@ def color(c, options):
     c.colors.hints.fg = p["on_accent"]
     c.colors.hints.match.fg = p["accent"]
     c.hints.border = "0px solid " + p["accent"]
+    c.hints.padding = {"top": 2, "bottom": 2, "left": 6, "right": 6}
     c.colors.keyhint.bg = p["overlay"]
     c.colors.keyhint.fg = p["foreground"]
     c.colors.keyhint.suffix.fg = p["accent"]
+    c.colors.tooltip.bg = p["overlay"]
+    c.colors.tooltip.fg = p["foreground"]
+    c.colors.contextmenu.menu.bg = p["overlay"]
+    c.colors.contextmenu.menu.fg = p["foreground"]
+    c.colors.contextmenu.selected.bg = p["accent"]
+    c.colors.contextmenu.selected.fg = p["on_accent"]
+    c.colors.contextmenu.disabled.bg = p["overlay"]
+    c.colors.contextmenu.disabled.fg = p["faint"]
 
     for name, bg, fg in (("error", "error", "on_error"),
                          ("warning", "warning", "on_warning"),
@@ -64,8 +73,8 @@ def color(c, options):
     c.colors.prompts.selected.fg = p["on_accent"]
 
     bar = c.colors.statusbar
-    for name, bg, fg in (("normal", "background", "foreground"),
-                         ("command", "raised", "foreground"),
+    for name, bg, fg in (("normal", "sunken", "foreground"),
+                         ("command", "sunken", "foreground"),
                          ("insert", "selection", "on_selection"),
                          ("passthrough", "second_bg", "on_second_bg"),
                          ("caret", "selection", "on_selection"),

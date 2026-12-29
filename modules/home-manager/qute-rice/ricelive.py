@@ -118,6 +118,9 @@ class _Live(QObject):
             self._apply_palette()
             self._apply_mode()
             self._apply_qute_pages()
+            vitrina_ui = getattr(log, "_frogix_vitrina_ui", None)
+            if vitrina_ui is not None:
+                vitrina_ui.refresh()
         except Exception:
             log.config.exception("ricelive: could not apply the palette")
 

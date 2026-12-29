@@ -229,6 +229,8 @@ in
     xdg.configFile."qutebrowser/ricecdp.py".source = ./qute-rice/ricecdp.py;
     # palette and mode changes without a :config-source (see its docstring)
     xdg.configFile."qutebrowser/ricelive.py".source = ./qute-rice/ricelive.py;
+    # Vitrina-styled Qt chrome (sliding accent tab pill, rounded completion/downloads/toasts)
+    xdg.configFile."qutebrowser/vitrina_ui.py".source = ./qute-rice/vitrina_ui.py;
     xdg.configFile."qutebrowser/greasemonkey/sponsorblock.js".source = sponsorblock;
     xdg.configFile."qutebrowser/greasemonkey/no-av1.js" = lib.mkIf cfg.hardwareVideo.blockAv1 {
       source = ./qute-no-av1.js;
@@ -509,7 +511,10 @@ in
         ''
         + lib.optionalString config.frogix.pywal.enable ''
 
-          wal_options = {'vertical': 6, 'horizontal': 14}
+          wal_options = {
+              'vertical': ${if config.frogix.look.density == "roomy" then "8" else "6"},
+              'horizontal': ${if config.frogix.look.density == "roomy" then "16" else "14"},
+          }
           if os.path.exists('${config.home.homeDirectory}/.cache/wal/colors.json'):
               import ricecolors
               ricecolors.color(c, wal_options)
@@ -518,6 +523,25 @@ in
           ricelive.start(wal_options, ricecdp)
         ''
         + ''
+
+          import json
+          import vitrina_ui
+          vitrina_ui.start(json.loads(${
+            builtins.toJSON (
+              builtins.toJSON {
+                radius_control = config.frogix.look.radius.control;
+                radius_card = config.frogix.look.radius.card;
+                radius_panel = config.frogix.look.radius.panel;
+                gap = config.frogix.look.gap;
+                bar_height = config.frogix.look.barHeight;
+                reduce_motion = config.frogix.look.reduceMotion;
+                idle_motion = config.frogix.look.idleMotion;
+                ui_font = config.frogix.look.uiFont;
+                bold_font = config.frogix.look.boldFont;
+                density = config.frogix.look.density;
+              }
+            )
+          }))
 
           c.content.javascript.log_message.excludes = {
             'userscript:_qute_stylesheet' : ['*Refused to apply inline style   because it violates the following Content Security Policy directive:   *'],
