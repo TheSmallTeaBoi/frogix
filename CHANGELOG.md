@@ -3,6 +3,14 @@
 User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first.
 
+## 2026-12-29 — AI agents know how to set up your machine
+
+- `AGENTS.md` now starts with instructions for agents working on your own
+  machine: they stay in your `hosts/` directory, so `frogix-update` keeps
+  working.
+- Put your own instructions for them in `hosts/<name>/AGENTS.md`. Updates never
+  overwrite it.
+
 ## 2026-12-29 — Songs take over the bar clock
 
 - While a song plays, its title or current lyric line replaces the time and
