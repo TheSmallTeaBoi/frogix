@@ -18,6 +18,7 @@ import definePlugin from "@utils/types";
 import { closeModal, GuildReadStateStore, MessageStore, openModal, SelectedGuildStore, UserStore } from "@webpack/common";
 
 import { Home, HomeButton } from "./Home";
+import { startJoins, stopJoins } from "./joins";
 import { recents, RECENTS_KEY } from "./items";
 import { Switcher } from "./Switcher";
 import { loadVisits, trackVisit } from "./visits";
@@ -134,6 +135,7 @@ export default definePlugin({
     },
 
     async start() {
+        startJoins();
         bubbleObserver.observe(document.body, { childList: true, subtree: true, attributeFilter: ["id"] });
         labelBubbles(document.body);
         window.addEventListener("keydown", onKeyDown, true);
@@ -145,6 +147,7 @@ export default definePlugin({
     },
 
     stop() {
+        stopJoins();
         bubbleObserver.disconnect();
         window.removeEventListener("keydown", onKeyDown, true);
         GuildReadStateStore.removeChangeListener(publishUnread);

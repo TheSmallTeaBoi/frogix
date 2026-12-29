@@ -21,6 +21,7 @@ FloatingWindow {
         { key: "power", icon: "\uf011", title: "Power", body: power },
         { key: "shortcuts", icon: "\uf11c", title: "Shortcuts", body: shortcuts },
         { key: "computer", icon: "\uf109", title: "This computer", body: computer },
+        { key: "configuration", icon: "\uf013", title: "Configuration", body: configuration },
         { key: "updates", icon: "\uf019", title: "Updates", body: updates }
     ].filter(p => p.key !== "updates" || host.hasUpdates)
     readonly property int at: Math.max(0, pages.findIndex(p => p.key === host.settingsPage))
@@ -43,6 +44,7 @@ FloatingWindow {
     Component { id: input; PageInput { host: root.host } }
     Component { id: apps; PageApps { host: root.host } }
     Component { id: power; PagePower { host: root.host } }
+    Component { id: configuration; PageConfiguration { host: root.host } }
     Component { id: updates; PageUpdates { host: root.host } }
     Component { id: sound; PageSound { host: root.host } }
     Component { id: notifications; PageNotifications { host: root.host } }
@@ -87,6 +89,7 @@ FloatingWindow {
                 height: root.rowHeight
                 radius: Colors.controlRadius
                 color: Colors.selected
+                Glint {}
                 Behavior on y { NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.swell } }
             }
 
@@ -156,6 +159,7 @@ FloatingWindow {
 
         Flickable {
             id: view
+            WheelScroll { view: view }
             x: heading.x
             y: 68
             width: parent.width - x - 20

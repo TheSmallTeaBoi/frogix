@@ -7,13 +7,20 @@ let
   cfg = config.frogix.xdg;
 
   app =
-    description: default:
+    displayName: description: default:
     lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       inherit default;
       defaultText = lib.literalMD "the app frogix installs for it, if that area is enabled";
       example = "firefox.desktop";
       description = "app that opens ${description}, as the name of its desktop file. null leaves it to other settings";
+    }
+    // {
+      ui = {
+        inherit displayName;
+        summary = "Desktop file name";
+        input = "app";
+      };
     };
   # the browser and the editor are frogix areas that can be switched off
   browser = if config.frogix.qutebrowser.enable then "org.qutebrowser.qutebrowser.desktop" else null;
@@ -21,20 +28,29 @@ let
 in
 {
   options.frogix."xdg" = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = "mime default applications";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = "mime default applications";
+      }
+      // {
+        ui = {
+          displayName = "Default apps";
+          summary = "Which app opens what";
+          area = "Default apps";
+          category = "Desktop";
+        };
+      };
     apps = {
-      web = app "links and web pages" browser;
-      documents = app "PDF documents" browser;
-      text = app "text and code" editor;
-      images = app "pictures" "org.gnome.Loupe.desktop";
-      video = app "videos" "mpv.desktop";
-      music = app "music" "mpv.desktop";
-      archives = app "archives" "org.gnome.FileRoller.desktop";
-      files = app "folders" "nemo.desktop";
+      web = app "Web links" "links and web pages" browser;
+      documents = app "PDF documents" "PDF documents" browser;
+      text = app "Text and code" "text and code" editor;
+      images = app "Pictures" "pictures" "org.gnome.Loupe.desktop";
+      video = app "Videos" "videos" "mpv.desktop";
+      music = app "Music" "music" "mpv.desktop";
+      archives = app "Archives" "archives" "org.gnome.FileRoller.desktop";
+      files = app "Folders" "folders" "nemo.desktop";
     };
     types = lib.mkOption {
       type = lib.types.attrsOf (lib.types.listOf lib.types.str);

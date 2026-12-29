@@ -22,6 +22,7 @@ let
     "pywal.cycleInterval"
     "look.floatingBar"
     "look.reduceMotion"
+    "look.idleMotion"
     "daylight.nightLight"
     "daylight.warmth"
     "input.mouse.speed"

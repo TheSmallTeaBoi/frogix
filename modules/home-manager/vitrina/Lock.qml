@@ -34,6 +34,7 @@ ShellRoot {
     property bool shown: instant     // the clock and the field are in
     property bool overlay: false
     property real cover: 0           // how far the overlay covers the screen
+    property real drift: 0           // the wallpaper's slow zoom, 0 to 1
     property bool begun: false
     property bool leaving: false
     property string wallpaper: ""
@@ -110,6 +111,14 @@ ShellRoot {
         return true
     }
 
+    // stops where it is while unlocking, so nothing jumps under the overlay
+    SequentialAnimation {
+        running: locker.shown && Motion.idle
+        loops: Animation.Infinite
+        NumberAnimation { target: locker; property: "drift"; to: 1; duration: 20000; easing.type: Easing.InOutSine }
+        NumberAnimation { target: locker; property: "drift"; to: 0; duration: 20000; easing.type: Easing.InOutSine }
+    }
+
     Component.onCompleted: Quickshell.watchFiles = false // a rebuild must not reload a lock
 
     IpcHandler {
@@ -149,7 +158,9 @@ ShellRoot {
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
-                    Motion.calm = JSON.parse(this.text).values["look.reduceMotion"].value === true
+                    const values = JSON.parse(this.text).values
+                    Motion.calm = values["look.reduceMotion"].value === true
+                    Motion.lively = values["look.idleMotion"].value !== false
                 } catch (e) {
                     // full motion
                 }

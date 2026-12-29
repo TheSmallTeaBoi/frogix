@@ -68,6 +68,7 @@
     --vt-radius-card:  20px;
     --vt-radius-panel: 28px;
     --vt-radius-sm:    14px;
+    --vt-beat:         12s;
     --vt-rail-w:    64px;
     --vt-drawer-w:  min(74vw, 300px);
     /* curves from vitrina/Motion.qml */
@@ -76,20 +77,23 @@
     --vt-pop:       cubic-bezier(0.34, 1.8, 0.5, 1);
 }
 
+/* Only match <html> so nested .theme-light / .theme-dark subtrees (like
+   custom Nitro user profiles with their own light/dark background) keep
+   Discord's own contrasting text and surface tokens. */
 :root,
-.theme-dark,
-.theme-darker,
-.theme-midnight,
-.theme-ash,
-.theme-onyx,
-.theme-light,
-.visual-refresh,
-.visual-refresh.theme-dark,
-.visual-refresh.theme-darker,
-.visual-refresh.theme-midnight,
-.visual-refresh.theme-ash,
-.visual-refresh.theme-onyx,
-.visual-refresh.theme-light {
+html.theme-dark,
+html.theme-darker,
+html.theme-midnight,
+html.theme-ash,
+html.theme-onyx,
+html.theme-light,
+html.visual-refresh,
+html.visual-refresh.theme-dark,
+html.visual-refresh.theme-darker,
+html.visual-refresh.theme-midnight,
+html.visual-refresh.theme-ash,
+html.visual-refresh.theme-onyx,
+html.visual-refresh.theme-light {
     /* Map Discord's Mana radius tokens directly to frogix.look */
     --radius-xs:    8px !important;
     --radius-sm:    var(--vt-radius-sm) !important;
@@ -529,12 +533,12 @@ li[class*="messageListItem_"] > [class*="message_"] {
 
     /* ThemeAttributes uses the account ID even on grouped continuations.
        Use string suffixes so large Discord snowflakes never lose precision. */
-    &[data-author-id$="0"] { --bubble-accent: var(--vt-online); }
-    &[data-author-id$="1"] { --bubble-accent: var(--wal-second, var(--vt-info)); }
-    &[data-author-id$="2"] { --bubble-accent: var(--vt-idle); }
-    &[data-author-id$="3"] { --bubble-accent: var(--vt-info); }
-    &[data-author-id$="4"] { --bubble-accent: var(--vt-streaming); }
-    &[data-author-id$="5"] { --bubble-accent: color-mix(in oklch, var(--vt-online), var(--vt-info)); }
+    &[data-author-id$="0"] { --bubble-accent: var(--wal-color2, var(--vt-online)); }
+    &[data-author-id$="1"] { --bubble-accent: var(--wal-color1, var(--vt-dnd)); }
+    &[data-author-id$="2"] { --bubble-accent: var(--wal-color3, var(--vt-idle)); }
+    &[data-author-id$="3"] { --bubble-accent: var(--wal-color4, var(--vt-info)); }
+    &[data-author-id$="4"] { --bubble-accent: var(--wal-color5, var(--vt-streaming)); }
+    &[data-author-id$="5"] { --bubble-accent: var(--wal-color6, var(--vt-info)); }
     &[data-author-id$="6"] { --bubble-accent: color-mix(in oklch, var(--vt-streaming), var(--vt-dnd)); }
     &[data-author-id$="7"] { --bubble-accent: color-mix(in oklch, var(--vt-idle), var(--vt-online)); }
     &[data-author-id$="8"] { --bubble-accent: color-mix(in oklch, var(--vt-info), var(--wal-second, var(--vt-streaming))); }
@@ -562,10 +566,6 @@ li[class*="messageListItem_"] > [class*="message_"] {
             color: var(--vt-text-on-accent) !important;
             border-radius: 999px !important;
         }
-    }
-
-    &[class*="compact_"][class*="mentioned_"] {
-        background-color: var(--bubble) !important;
     }
 
     & :is([id^="message-content-"], [class*="repliedMessage_"]) {
@@ -596,10 +596,10 @@ li[class*="messageListItem_"] > [class*="message_"] {
         width: fit-content;
         max-width: calc(100% - 2 * var(--bubble-gap));
         overflow-wrap: anywhere;
-        background-color: var(--bubble);
-        background-image: var(--bubble-glow);
-        border-radius: var(--vt-radius-card) !important;
-        border-start-start-radius: var(--vt-gap) !important;
+        /* Keep Discord's hover background from covering the participant tint. */
+        background-color: var(--bubble) !important;
+        background-image: none;
+        transition: background-color 140ms var(--vt-ease);
         margin-block-start: 2px !important;
         padding-block: 9px !important;
         padding-inline-end: var(--bubble-inset) !important;
@@ -637,7 +637,6 @@ li[class*="messageListItem_"] > [class*="message_"] {
             background-color: var(--bubble);
             background-image: var(--bubble-glow);
             border-radius: var(--vt-radius-card);
-            border-start-start-radius: var(--vt-gap);
             padding: 10px var(--bubble-inset);
             transition: background-color 140ms var(--vt-ease);
         }
@@ -683,11 +682,181 @@ li[class*="messageListItem_"] > [class*="message_"][data-is-self="true"] {
         margin-inline-start: auto;
     }
 
-    &[class*="compact_"],
-    &[class*="cozy_"] [id^="message-content-"]:not(:empty) {
-        border-start-start-radius: var(--vt-radius-card) !important;
-        border-start-end-radius: var(--vt-gap) !important;
+    /* Own messages need no name: the side they sit on says who sent them.
+       h3 only, so a reply preview keeps the name of whoever is being answered. */
+    & h3 [class*="headerText_"] {
+        display: none;
     }
+
+    &[class*="cozy_"] h3[class*="header_"] {
+        text-align: end;
+    }
+
+    /* The hover time on grouped messages moves from the left gutter to the right. */
+    &[class*="cozy_"] [class*="timestampVisibleOnHover_"] {
+        inset-inline: auto 0;
+    }
+}
+
+/* Compact chat: Discord lays these out as IRC lines (time and name in a left
+   column, repeated on every message). As bubbles: the name heads a group, the
+   time sits at its right, and nothing is reserved for either. */
+li[class*="messageListItem_"] > [class*="message_"][class*="compact_"] {
+    --custom-message-margin-compact-indent: 1rem;
+
+    & [class*="clanTagChiplet_"] {
+        display: none;
+    }
+
+    /* Theirs: name and time share a line above the text. */
+    &[class*="groupStart_"]:not([data-is-self="true"]) h3 {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+
+        /* Keep the full name on one line when the bubble can grow. At the
+           chat width limit, let the name shrink before the timestamp. */
+        & [class*="headerText_"] {
+            display: flex;
+            align-items: center;
+            min-width: 0;
+            white-space: nowrap;
+        }
+
+        & [class*="username_"] {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        & > [class*="timestamp_"] {
+            flex: none;
+            order: 1;
+            width: auto;
+            margin: 0;
+            white-space: nowrap;
+        }
+    }
+
+    /* Yours: no name, the time follows the text. */
+    &[data-is-self="true"] h3 {
+        & [class*="headerText_"] {
+            display: none;
+        }
+
+        & > [class*="timestamp_"] {
+            float: inline-end;
+            width: auto;
+            margin-inline: 14px 0;
+        }
+    }
+
+    /* Follow-ups need no name, and their hover time goes beside the bubble so it
+       takes no room inside it. */
+    &:not([class*="groupStart_"]) h3 {
+        & [class*="headerText_"] {
+            display: none;
+        }
+
+        & > [class*="timestamp_"] {
+            float: none;
+            position: absolute;
+            inset-block-start: 0;
+            inset-inline-start: calc(100% + var(--bubble-inset) + 8px);
+            margin: 0;
+            white-space: nowrap;
+        }
+    }
+
+    &[data-is-self="true"]:not([class*="groupStart_"]) h3 > [class*="timestamp_"] {
+        inset-inline: auto calc(100% + var(--bubble-inset) + 8px);
+    }
+
+    /* A quote bar in place of the elbow that pointed at the old left column. */
+    & [class*="repliedMessage_"] {
+        margin: 0 0 4px;
+        padding-inline-start: 8px;
+        border-inline-start: 2px solid var(--bubble-accent);
+
+        &::before {
+            display: none;
+        }
+
+        & [class*="repliedMessageClickableSpine_"] {
+            display: none;
+        }
+    }
+}
+
+/* Square off the facing corners on the author's side. Each row paints only
+   its own height, so hovering a follow-up never covers the message above. */
+li[class*="messageListItem_"] > [class*="message_"][class*="compact_"] {
+    --bubble-join: min(var(--vt-radius-card), 1rem);
+    --author-top: var(--bubble-join);
+    --author-bottom: var(--bubble-join);
+
+    &:not([class*="groupStart_"]) {
+        margin-block-start: 0 !important;
+    }
+
+    /* The narrower row paints the concave curve on its own side of the join.
+       Without the width measurements from joins.ts, the outer corners stay round. */
+    --round-above: clamp(0px, var(--vt-above, 999px) / 2, var(--bubble-join));
+    --round-below: clamp(0px, var(--vt-below, 999px) / 2, var(--bubble-join));
+    border-start-start-radius: var(--author-top) !important;
+    border-end-start-radius: var(--author-bottom) !important;
+    border-start-end-radius: var(--round-above) !important;
+    border-end-end-radius: var(--round-below) !important;
+
+    &[data-is-self="true"] {
+        border-start-end-radius: var(--author-top) !important;
+        border-end-end-radius: var(--author-bottom) !important;
+        border-start-start-radius: var(--round-above) !important;
+        border-end-start-radius: var(--round-below) !important;
+    }
+
+    &::before, &::after {
+        --fillet: clamp(0px, -0.5 * var(--step), var(--bubble-join));
+        --hole: transparent var(--fillet), var(--bubble) calc(var(--fillet) + 0.5px);
+        --corner: 100%;
+        content: "";
+        display: block !important;
+        position: absolute;
+        inset: auto;
+        inset-inline-end: calc(-1 * var(--fillet));
+        width: var(--fillet);
+        height: var(--fillet);
+        pointer-events: none;
+    }
+
+    &::before {
+        --step: var(--vt-above, 0px);
+        inset-block-start: 0;
+        background: radial-gradient(circle at var(--corner) 100%, var(--hole));
+    }
+
+    &::after {
+        --step: var(--vt-below, 0px);
+        inset-block-end: 0;
+        background: radial-gradient(circle at var(--corner) 0, var(--hole));
+    }
+
+    &[data-is-self="true"]::before, &[data-is-self="true"]::after {
+        --corner: 0%;
+        inset-inline: calc(-1 * var(--fillet)) auto;
+    }
+}
+
+li[class*="messageListItem_"]:has(> [class*="message_"][class*="compact_"]) + li[class*="messageListItem_"]
+    > [class*="message_"][class*="compact_"]:not([class*="groupStart_"]) {
+    --author-top: 0px;
+}
+
+li[class*="messageListItem_"]:has(+ li[class*="messageListItem_"] > [class*="message_"][class*="compact_"]:not([class*="groupStart_"]))
+    > [class*="message_"][class*="compact_"] {
+    --author-bottom: 0px;
 }
 
 /* Reply preview spine in wallpaper accent */
@@ -882,6 +1051,14 @@ pre > code.hljs {
     color: var(--vt-text-strong) !important;
 }
 
+/* Discord renders ANSI foreground codes as spans inside code blocks. */
+pre code .ansi-31 { color: var(--wal-color1, var(--vt-dnd)) !important; }
+pre code .ansi-32 { color: var(--wal-color2, var(--vt-online)) !important; }
+pre code .ansi-33 { color: var(--wal-color3, var(--vt-idle)) !important; }
+pre code .ansi-34 { color: var(--wal-color4, var(--vt-info)) !important; }
+pre code .ansi-35 { color: var(--wal-color5, var(--vt-streaming)) !important; }
+pre code .ansi-36 { color: var(--wal-color6, var(--vt-info)) !important; }
+
 .hljs :is(.hljs-keyword, .hljs-selector-tag) {
     color: var(--vt-accent) !important;
 }
@@ -1019,19 +1196,19 @@ div[class*="menu_"] div[class*="item_"][class*="focused_"]:not([class*="colorDan
    ─────────────────────────────────────────────────────────────────────── */
 @media (orientation: portrait), (max-width: 959px) {
     :root,
-    .theme-dark,
-    .theme-darker,
-    .theme-midnight,
-    .theme-ash,
-    .theme-onyx,
-    .theme-light,
-    .visual-refresh,
-    .visual-refresh.theme-dark,
-    .visual-refresh.theme-darker,
-    .visual-refresh.theme-midnight,
-    .visual-refresh.theme-ash,
-    .visual-refresh.theme-onyx,
-    .visual-refresh.theme-light {
+    html.theme-dark,
+    html.theme-darker,
+    html.theme-midnight,
+    html.theme-ash,
+    html.theme-onyx,
+    html.theme-light,
+    html.visual-refresh,
+    html.visual-refresh.theme-dark,
+    html.visual-refresh.theme-darker,
+    html.visual-refresh.theme-midnight,
+    html.visual-refresh.theme-ash,
+    html.visual-refresh.theme-onyx,
+    html.visual-refresh.theme-light {
         --vt-rail-w: 48px; /* height of the server row */
 
         --vt-channel-rows:  5;
@@ -1403,9 +1580,9 @@ div[class*="menu_"] div[class*="item_"][class*="focused_"]:not([class*="colorDan
 /* ── 8. Ultra-Narrow Safety (<= 540px: narrow tiled panes) ─────────────── */
 @media (max-width: 540px) {
     :root,
-    .theme-dark,
-    .theme-light,
-    .visual-refresh {
+    html.theme-dark,
+    html.theme-light,
+    html.visual-refresh {
         --vt-rail-w: 48px;
     }
 
@@ -1490,6 +1667,23 @@ nav[class*="guilds_"] div[class*="blobContainer_"]:hover {
     scale: 1.08;
 }
 
+/* idle: vitrina's glint (vitrina/Glint.qml) on whatever is selected */
+li[class*="containerDefault_"] [class*="modeSelected_"] > [class*="link_"],
+a[class*="interactiveSelected_"],
+div[class*="side_"] div[class*="item_"][class*="selected_"],
+div[class*="tabBar_"] div[class*="item_"][class*="selected_"],
+[role="tab"][aria-selected="true"] {
+    background-image: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.3), transparent) !important;
+    background-repeat: no-repeat !important;
+    background-size: 45% 100% !important;
+    background-position: -90% 0;
+    animation: vt-glint var(--vt-beat, 12s) ease-in-out infinite;
+}
+@keyframes vt-glint {
+    0% { background-position: -90% 0; }
+    9%, 100% { background-position: 190% 0; }
+}
+
 /* ── 10. Reduced Motion ────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
     [class*="sidebarList_"],
@@ -1505,7 +1699,11 @@ nav[class*="guilds_"] div[class*="blobContainer_"]:hover {
     div[class*="chatContent_"],
     div[class*="upperContainer_"],
     div[class*="reaction_"],
-    [class*="sidebarList_"] > nav {
+    [class*="sidebarList_"] > nav,
+    a[class*="interactiveSelected_"],
+    [class*="modeSelected_"] > [class*="link_"],
+    [class*="item_"][class*="selected_"],
+    [role="tab"][aria-selected="true"] {
         animation: none !important;
     }
 }

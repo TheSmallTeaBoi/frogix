@@ -120,16 +120,33 @@ let
 in
 {
   options.frogix.sunshine = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = "sunshine game streaming with the gamescope launcher on PATH (sunshine owns conf + apps.json, not managed)";
-    };
-    output = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "monitor sunshine captures (null = sunshine auto-detects)";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = "sunshine game streaming with the gamescope launcher on PATH (sunshine owns conf + apps.json, not managed)";
+      }
+      // {
+        ui = {
+          displayName = "Sunshine";
+          summary = "Stream games to other devices";
+          area = "Games and launchers";
+          category = "Gaming";
+        };
+      };
+    output =
+      lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "monitor sunshine captures (null = sunshine auto-detects)";
+      }
+      // {
+        ui = {
+          displayName = "Sunshine monitor";
+          summary = "Empty picks one";
+          input = "monitor";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {

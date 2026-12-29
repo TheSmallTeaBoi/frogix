@@ -57,47 +57,94 @@ let
 in
 {
   options.frogix.daylight = {
-    nightLight = lib.mkOption {
-      type = lib.types.enum [
-        "off"
-        "on"
-        "auto"
-      ];
-      default = "off";
-      description = "warmer screen colours: always, or from sunset to sunrise with auto";
-    };
-    warmth = lib.mkOption {
-      type = lib.types.ints.between 2500 6000;
-      default = 4000;
-      description = "colour temperature of the night light in kelvin; lower is warmer";
-    };
-    latitude = lib.mkOption {
-      type = lib.types.nullOr (lib.types.numbers.between (-90) 90);
-      default = null;
-      example = 51.5;
-      description = ''
-        latitude used to work out sunrise and sunset for the auto appearance
-        and auto night light modes, and for vitrina's weather readout; set
-        together with longitude. When unset, the fixed sunrise and sunset times
-        below apply and weather is hidden
-      '';
-    };
-    longitude = lib.mkOption {
-      type = lib.types.nullOr (lib.types.numbers.between (-180) 180);
-      default = null;
-      example = -0.13;
-      description = "longitude (east positive) paired with frogix.daylight.latitude";
-    };
-    sunrise = lib.mkOption {
-      type = timeType;
-      default = "07:00";
-      description = "local HH:MM the auto modes switch to day when no location is set";
-    };
-    sunset = lib.mkOption {
-      type = timeType;
-      default = "19:00";
-      description = "local HH:MM the auto modes switch to night when no location is set";
-    };
+    nightLight =
+      lib.mkOption {
+        type = lib.types.enum [
+          "off"
+          "on"
+          "auto"
+        ];
+        default = "off";
+        description = "warmer screen colours: always, or from sunset to sunrise with auto";
+      }
+      // {
+        ui = {
+          displayName = "Night light";
+          summary = "Warmer colours at night";
+        };
+      };
+    warmth =
+      lib.mkOption {
+        type = lib.types.ints.between 2500 6000;
+        default = 4000;
+        description = "colour temperature of the night light in kelvin; lower is warmer";
+      }
+      // {
+        ui = {
+          displayName = "Warmth";
+          summary = "Kelvin; lower is warmer";
+          unit = "K";
+        };
+      };
+    latitude =
+      lib.mkOption {
+        type = lib.types.nullOr (lib.types.numbers.between (-90) 90);
+        default = null;
+        example = 51.5;
+        description = ''
+          latitude used to work out sunrise and sunset for the auto appearance
+          and auto night light modes, and for vitrina's weather readout; set
+          together with longitude. When unset, the fixed sunrise and sunset times
+          below apply and weather is hidden
+        '';
+      }
+      // {
+        ui = {
+          displayName = "Latitude";
+          summary = "For sunrise, sunset and weather";
+          area = "Day and night";
+          category = "Appearance";
+        };
+      };
+    longitude =
+      lib.mkOption {
+        type = lib.types.nullOr (lib.types.numbers.between (-180) 180);
+        default = null;
+        example = -0.13;
+        description = "longitude (east positive) paired with frogix.daylight.latitude";
+      }
+      // {
+        ui = {
+          displayName = "Longitude";
+          summary = "East is positive";
+        };
+      };
+    sunrise =
+      lib.mkOption {
+        type = timeType;
+        default = "07:00";
+        description = "local HH:MM the auto modes switch to day when no location is set";
+      }
+      // {
+        ui = {
+          displayName = "Day starts";
+          summary = "HH:MM, if no location";
+          input = "time";
+        };
+      };
+    sunset =
+      lib.mkOption {
+        type = timeType;
+        default = "19:00";
+        description = "local HH:MM the auto modes switch to night when no location is set";
+      }
+      // {
+        ui = {
+          displayName = "Night starts";
+          summary = "HH:MM, if no location";
+          input = "time";
+        };
+      };
     package = lib.mkOption {
       type = lib.types.package;
       internal = true;

@@ -127,10 +127,67 @@
           ++ hostModules;
         };
       hosts = nixpkgs.lib.filterAttrs (_: type: type == "directory") (builtins.readDir ./hosts);
+
+      # both frogix option trees, for the docs and the frontmatter check
+      # bare evals: declarations only, config bodies stay lazy (frogix.enable
+      # defaults off). options without universal defaults (hosts must set
+      # them) get placeholders so defaults derived from them render — and
+      # so home-manager's assertion pass (which homeManagerConfiguration
+      # forces even when only options are read) can evaluate.
+      nixosDocModule = {
+        frogix.user = "user";
+      };
+      hmDocModule = {
+        frogix.user = "user";
+        frogix.home.stateVersion = "26.11";
+        home.username = "user";
+        home.homeDirectory = "/home/user";
+        # home-manager's pkgsPath module argument reads this during its
+        # config assertion pass, which homeManagerConfiguration forces
+        home.stateVersion = "26.11";
+      };
+
+      nixosOptions =
+        (nixpkgs.lib.nixosSystem {
+          system = "x86_64-linux";
+          modules = [
+            ./modules
+            nixosDocModule
+          ]
+          ++ hostModules;
+          specialArgs = { inherit inputs; };
+        }).options.frogix;
+      hmOptions =
+        (home-manager.lib.homeManagerConfiguration {
+          pkgs = nixpkgs.legacyPackages.x86_64-linux;
+          modules = [
+            ./modules/home-manager
+            hmDocModule
+          ];
+          extraSpecialArgs = { inherit inputs; };
+        }).options.frogix;
+
+      frontmatterProblems = import ./modules/option-frontmatter.nix nixpkgs.lib [
+        {
+          scope = "system";
+          options = nixosOptions;
+        }
+        {
+          scope = "home";
+          options = hmOptions;
+        }
+      ];
     in
     {
       nixosConfigurations = builtins.mapAttrs (name: _: mkHost name) hosts;
       formatter.x86_64-linux = nixpkgs.legacyPackages.x86_64-linux.nixfmt-tree;
+
+      # every option the Settings app lists needs its frontmatter
+      checks.x86_64-linux.frontmatter =
+        if frontmatterProblems == [ ] then
+          nixpkgs.legacyPackages.x86_64-linux.runCommand "frogix-frontmatter" { } "touch $out"
+        else
+          throw "incomplete option frontmatter:\n${nixpkgs.lib.concatLines frontmatterProblems}";
 
       # docs/options.md, rendered from the live option trees so it cannot
       # drift from the code. regenerate with:
@@ -140,50 +197,9 @@
           pkgs = nixpkgs.legacyPackages.x86_64-linux;
           inherit (nixpkgs) lib;
 
-          # bare evals: declarations only, config bodies stay lazy (frogix.enable
-          # defaults off). options without universal defaults (hosts must set
-          # them) get placeholders so defaults derived from them render — and
-          # so home-manager's assertion pass (which homeManagerConfiguration
-          # forces even when only options are read) can evaluate.
-          nixosDocModule = {
-            frogix.user = "user";
-          };
-          hmDocModule = {
-            frogix.user = "user";
-            frogix.home.stateVersion = "26.11";
-            home.username = "user";
-            home.homeDirectory = "/home/user";
-            # home-manager's pkgsPath module argument reads this during its
-            # config assertion pass, which homeManagerConfiguration forces
-            home.stateVersion = "26.11";
-          };
+          nixosCommon = (pkgs.nixosOptionsDoc { options = nixosOptions; }).optionsCommonMark;
 
-          nixosCommon =
-            (pkgs.nixosOptionsDoc {
-              options =
-                (lib.nixosSystem {
-                  system = "x86_64-linux";
-                  modules = [
-                    ./modules
-                    nixosDocModule
-                  ]
-                  ++ hostModules;
-                  specialArgs = { inherit inputs; };
-                }).options.frogix;
-            }).optionsCommonMark;
-
-          hmCommon =
-            (pkgs.nixosOptionsDoc {
-              options =
-                (home-manager.lib.homeManagerConfiguration {
-                  pkgs = nixpkgs.legacyPackages.x86_64-linux;
-                  modules = [
-                    ./modules/home-manager
-                    hmDocModule
-                  ];
-                  extraSpecialArgs = { inherit inputs; };
-                }).options.frogix;
-            }).optionsCommonMark;
+          hmCommon = (pkgs.nixosOptionsDoc { options = hmOptions; }).optionsCommonMark;
 
           # cleanup: drop the declared-in blocks (file:/// store links, useless
           # in a rendered doc) and unescape the renderer's backslashes so

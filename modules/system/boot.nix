@@ -8,11 +8,20 @@ let
   cfg = config.frogix.boot;
 in
 {
-  options.frogix.boot.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "frogix boot: latest kernel, ntsync, quiet splash, systemd-boot, memlock ulimit and performance governor";
-  };
+  options.frogix.boot.enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "frogix boot: latest kernel, ntsync, quiet splash, systemd-boot, memlock ulimit and performance governor";
+    }
+    // {
+      ui = {
+        displayName = "frogix boot setup";
+        summary = "Latest kernel, quiet start, systemd-boot";
+        area = "Basics";
+        category = "System";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     boot = {

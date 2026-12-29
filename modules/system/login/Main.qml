@@ -17,6 +17,9 @@ Rectangle {
     readonly property color error: config.Error
     readonly property var dotColors: [accent, config.Second, config.Third]
     readonly property bool calm: config.Calm === "true"
+    readonly property bool idle: config.Idle === "true"
+    signal beat()
+    property real drift: 0
     readonly property string font: config.Font
     property int user: userModel.lastIndex >= 0 ? userModel.lastIndex : 0
     property string userName: userModel.lastUser
@@ -61,6 +64,15 @@ Rectangle {
     }
 
     Timer { id: forgive; interval: 460; onTriggered: { password.text = ""; root.wrong = false } }
+
+    // the lock screen's slow zoom and beat
+    Timer { interval: 12000; repeat: true; running: root.idle && !root.done; onTriggered: root.beat() }
+    SequentialAnimation {
+        running: root.idle && root.here && !root.done
+        loops: Animation.Infinite
+        NumberAnimation { target: root; property: "drift"; to: 1; duration: 20000; easing.type: Easing.InOutSine }
+        NumberAnimation { target: root; property: "drift"; to: 0; duration: 20000; easing.type: Easing.InOutSine }
+    }
 
     // the same bounces as vitrina/Motion.qml
     readonly property list<real> swell: [0.3, 1.3, 0.4, 1, 1, 1]
@@ -121,6 +133,7 @@ Rectangle {
             source: "file://" + config.Picture
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
+            scale: 1 + 0.07 * root.drift
             opacity: status === Image.Ready ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 500 } }
         }
@@ -164,6 +177,18 @@ Rectangle {
                         font.weight: Font.Black
                         font.pixelSize: 172
                         color: digit.index === 2 ? root.accent : root.foreground
+                    }
+
+                    SequentialAnimation {
+                        id: sway
+                        PauseAnimation { duration: digit.index * 110 }
+                        NumberAnimation { target: glyph; property: "y"; to: -10; duration: 450; easing.type: Easing.InOutSine }
+                        NumberAnimation { target: glyph; property: "y"; to: 0; duration: 650; easing.type: Easing.InOutSine }
+                    }
+
+                    Connections {
+                        target: root
+                        function onBeat() { if (!hop.running) sway.restart() }
                     }
 
                     SequentialAnimation {

@@ -20,9 +20,8 @@ reads both the atmosphere and the hue ownership of the image in OKLCH:
   color0       background; uniformly dark (or soft matte off-white in light
                mode) and near-neutral so desktop surfaces stay calm while the
                accents carry the wallpaper
-  color1-6     red, green, yellow, blue, magenta, cyan; hues present in the
-               image keep their own hue and chroma, absent companions stay
-               harmonized to the scene's vibrancy and atmosphere
+  color1-6     six representative colours sampled from the image, arranged
+               by proximity to the usual ANSI hues
   color7,15    text (soft foreground and primary foreground)
   color8       muted comment / bright-black step tinted by the shadow hue
   color9-14    faithful luminous siblings of color1-6, never rotated off-hue
@@ -34,26 +33,15 @@ import numpy as np
 from PIL import Image
 
 BINS = 72
-# smallest OKLab distance between two accents that still reads as two colours
-APART = 0.055
-
 RED, YELLOW, GREEN, BLUE, MAGENTA, CYAN = 22.0, 82.0, 148.0, 254.0, 332.0, 202.0
-# canonical ANSI hue anchor and subtle bright-variant hue nuance
-ANSI = (
-    (RED, 5.0),
-    (GREEN, -5.0),
-    (YELLOW, 4.0),
-    (BLUE, -4.0),
-    (MAGENTA, 4.0),
-    (CYAN, -4.0),
-)
+ANSI = (RED, GREEN, YELLOW, BLUE, MAGENTA, CYAN)
 
 # Lightness steps are relative to the background.
 DARK = {
     "bg": 0.192, "bg_range": (0.182, 0.202), "bg_chroma": 0.012, "fg": 0.915,
     "sunken": -0.028, "line": 0.030, "raised": 0.046, "overlay": 0.080,
     "border": 0.14, "selection": 0.13, "tint": 0.052, "on_tint": 0.93,
-    "accent": (0.64, 0.79), "ansi": (0.630, 0.785),
+    "accent": (0.64, 0.79),
     "bright": 0.092, "bright_floor": 5.5,
     "subtle": 0.72, "faint": 0.62,
 }
@@ -61,7 +49,7 @@ LIGHT = {
     "bg": 0.905, "bg_range": (0.894, 0.916), "bg_chroma": 0.026, "fg": 0.230,
     "sunken": -0.032, "line": -0.026, "raised": 0.026, "overlay": 0.042,
     "border": -0.120, "selection": -0.085, "tint": 0.045, "on_tint": 0.25,
-    "accent": (0.435, 0.500), "ansi": (0.440, 0.510),
+    "accent": (0.435, 0.500),
     "bright": 0.066, "bright_floor": 3.3,
     "subtle": 0.445, "faint": 0.525,
 }
@@ -141,19 +129,6 @@ def towards(hue, target, limit):
     """Rotate hue towards target, by at most limit degrees."""
     gap = (target - hue + 180) % 360 - 180
     return (hue + float(np.clip(gap / 2, -limit, limit))) % 360
-
-
-def blend_hue(one, two, weight):
-    """Interpolate hue along the shortest arc."""
-    gap = (two - one + 180) % 360 - 180
-    return (one + gap * weight) % 360
-
-
-def distance(one, two):
-    """OKLab distance between two OKLCH colours."""
-    (l1, c1, h1), (l2, c2, h2) = one, two
-    across = c1 * c1 + c2 * c2 - 2 * c1 * c2 * np.cos(np.radians(h1 - h2))
-    return float(np.sqrt((l1 - l2) ** 2 + max(0.0, across)))
 
 
 def load(img):
@@ -239,112 +214,86 @@ def lift(span, hue):
     return low + (high - low) * min(1.0, warm_peak + cool_air)
 
 
-def place(colour, placed, bg, floor, reach):
-    """Turn a colour by up to reach degrees so it is unlike those in placed."""
-    light, chroma, hue = colour
-    # nearest first; a small hue turn is less visible than a lightness jump
-    moves = sorted(((turn, shift) for turn in range(-reach, reach + 1, 3)
-                    for shift in (0.0, 0.03, -0.03, 0.06, -0.06)),
-                   key=lambda m: abs(m[0]) + abs(m[1]) * 450)
-    best, best_gap = None, -1.0
-    for turn, shift in moves:
-        moved = fit(*readable((light + shift, chroma, (hue + turn) % 360), bg, floor))
-        gap = min((distance(moved, p) for p in placed), default=1.0)
-        if gap > best_gap:
-            best, best_gap = moved, gap
-        if gap >= APART:
-            break
-    return best
+def image_colours(lab):
+    """Cluster actual OKLab pixels, giving small vivid details a chance to appear."""
+    chroma = np.hypot(lab[:, 1], lab[:, 2])
+    visible = chroma > 0.025
+    if visible.sum() >= 12:
+        lab = lab[visible]
+        chroma = chroma[visible]
+
+    # Cluster a histogram instead of running each iteration over the whole image.
+    bins = np.floor(lab / 0.035).astype(int)
+    _, groups = np.unique(bins @ [1024, 32, 1], return_inverse=True)
+    weights = 1 + 12 * chroma
+    mass = np.bincount(groups, weights)
+    samples = np.column_stack([
+        np.bincount(groups, weights * channel) / mass for channel in lab.T
+    ])
+
+    # Start with the strongest colour and pick distant, well represented seeds.
+    centres = [samples[mass.argmax()]]
+    nearest = np.full(len(samples), np.inf)
+    while len(centres) < min(6, len(samples)):
+        distance = np.sum((samples - centres[-1]) ** 2, axis=1)
+        nearest = np.minimum(nearest, distance)
+        centres.append(samples[np.argmax(nearest * mass ** 0.35)])
+
+    centres = np.array(centres)
+    for _ in range(5):
+        distance = np.sum((samples[:, None] - centres) ** 2, axis=2)
+        assignment = distance.argmin(axis=1)
+        for i in range(len(centres)):
+            members = assignment == i
+            if members.any():
+                centres[i] = np.average(samples[members], axis=0, weights=mass[members])
+
+    colours = []
+    for i, centre in enumerate(centres):
+        # Pick a real pixel close to the centre. A cluster spanning several
+        # shades can have a dull average that never appears in the image.
+        members = assignment[groups] == i
+        pixels = lab[members]
+        distance = np.sum((pixels - centre) ** 2, axis=1)
+        score = distance / (0.02 + chroma[members]) ** 2
+        light, a, b = pixels[score.argmin()]
+        saturation = np.hypot(a, b)
+        hue = np.degrees(np.arctan2(b, a)) % 360
+        colours.append((light, saturation if saturation > 0.004 else 0.0, hue))
+    return colours
 
 
-def sample_sector(anchor, chroma, hue, light):
-    """Measure presence, signature chroma, and hue for one ANSI hue sector."""
-    # capture vivid dark violets/blues (down to L=0.08) as well as glowing highlights
-    seen = np.clip((light - 0.08) / 0.16, 0, 1) * np.clip((1.0 - light) / 0.04, 0, 1)
-    weight = np.clip(chroma - 0.022, 0, None) * seen
-    total_w = float(weight.sum())
-    if total_w <= 1e-6:
-        return 0.0, anchor, 0.0, anchor
+def terminal_colors(lab, bg, look, light_mode):
+    """Assign existing hues to their nearest slots and adapt lightness for contrast."""
+    samples = image_colours(lab)
+    # Flat images only have a few pigments. Use shades of those same pigments.
+    if len(samples) < 6:
+        samples = [
+            (tone, chroma * (1 - tone * 0.6), hue)
+            for tone, (_, chroma, hue) in zip(np.linspace(0, 1, 6), samples * 6)
+        ]
 
-    gap = (hue - anchor + 180) % 360 - 180
-    # tighter reach on cyan/blue boundary so aqua skies stay cyan instead of pulling blue
-    span = 26.0 if anchor in (CYAN, BLUE) else 34.0
-    in_sec = (np.abs(gap) <= span) & (weight > 0)
-    count = int(in_sec.sum())
-    if count < 12:
-        return 0.0, anchor, 0.0, anchor
-
-    # triangular angular preference keeps center hues authoritative over neighboring bleed
-    ang_w = np.clip(1.0 - np.abs(gap[in_sec]) / (span + 6.0), 0.15, 1.0)
-    w = weight[in_sec] * ang_w
-    area_frac = count / len(light)
-    rel_share = float(w.sum()) / total_w
-    # 92nd percentile captures the signature pigment rather than shadow falloff
-    vivid = float(np.percentile(chroma[in_sec], 92))
-    hw = w ** 1.6
-    max_off = 16.0 if anchor in (CYAN, BLUE) else 20.0
-    offset = float(np.clip((gap[in_sec] * hw).sum() / hw.sum(), -max_off, max_off))
-    sec_hue = (anchor + offset) % 360
-
-    # brighter highlights in this sector subtly guide the bright ANSI sibling
-    hi_mask = light[in_sec] >= np.percentile(light[in_sec], 70)
-    if hi_mask.sum() >= 6:
-        hi_w = hw[hi_mask]
-        hi_off = float(np.clip((gap[in_sec][hi_mask] * hi_w).sum() / hi_w.sum(), -max_off, max_off))
-        hi_hue = (anchor + hi_off) % 360
-    else:
-        hi_hue = sec_hue
-
-    mass_score = (area_frac * vivid) ** 0.5
-    share_score = (rel_share * vivid) ** 0.5
-    presence = float(np.clip(max(mass_score / 0.044, share_score / 0.10), 0.0, 1.0))
-    return presence, sec_hue, vivid, hi_hue
-
-
-def terminal_colors(chroma, hue, lightness, bg, look, light_mode, pull_hue, pull_strength):
-    """color1-6 and color9-14, weighted by each hue family's presence in the image."""
-    vis = lightness > 0.10
-    # 85th-percentile chroma measures the scene's overall vibrancy (quiet Nord vs vivid sunset/neon)
-    scene_chr = float(np.percentile(chroma[vis], 85)) if vis.any() else 0.0
-    if light_mode:
-        comp_base = float(np.clip(0.092 + scene_chr * 0.22, 0.092, 0.130))
-    else:
-        comp_base = float(np.clip(0.062 + scene_chr * 0.26, 0.062, 0.104))
-
-    ansi_span = look["ansi"]
+    slots = [None] * 6
+    remaining = set(range(6))
+    for light, chroma, hue in sorted(samples, key=lambda c: -c[1]):
+        index = min(remaining, key=lambda i: hue_gap(hue, ANSI[i]))
+        remaining.remove(index)
+        slots[index] = (light, chroma, hue)
 
     normal, bright = [], []
-    for anchor, turn in ANSI:
-        pres, sec_hue, vivid, hi_hue = sample_sector(anchor, chroma, hue, lightness)
-        # absent companions lean gently toward the scene's atmosphere, never a harsh accent
-        comp_hue = towards(anchor, pull_hue, 12.0 * pull_strength)
-        h_use = blend_hue(comp_hue, sec_hue, pres)
-
-        # warm rose/red/magenta need slightly more OKLab chroma to look as colorful as green/cyan
-        warm_boost = 1.0 + 0.18 * float(np.cos(np.radians(h_use - 8.0)))
-        comp_c = comp_base * warm_boost
-
-        if light_mode:
-            pres_chr = float(np.clip(vivid * 0.96, 0.110, 0.175))
-        else:
-            pres_chr = float(np.clip(vivid * 0.96, 0.088, 0.215))
-        c_use = comp_c + (pres_chr - comp_c) * (pres ** 0.70)
-
-        l_use = lift(ansi_span, h_use)
-        if not light_mode and pres > 0.5 and hue_gap(h_use, RED) < 28:
-            l_use -= 0.015
-        colour = place((l_use, c_use, h_use), normal, bg, 4.75 if not light_mode else 4.6, 7)
+    for light, chroma, hue in slots:
+        tone = 0.26 + 0.24 * light if light_mode else 0.54 + 0.30 * light
+        colour = fit(*readable((tone, chroma, hue), bg, 4.65))
         normal.append(colour)
-
-        bh = blend_hue((colour[2] + turn) % 360, hi_hue, pres * 0.45)
-        bc = min(colour[1] * (1.16 if light_mode else 1.12), 0.23)
-        bl = float(np.clip(colour[0] + look["bright"], 0.28, 0.91))
-        bright.append((bl, bc, bh))
-
-    placed = list(normal)
-    for i, colour in enumerate(bright):
-        bright[i] = place(colour, placed, bg, look["bright_floor"], 7)
-        placed.append(bright[i])
+    # A bright variant can land on another sample after gamut mapping.
+    used = {to_hex(colour) for colour in normal}
+    for light, chroma, hue in normal:
+        lighter = (light + look["bright"], chroma, hue)
+        colour = fit(*readable(lighter, bg, look["bright_floor"]))
+        while to_hex(colour) in used and colour[0] < 0.96:
+            colour = fit(colour[0] + 0.008, chroma, hue)
+        used.add(to_hex(colour))
+        bright.append(colour)
     return normal, bright
 
 
@@ -387,11 +336,11 @@ def build_roles(bg, fg, accent, second, light_mode):
         "second_bg": second_bg,
         "on_second_bg": readable((look["on_tint"], 0.05, second[2]), second_bg, 5.5),
     }
-    # meaning keeps its hue whatever the wallpaper; it only leans towards it
+    # Status colours must keep their meaning even on a single-colour wallpaper.
     for name, hue, chroma in (("error", RED, 0.17), ("warning", YELLOW, 0.13),
                               ("success", GREEN, 0.13), ("info", BLUE, 0.12)):
         hue = towards(hue, accent[2], 8)
-        roles[name] = readable((lift(look["accent"], hue), chroma, hue), worst, 4.5)
+        roles[name] = readable((lift(look["accent"], hue), chroma, hue), worst, 4.55)
     for name in ("accent", "second", "error", "warning", "success", "info"):
         roles["on_" + name] = on(roles[name])
     return {name: to_hex(colour) for name, colour in roles.items()}
@@ -454,8 +403,6 @@ def get(img, light=False, **_kwargs):
         fg_chr = float(np.clip(d_chr * 0.45, 0.010, 0.048))
         bg = (bg_L, bg_chr, tint)
         fg = readable((look["fg"], fg_chr, fg_hue), bg, 11.8)
-        pull_hue = tint if (h_chr >= 0.008 or hues) else fg_hue
-        pull_strength = 1.0 if (h_chr >= 0.008 or hues or d_chr >= 0.012) else 0.0
     else:
         # desktop surfaces stay uniformly dark and near-neutral so accents carry the wallpaper
         bg_L = float(np.clip(0.180 + float(d_L) * 0.055, *look["bg_range"]))
@@ -471,14 +418,10 @@ def get(img, light=False, **_kwargs):
         bg = (bg_L, bg_chr, tint)
         fg_chr = float(np.clip(bg_chr * 0.85, 0.004, 0.012))
         fg = readable((look["fg"], fg_chr, tint), bg, 12.0)
-        pull_hue = tint
-        pull_strength = float(np.clip((d_chr - 0.006) / 0.025, 0.0, 1.0))
 
     accent, second = ((lift(look["accent"], h), c, h) for c, h in pick_accents(hues, tint))
     accent = readable(accent, bg, 4.5)
-    normal, bright = terminal_colors(
-        chroma, hue, lightness, bg, look, light, pull_hue, pull_strength
-    )
+    normal, bright = terminal_colors(lab, bg, look, light)
 
     if light:
         soft_fg = (fg[0] + 0.11, fg[1] * 0.7, fg[2])

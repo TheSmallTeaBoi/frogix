@@ -22,6 +22,16 @@ broken hardware config just by setting `frogix.enable = true`.
 Everything else — behaviour, packages, services, preferences — is a module
 knob with a universal-sensible default.
 
+## Everything feels like the same app
+
+The system is one product, not a set of themed programs. A change to the look,
+the motion or a behaviour a user can see (colours, fonts, radii, animation,
+hover and selection states) applies to **every** surface that can show it, not
+only the one being worked on: Vitrina (bar, launcher, Settings, lock), the
+login and boot screens, niri, the terminal and editor, the browser, Vesktop,
+GTK and Qt apps. Shared settings live in `frogix.look`. If a surface cannot do
+it, say so rather than leaving it out silently.
+
 ## Non-negotiables
 
 - **Declarative only.** No imperative setup scripts, no state written outside
@@ -104,6 +114,15 @@ in
 
 Rules for options:
 
+- Options carry frontmatter for the Settings app, merged onto the option:
+  `lib.mkOption { ... } // { ui = { displayName = "..."; summary = "..."; }; }`.
+  `displayName` and `summary` (one short line) label the row. `hidden = true`
+  keeps it out of the app but in the docs. The control follows from the
+  type; `input` (`dir`, `file`, `monitor`, `font`, `timezone`, `app`, `time`, `icons`)
+  asks for a picker a plain string cannot, and `unit` labels a number. `area` (heading) and `category`
+  (group of areas) go once per area, on its `enable` option if it has one.
+  Areas giving the same `area` and `category` share one dropdown, so a small
+  feature should join an existing one.
 - Option `description`s are the only place module prose lives; they are
   rendered into `docs/options.md`. Write them for a user of the option.
 - Personal identity values (git name/email, paths, matrix id) are knobs typed
@@ -214,6 +233,16 @@ git add -A                                # required before any rebuild
 
 Build the VM or run `nix fmt` before declaring work done. There is no CI; the
 flake's own eval is the check.
+
+A pre-commit hook refuses commits with incomplete option frontmatter. Git does
+not turn on a repository's hooks by itself, so each clone needs:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The same check without committing:
+`nix build --no-link .#checks.x86_64-linux.frontmatter`.
 
 ## Style
 

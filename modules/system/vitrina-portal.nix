@@ -48,16 +48,25 @@ let
   };
 in
 {
-  options.frogix."vitrina-portal".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = ''
-      draw the "Open with" window and the permission questions (camera,
-      microphone, running in the background and so on) that apps put to the
-      desktop portal in vitrina instead of GNOME's and GTK's dialogs. Needs the
-      niri session and vitrina. Apps with dialogs of their own keep them.
-    '';
-  };
+  options.frogix."vitrina-portal".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = ''
+        draw the "Open with" window and the permission questions (camera,
+        microphone, running in the background and so on) that apps put to the
+        desktop portal in vitrina instead of GNOME's and GTK's dialogs. Needs the
+        niri session and vitrina. Apps with dialogs of their own keep them.
+      '';
+    }
+    // {
+      ui = {
+        displayName = "App permission dialogs";
+        summary = "Open with, camera and microphone";
+        area = "Desktop shell";
+        category = "Desktop";
+      };
+    };
 
   config = lib.mkIf (cfg.enable && config.frogix.display.enable && home.frogix.vitrina.enable) {
     xdg.portal = {

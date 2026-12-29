@@ -50,16 +50,25 @@ let
       '';
 in
 {
-  options.frogix.splash.enable = lib.mkOption {
-    type = lib.types.bool;
-    # without a login screen it would only cover up the console
-    default = config.frogix.display.enable;
-    defaultText = lib.literalExpression "config.frogix.display.enable";
-    description = ''
-      an animation while the computer starts and shuts down, in the colours of
-      the last wallpaper theme. Press Escape during it to see what is going on
-    '';
-  };
+  options.frogix.splash.enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      # without a login screen it would only cover up the console
+      default = config.frogix.display.enable;
+      defaultText = lib.literalExpression "config.frogix.display.enable";
+      description = ''
+        an animation while the computer starts and shuts down, in the colours of
+        the last wallpaper theme. Press Escape during it to see what is going on
+      '';
+    }
+    // {
+      ui = {
+        displayName = "Boot animation";
+        summary = "Shown at start and shutdown";
+        area = "Theme and wallpaper";
+        category = "Appearance";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     boot = {

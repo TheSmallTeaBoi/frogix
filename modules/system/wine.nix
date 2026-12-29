@@ -8,11 +8,20 @@ let
   cfg = config.frogix.wine;
 in
 {
-  options.frogix.wine.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "wine (wow64) + winetricks";
-  };
+  options.frogix.wine.enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "wine (wow64) + winetricks";
+    }
+    // {
+      ui = {
+        displayName = "Wine";
+        summary = "Run Windows programs";
+        area = "Games and launchers";
+        category = "Gaming";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = with pkgs; [

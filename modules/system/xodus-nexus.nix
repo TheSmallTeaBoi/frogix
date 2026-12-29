@@ -62,11 +62,20 @@ let
   };
 in
 {
-  options.frogix."xodus-nexus".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "Xodus Nexus (PC Game Pass) AppImage wrapper";
-  };
+  options.frogix."xodus-nexus".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "Xodus Nexus (PC Game Pass) AppImage wrapper";
+    }
+    // {
+      ui = {
+        displayName = "Xodus Nexus";
+        summary = "PC Game Pass launcher";
+        area = "Games and launchers";
+        category = "Gaming";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [

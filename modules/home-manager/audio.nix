@@ -7,17 +7,33 @@ let
   cfg = config.frogix.audio;
 in
 {
-  options.frogix."audio".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "hardware mixer path so ACP binds the DAC's analog volume";
-  };
+  options.frogix."audio".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "hardware mixer path so ACP binds the DAC's analog volume";
+    }
+    // {
+      ui = {
+        displayName = "Hardware volume";
+        summary = "Control the DAC's own volume";
+        area = "Sound and music";
+        category = "Sound and video";
+      };
+    };
 
-  options.frogix.audio.mixerElement = lib.mkOption {
-    type = lib.types.nullOr lib.types.str;
-    default = "Emotiva Little Ego";
-    description = "ALSA simple element the mixer path binds hardware volume to (null = do not write override)";
-  };
+  options.frogix.audio.mixerElement =
+    lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "Emotiva Little Ego";
+      description = "ALSA simple element the mixer path binds hardware volume to (null = do not write override)";
+    }
+    // {
+      ui = {
+        displayName = "Mixer control name";
+        summary = "The ALSA control to drive";
+      };
+    };
 
   config = lib.mkIf (cfg.enable && cfg.mixerElement != null) {
     # ACP — the ALSA Card Profile layer inside wireplumber — only binds a hardware

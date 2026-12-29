@@ -72,13 +72,18 @@ Item {
     }
 
     WheelHandler {
+        // turned but not yet used: a high resolution wheel reports small parts
+        // of a notch, and each fifth of one moves a fifth of a step
+        property real turned: 0
+
         enabled: root.wheel
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onWheel: (event) => {
-            if (event.angleDelta.y === 0)
-                return
-            const delta = event.angleDelta.y > 0 ? root.step : -root.step
-            root.moved(Math.max(0, Math.min(1, root.clamped + delta)))
+            turned += event.angleDelta.y
+            const parts = Math.trunc(turned / 24)
+            turned -= parts * 24
+            if (parts !== 0)
+                root.moved(Math.max(0, Math.min(1, root.clamped + parts * root.step / 5)))
             event.accepted = true
         }
     }

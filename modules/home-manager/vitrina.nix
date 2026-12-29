@@ -814,7 +814,7 @@ let
         cardRadius = look.radius.card;
         controlRadius = look.radius.control;
         focusRingWidth = if config.frogix.pywal.enable then look.focusRingWidth else 0;
-        inherit (look) gap barHeight frame;
+        inherit (look) gap barHeight;
       }
       ++ [
         "    readonly property string uiFont: ${builtins.toJSON look.uiFont}"
@@ -827,13 +827,172 @@ let
   );
 
   hotkeysJson = pkgs.writeText "vitrina-hotkeys.json" (builtins.toJSON hotkeyGroups);
+  workspaceIconsJson = pkgs.writeText "vitrina-workspace-icons.json" (
+    builtins.toJSON cfg.workspaceIcons
+  );
 in
 {
-  options.frogix."vitrina".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "quickshell shell packages + config, including the lock screen (vitrina-lock)";
-  };
+  options.frogix."vitrina".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "quickshell shell packages + config, including the lock screen (vitrina-lock)";
+    }
+    // {
+      ui = {
+        displayName = "Desktop shell";
+        summary = "Bar, launcher, settings, lock screen";
+        area = "Desktop shell";
+        category = "Desktop";
+      };
+    };
+
+  options.frogix."vitrina".workspaceIcons =
+    lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.submodule {
+          options = {
+            icon = lib.mkOption {
+              type = lib.types.str;
+              description = "a glyph of Maple Mono NF";
+            };
+            apps = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              description = "app ids, where * stands for anything, or title:text for a window title containing text";
+            };
+          };
+        }
+      );
+      default = [
+        # games
+        {
+          icon = "";
+          apps = [
+            "steam_app_*"
+            "gamescope"
+            "*.exe"
+          ];
+        }
+        # code
+        {
+          icon = "";
+          apps = [
+            "emacs"
+            "code"
+            "codium"
+            "dev.zed.Zed"
+            "jetbrains-*"
+            "title:nvim"
+          ];
+        }
+        # chat
+        {
+          icon = "";
+          apps = [
+            "vesktop"
+            "discord"
+            "org.telegram.desktop"
+            "signal"
+            "Element"
+            "title:iamb"
+          ];
+        }
+        # video
+        {
+          icon = "";
+          apps = [
+            "mpv"
+            "vlc"
+            "com.stremio.stremio"
+            "title:YouTube"
+            "title:Twitch"
+          ];
+        }
+        # music
+        {
+          icon = "";
+          apps = [
+            "feishin"
+            "spotify"
+          ];
+        }
+        # mail
+        {
+          icon = "";
+          apps = [
+            "thunderbird"
+            "org.gnome.Geary"
+          ];
+        }
+        # documents
+        {
+          icon = "";
+          apps = [
+            "obsidian"
+            "org.pwmt.zathura"
+            "org.gnome.Evince"
+            "libreoffice-*"
+            "calibre-*"
+          ];
+        }
+        # pictures
+        {
+          icon = "";
+          apps = [
+            "org.gnome.Loupe"
+            "gimp"
+            "org.kde.krita"
+            "org.inkscape.Inkscape"
+          ];
+        }
+        # web
+        {
+          icon = "󰖟";
+          apps = [
+            "org.qutebrowser.qutebrowser"
+            "qute"
+            "firefox"
+            "chromium*"
+            "google-chrome"
+            "librewolf"
+            "zen*"
+          ];
+        }
+        # terminal
+        {
+          icon = "";
+          apps = [
+            "kitty"
+            "foot"
+            "Alacritty"
+            "com.mitchellh.ghostty"
+            "org.wezfurlong.wezterm"
+          ];
+        }
+        # files
+        {
+          icon = "";
+          apps = [
+            "nemo"
+            "org.gnome.Nautilus"
+            "thunar"
+          ];
+        }
+      ];
+      defaultText = lib.literalMD "icons for games, code, chat, video, music, mail, documents, pictures, web, terminals and files";
+      description = ''
+        the icon a workspace gets on the bar for what is on it: the first entry
+        naming one of its windows wins, so their order is their priority.
+        workspaces with only other windows get a plain window icon
+      '';
+    }
+    // {
+      ui = {
+        displayName = "Workspace icons";
+        summary = "Which icon the bar gives each app";
+        input = "icons";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     home.sessionVariables = {
@@ -926,6 +1085,7 @@ in
           qsb --glsl "100 es,120,150" --hlsl 50 --msl 12 -o "$f.qsb" "$f"
         done
         cp ${hotkeysJson} $out/hotkeys.json
+        cp ${workspaceIconsJson} $out/workspace-icons.json
         cp ${lookQml} $out/Look.qml
       '';
       onChange = ''

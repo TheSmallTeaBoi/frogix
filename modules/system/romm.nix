@@ -13,46 +13,107 @@ let
 in
 {
   options.frogix.romm = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = "RomM game library + nginx vhost, with its postgres/redis backing services";
-    };
-    libraryDir = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "host ROM collection bind-mounted into the container path";
-    };
-    biosDir = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "host BIOS collection bind-mounted into the container path";
-    };
-    resourcesDir = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "host path for scraped media (covers, screenshots); keeps multi-GB scraper output off the root fs";
-    };
-    useTosec = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "deploy the bundled config.yml mapping TOSEC-named library folders to RomM platform slugs";
-    };
-    listenAddress = lib.mkOption {
-      type = lib.types.str;
-      default = "0.0.0.0";
-      description = "address the RomM API binds";
-    };
-    port = lib.mkOption {
-      type = lib.types.port;
-      default = 8080;
-      description = "port the RomM API listens on";
-    };
-    virtualHost = lib.mkOption {
-      type = lib.types.str;
-      default = "romm.localhost";
-      description = "nginx vhost serving RomM";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = "RomM game library + nginx vhost, with its postgres/redis backing services";
+      }
+      // {
+        ui = {
+          displayName = "RomM";
+          summary = "Game library in the browser";
+          area = "ROM library";
+          category = "Gaming";
+        };
+      };
+    libraryDir =
+      lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "host ROM collection bind-mounted into the container path";
+      }
+      // {
+        ui = {
+          displayName = "ROM folder";
+          summary = "Your games";
+          input = "dir";
+        };
+      };
+    biosDir =
+      lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "host BIOS collection bind-mounted into the container path";
+      }
+      // {
+        ui = {
+          displayName = "BIOS folder";
+          summary = "Your console BIOS files";
+          input = "dir";
+        };
+      };
+    resourcesDir =
+      lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "host path for scraped media (covers, screenshots); keeps multi-GB scraper output off the root fs";
+      }
+      // {
+        ui = {
+          displayName = "Artwork folder";
+          summary = "Covers and screenshots";
+          input = "dir";
+        };
+      };
+    useTosec =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "deploy the bundled config.yml mapping TOSEC-named library folders to RomM platform slugs";
+      }
+      // {
+        ui = {
+          displayName = "TOSEC folder names";
+          summary = "Map TOSEC folders to platforms";
+        };
+      };
+    listenAddress =
+      lib.mkOption {
+        type = lib.types.str;
+        default = "0.0.0.0";
+        description = "address the RomM API binds";
+      }
+      // {
+        ui = {
+          displayName = "Listen address";
+          summary = "Where RomM accepts connections";
+        };
+      };
+    port =
+      lib.mkOption {
+        type = lib.types.port;
+        default = 8080;
+        description = "port the RomM API listens on";
+      }
+      // {
+        ui = {
+          displayName = "Port";
+          summary = "RomM API port";
+        };
+      };
+    virtualHost =
+      lib.mkOption {
+        type = lib.types.str;
+        default = "romm.localhost";
+        description = "nginx vhost serving RomM";
+      }
+      // {
+        ui = {
+          displayName = "Web address";
+          summary = "nginx host that serves RomM";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {

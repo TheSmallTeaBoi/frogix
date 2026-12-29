@@ -318,11 +318,41 @@ function parse(raw) {
         const head = row.match(/^\s*((?:\[\d+:\d+(?:[.:]\d+)?\]\s*)+)(.*)$/)
         if (!head)
             continue
-        const words = head[2].replace(/<\d+:\d+(?:\.\d+)?>/g, "").replace(/\s+/g, " ").trim()
-        const line = /^[\u266a\u266b\u266c\s.]*$/.test(words) ? "" : words
-        for (const stamp of head[1].match(/\d+:\d+(?:[.:]\d+)?/g)) {
-            const m = stamp.match(/^(\d+):(\d+)(?:[.:](\d+))?$/)
-            out.push({ time: Math.max(0, parseInt(m[1]) * 60 + parseFloat(m[2] + "." + (m[3] || "0")) - offset), text: line })
+        const plain = head[2].replace(/<\d+:\d+(?:\.\d+)?>/g, "").replace(/\s+/g, " ").trim()
+        const line = /^[\u266a\u266b\u266c\s.]*$/.test(plain) ? "" : plain
+        /* enhanced LRC: a <mm:ss.xx> tag before each word. Keep them so
+           the view can light words up as they are sung; a line without
+           tags has words: [] and only ever lights as a whole. Each tag
+           times the word that follows it. Word tags are a bonus, never a
+           reason to drop the line: if this throws, fall back to []. */
+        let words = []
+        try {
+            const re = /<(\d+):(\d+)(?:\.(\d+))?>/g
+            const tags = []
+            let m
+            while ((m = re.exec(head[2])) !== null)
+                tags.push({ index: m.index, match: m[0], mm: m[1], ss: m[2], frac: m[3] })
+            for (let i = 0; i < tags.length; i++) {
+                const end = i + 1 < tags.length ? tags[i + 1].index : head[2].length
+                const w = head[2].slice(tags[i].index + tags[i].match.length, end).trim()
+                if (w.length > 0)
+                    words.push({ time: Math.max(0, parseInt(tags[i].mm) * 60 + parseFloat(tags[i].ss + "." + (tags[i].frac || "0")) - offset), text: w })
+            }
+        } catch (e) {
+            words = []
+        }
+        const stamps = head[1].match(/\d+:\d+(?:[.:]\d+)?/g)
+        const stampTime = s => {
+            const sm = s.match(/^(\d+):(\d+)(?:[.:](\d+))?$/)
+            return Math.max(0, parseInt(sm[1]) * 60 + parseFloat(sm[2] + "." + (sm[3] || "0")) - offset)
+        }
+        for (const stamp of stamps) {
+            const lineTime = stampTime(stamp)
+            /* a repeated stamp re-sings the same words, so their tags shift
+               by the same delta from the first stamp rather than staying put */
+            const delta = lineTime - stampTime(stamps[0])
+            out.push({ time: lineTime, text: line,
+                       words: words.map(w => ({ time: Math.max(0, w.time + delta), text: w.text })) })
         }
     }
     out.sort((a, b) => a.time - b.time)
@@ -351,6 +381,20 @@ function withGaps(lines) {
 function indexAt(lines, pos) {
     let idx = -1
     for (let i = 0; i < lines.length && lines[i].time <= pos; i++)
+        idx = i
+    return idx
+}
+
+/* how many leading words of a line are lit at pos. -1 for no word timing
+   (plain LRC), so the caller lights the whole line instead */
+function wordIndexAt(line, pos) {
+    if (!line)
+        return -1
+    const words = line.words
+    if (!words || words.length === 0)
+        return -1
+    let idx = -1
+    for (let i = 0; i < words.length && words[i] && words[i].time <= pos; i++)
         idx = i
     return idx
 }

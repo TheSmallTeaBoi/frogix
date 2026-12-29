@@ -46,6 +46,13 @@ Column {
             note: "Things fade instead of moving"
         }
 
+        PrefToggle {
+            host: root.host
+            pref: "look.idleMotion"
+            title: "Idle animations"
+            note: "Workspaces and the lock screen stir now and then"
+        }
+
         SetRow {
             host: root.host
             pref: "pywal.cycleInterval"
@@ -179,6 +186,7 @@ Column {
 
         GridView {
             id: grid
+            WheelScroll { view: grid }
             width: parent.width
             height: Math.max(240, root.room - top.height - bar.height - 30)
             cellWidth: width / Math.max(2, Math.floor(width / 150))

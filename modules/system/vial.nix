@@ -43,22 +43,38 @@ let
 in
 {
   options.frogix.vial = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = "Vial keyboard configurator (GUI plus the hidraw rule that lets it reach the keyboard)";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = "Vial keyboard configurator (GUI plus the hidraw rule that lets it reach the keyboard)";
+      }
+      // {
+        ui = {
+          displayName = "Vial";
+          summary = "Keyboard configurator";
+          area = "Mouse and keyboard";
+          category = "Screens and input";
+        };
+      };
 
-    serial = lib.mkOption {
-      type = lib.types.str;
-      default = "vial:f64c2b3c";
-      description = ''
-        serial fragment matched by the Vial udev rule. The default is the magic
-        serial stock Vial firmware advertises; override it only for a build that
-        sets its own VIAL_SERIAL. Check yours with `udevadm info /dev/hidraw*`
-        or `lsusb -v`.
-      '';
-    };
+    serial =
+      lib.mkOption {
+        type = lib.types.str;
+        default = "vial:f64c2b3c";
+        description = ''
+          serial fragment matched by the Vial udev rule. The default is the magic
+          serial stock Vial firmware advertises; override it only for a build that
+          sets its own VIAL_SERIAL. Check yours with `udevadm info /dev/hidraw*`
+          or `lsusb -v`.
+        '';
+      }
+      // {
+        ui = {
+          displayName = "Vial keyboard serial";
+          summary = "Fragment the udev rule matches";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {

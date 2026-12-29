@@ -24,6 +24,8 @@
     ./look.nix
     ./niri.nix
     ./settings.nix
+    ./config-editor.nix
+    ./config-editor.nix
     ./shell.nix
     ./pywal.nix
     ./sunshine.nix

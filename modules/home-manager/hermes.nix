@@ -9,11 +9,20 @@ let
   cfg = config.frogix.hermes;
 in
 {
-  options.frogix."hermes".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "hermes-desktop client with the patched pm-package seam";
-  };
+  options.frogix."hermes".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "hermes-desktop client with the patched pm-package seam";
+    }
+    // {
+      ui = {
+        displayName = "Hermes desktop";
+        summary = "Agent client";
+        area = "Agent tools";
+        category = "AI tools";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     # hermes-desktop — the one Hermes piece this host keeps (Theo, 2026-09-21).

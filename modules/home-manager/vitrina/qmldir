@@ -2,6 +2,7 @@ singleton Colors 1.0 Colors.qml
 singleton Wp 1.0 Wp.qml
 singleton Motion 1.0 Motion.qml
 singleton Look 1.0 Look.qml
+singleton Bar 1.0 Bar.qml
 Launcher 1.0 Launcher.qml
 Calendar 1.0 Calendar.qml
 Slider 1.0 Slider.qml
@@ -15,6 +16,7 @@ Battery 1.0 Battery.qml
 Drives 1.0 Drives.qml
 Fillet 1.0 Fillet.qml
 Workspaces 1.0 Workspaces.qml
+Glint 1.0 Glint.qml
 LyricsView 1.0 LyricsView.qml
 ThemeWave 1.0 ThemeWave.qml
 Iris 1.0 Iris.qml
@@ -41,4 +43,14 @@ PageInput 1.0 PageInput.qml
 PageApps 1.0 PageApps.qml
 PagePower 1.0 PagePower.qml
 PageUpdates 1.0 PageUpdates.qml
+PageConfiguration 1.0 PageConfiguration.qml
+ConfigRow 1.0 ConfigRow.qml
+ConfigField 1.0 ConfigField.qml
+ConfigNumber 1.0 ConfigNumber.qml
+ConfigSuggest 1.0 ConfigSuggest.qml
+ConfigList 1.0 ConfigList.qml
+ConfigPairs 1.0 ConfigPairs.qml
+ConfigIcons 1.0 ConfigIcons.qml
+WheelScroll 1.0 WheelScroll.qml
+UpdateProgress 1.0 UpdateProgress.qml
 Remap 1.0 Remap.qml

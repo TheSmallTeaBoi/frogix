@@ -33,8 +33,7 @@ Singleton {
     readonly property int cardRadius: Look.cardRadius
     readonly property int controlRadius: Look.controlRadius
     readonly property int barHeight: Look.barHeight
-    readonly property int frame: Look.frame // border around the main screen
-    readonly property int frameRadius: Look.windowRadius + Look.gap // so the curves run parallel
+    readonly property int frameRadius: Look.windowRadius + Look.gap // screen corners, parallel to the windows'
 
     function alpha(c, a) {
         return Qt.alpha(c, parseInt(a, 16) / 255)

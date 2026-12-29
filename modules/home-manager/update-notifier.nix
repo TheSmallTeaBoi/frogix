@@ -565,56 +565,107 @@ let
 in
 {
   options.frogix.updateNotifier = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = ''
-        periodically check upstream frogix for new commits and surface unread
-        CHANGELOG.md entries after a rebuild (desktop notifications, terminal
-        shell hook, and the frogix-update / frogix-update-check /
-        frogix-changelog commands)
-      '';
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = ''
+          periodically check upstream frogix for new commits and surface unread
+          CHANGELOG.md entries after a rebuild (desktop notifications, terminal
+          shell hook, and the frogix-update / frogix-update-check /
+          frogix-changelog commands)
+        '';
+      }
+      // {
+        ui = {
+          displayName = "Check for updates";
+          summary = "Look for new frogix versions";
+          area = "Updates";
+          category = "System";
+        };
+      };
 
-    repoUrl = lib.mkOption {
-      type = lib.types.str;
-      default = "https://github.com/thesmallteaboi/frogix.git";
-      description = "git URL of upstream frogix: polled for new commits and merged by frogix-update. Leave it alone on a fork; it is not the address of your own repository";
-    };
+    repoUrl =
+      lib.mkOption {
+        type = lib.types.str;
+        default = "https://github.com/thesmallteaboi/frogix.git";
+        description = "git URL of upstream frogix: polled for new commits and merged by frogix-update. Leave it alone on a fork; it is not the address of your own repository";
+      }
+      // {
+        ui = {
+          displayName = "Update source";
+          summary = "Upstream git address";
+        };
+      };
 
-    branch = lib.mkOption {
-      type = lib.types.str;
-      default = "main";
-      description = "branch on repoUrl to watch and merge";
-    };
+    branch =
+      lib.mkOption {
+        type = lib.types.str;
+        default = "main";
+        description = "branch on repoUrl to watch and merge";
+      }
+      // {
+        ui = {
+          displayName = "Branch";
+          summary = "Branch to follow";
+        };
+      };
 
-    updatePackages = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = ''
-        offer to update flake.lock, and with it every package, in the Settings
-        app. Only for whoever maintains the repository: packages normally arrive
-        with frogix updates, and frogix-update refuses to merge over a changed
-        flake.lock
-      '';
-    };
-    interval = lib.mkOption {
-      type = lib.types.str;
-      default = "daily";
-      description = "systemd OnCalendar schedule for checking upstream updates";
-    };
+    updatePackages =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          offer to update flake.lock, and with it every package, in the Settings
+          app. Only for whoever maintains the repository: packages normally arrive
+          with frogix updates, and frogix-update refuses to merge over a changed
+          flake.lock
+        '';
+      }
+      // {
+        ui = {
+          displayName = "Offer package updates";
+          summary = "For the repository maintainer";
+        };
+      };
+    interval =
+      lib.mkOption {
+        type = lib.types.str;
+        default = "daily";
+        description = "systemd OnCalendar schedule for checking upstream updates";
+      }
+      // {
+        ui = {
+          displayName = "How often";
+          summary = "A systemd calendar time";
+        };
+      };
 
-    desktopNotifications = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      description = "send a desktop notification via notify-send when a new upstream commit is detected";
-    };
+    desktopNotifications =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "send a desktop notification via notify-send when a new upstream commit is detected";
+      }
+      // {
+        ui = {
+          displayName = "Desktop notifications";
+          summary = "Tell me about updates";
+        };
+      };
 
-    shellHook = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      description = "print pending update and unread changelog reminders when opening a new interactive shell";
-    };
+    shellHook =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "print pending update and unread changelog reminders when opening a new interactive shell";
+      }
+      // {
+        ui = {
+          displayName = "Terminal reminders";
+          summary = "Show news in new shells";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {

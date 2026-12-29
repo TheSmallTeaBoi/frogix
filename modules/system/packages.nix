@@ -19,37 +19,97 @@ let
 in
 {
   options.frogix.packages = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = "the frogix package sets (packs below follow this master switch)";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = "the frogix package sets (packs below follow this master switch)";
+      }
+      // {
+        ui = {
+          displayName = "App bundles";
+          summary = "Master switch for the bundles";
+          area = "App bundles";
+          category = "Apps";
+        };
+      };
 
-    terminal = pack "core CLI tools (fetch, browse, clipboard, av wrangling, compression)";
-    rice = pack "ricing CLI (pywal)";
-    coding = pack "dev tooling (nix-alien, devenv, claude code, codex, secret/keyring CLIs)";
-    keyboard = pack "QMK firmware tooling (the Vial GUI lives in frogix.vial)";
-    gui = pack "personal GUI apps (obsidian, calibre, warpinator, obs, pandoc)";
-    music = pack "music listening/library tools (production plugins live in frogix.musicMaking)";
+    terminal = pack "core CLI tools (fetch, browse, clipboard, av wrangling, compression)" // {
+      ui = {
+        displayName = "Terminal tools";
+        summary = "Fetch, browse, clipboard, compression";
+      };
+    };
+    rice = pack "ricing CLI (pywal)" // {
+      ui = {
+        displayName = "Theming tools";
+        summary = "pywal on the command line";
+      };
+    };
+    coding = pack "dev tooling (nix-alien, devenv, claude code, codex, secret/keyring CLIs)" // {
+      ui = {
+        displayName = "Developer tools";
+        summary = "Coding agents, devenv, keyring tools";
+      };
+    };
+    keyboard = pack "QMK firmware tooling (the Vial GUI lives in frogix.vial)" // {
+      ui = {
+        displayName = "Keyboard firmware";
+        summary = "QMK tooling";
+      };
+    };
+    gui = pack "personal GUI apps (obsidian, calibre, warpinator, obs, pandoc)" // {
+      ui = {
+        displayName = "Desktop apps";
+        summary = "Obsidian, Calibre, OBS and more";
+      };
+    };
+    music = pack "music listening/library tools (production plugins live in frogix.musicMaking)" // {
+      ui = {
+        displayName = "Music apps";
+        summary = "Player and library tools";
+      };
+    };
     musicPlayer = lib.mkOption {
       type = lib.types.submodule {
         options = {
-          package = lib.mkOption {
-            type = lib.types.package;
-            default = pkgs.feishin;
-            defaultText = lib.literalExpression "pkgs.feishin";
-            description = "the player package the music pack installs";
-          };
-          command = lib.mkOption {
-            type = lib.types.str;
-            default = "feishin";
-            description = "executable niri spawns on Mod+L (a bare name resolves against the installed package)";
-          };
-          appId = lib.mkOption {
-            type = lib.types.str;
-            default = "feishin";
-            description = "Wayland app-id niri matches to float the player window";
-          };
+          package =
+            lib.mkOption {
+              type = lib.types.package;
+              default = pkgs.feishin;
+              defaultText = lib.literalExpression "pkgs.feishin";
+              description = "the player package the music pack installs";
+            }
+            // {
+              ui = {
+                displayName = "Player package";
+                summary = "The music player to install";
+              };
+            };
+          command =
+            lib.mkOption {
+              type = lib.types.str;
+              default = "feishin";
+              description = "executable niri spawns on Mod+L (a bare name resolves against the installed package)";
+            }
+            // {
+              ui = {
+                displayName = "Player command";
+                summary = "What Mod+L starts";
+              };
+            };
+          appId =
+            lib.mkOption {
+              type = lib.types.str;
+              default = "feishin";
+              description = "Wayland app-id niri matches to float the player window";
+            }
+            // {
+              ui = {
+                displayName = "Player window id";
+                summary = "Used to float the player window";
+              };
+            };
         };
       };
       default = { };
@@ -58,7 +118,12 @@ in
         Mod+L; switch it per host (package, launch command, and window app-id)
       '';
     };
-    piracy = pack "aria2 + stremio :)";
+    piracy = pack "aria2 + stremio :)" // {
+      ui = {
+        displayName = "Downloading tools";
+        summary = "aria2 and Stremio";
+      };
+    };
   };
 
   config = lib.mkMerge [

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Refuses a commit that leaves an option without its Settings app frontmatter.
+# Turned on per clone: git config core.hooksPath .githooks
+set -euo pipefail
+
+if git diff --cached --quiet -- '*.nix' flake.lock; then
+  exit 0
+fi
+
+# check what is being committed, not what happens to be in the working tree
+staged=$(mktemp -d)
+trap 'rm -rf "$staged"' EXIT
+git checkout-index --all --prefix="$staged/"
+# git points hooks at this repository, which would mislead nix's own git calls
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+
+nix build --no-link --no-write-lock-file "path:$staged#checks.x86_64-linux.frontmatter"

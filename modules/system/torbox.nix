@@ -38,16 +38,33 @@ let
 in
 {
   options.frogix.torbox = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "TorBox WebDAV rclone mount";
-    };
-    mountPoint = lib.mkOption {
-      type = lib.types.str;
-      default = "/mnt/torbox";
-      description = "where the webdav remote is mounted";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "TorBox WebDAV rclone mount";
+      }
+      // {
+        ui = {
+          displayName = "TorBox drive";
+          summary = "Mount your TorBox files";
+          area = "TorBox";
+          category = "Network and services";
+        };
+      };
+    mountPoint =
+      lib.mkOption {
+        type = lib.types.str;
+        default = "/mnt/torbox";
+        description = "where the webdav remote is mounted";
+      }
+      // {
+        ui = {
+          displayName = "Mount folder";
+          summary = "Where the files appear";
+          input = "dir";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {

@@ -12,11 +12,20 @@ let
   pillRight = builtins.fromJSON "\"\\uE0B4\"";
 in
 {
-  options.frogix."tmux".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "tmux with the pywal status theme";
-  };
+  options.frogix."tmux".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "tmux with the pywal status theme";
+    }
+    // {
+      ui = {
+        displayName = "tmux";
+        summary = "With matching colours";
+        area = "Terminal";
+        category = "Development";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     programs.tmux = {

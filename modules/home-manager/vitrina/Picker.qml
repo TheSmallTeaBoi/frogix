@@ -112,6 +112,7 @@ Column {
 
             ListView {
                 id: list
+                WheelScroll { view: list }
                 x: 4
                 y: root.searchable ? 40 : 4
                 width: parent.width - 8

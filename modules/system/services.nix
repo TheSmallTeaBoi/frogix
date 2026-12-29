@@ -9,48 +9,102 @@ let
 in
 {
   options.frogix.services = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = ''
-        desktop service stack: navidrome, syncthing, pipewire, sunshine,
-        tailscale, dbus, sshd, udev rules, gnome-keyring, fstrim,
-        earlyoom, input-remapper, mysql
-      '';
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = ''
+          desktop service stack: navidrome, syncthing, pipewire, sunshine,
+          tailscale, dbus, sshd, udev rules, gnome-keyring, fstrim,
+          earlyoom, input-remapper, mysql
+        '';
+      }
+      // {
+        ui = {
+          displayName = "Background services";
+          summary = "Audio, sync, SSH, Tailscale and more";
+          area = "Background services";
+          category = "Network and services";
+        };
+      };
     navidrome = {
-      musicFolder = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        description = "navidrome library root (null = nixpkgs default)";
-      };
-      address = lib.mkOption {
-        type = lib.types.str;
-        default = "127.0.0.1";
-        description = "navidrome listen address (0.0.0.0 exposes it to the network)";
-      };
+      musicFolder =
+        lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          description = "navidrome library root (null = nixpkgs default)";
+        }
+        // {
+          ui = {
+            displayName = "Music server library";
+            summary = "Folder Navidrome plays from";
+            input = "dir";
+          };
+        };
+      address =
+        lib.mkOption {
+          type = lib.types.str;
+          default = "127.0.0.1";
+          description = "navidrome listen address (0.0.0.0 exposes it to the network)";
+        }
+        // {
+          ui = {
+            displayName = "Music server address";
+            summary = "0.0.0.0 shares it on the network";
+          };
+        };
     };
     syncthing = {
-      dataDir = lib.mkOption {
-        type = lib.types.str;
-        default = "/home/${config.frogix.user}/Documents";
-        description = "syncthing default sync dir";
-      };
-      configDir = lib.mkOption {
-        type = lib.types.str;
-        default = "/home/${config.frogix.user}/.config/syncthing";
-        description = "syncthing config dir";
-      };
-      devices = lib.mkOption {
-        type = lib.types.attrsOf lib.types.str;
-        default = { };
-        description = "syncthing device name -> device id";
-      };
-      folders = lib.mkOption {
-        type = lib.types.attrsOf lib.types.str;
-        default = { };
-        description = "syncthing folder label -> path";
-      };
+      dataDir =
+        lib.mkOption {
+          type = lib.types.str;
+          default = "/home/${config.frogix.user}/Documents";
+          description = "syncthing default sync dir";
+        }
+        // {
+          ui = {
+            displayName = "Syncthing default folder";
+            summary = "Where new shares land";
+            input = "dir";
+          };
+        };
+      configDir =
+        lib.mkOption {
+          type = lib.types.str;
+          default = "/home/${config.frogix.user}/.config/syncthing";
+          description = "syncthing config dir";
+        }
+        // {
+          ui = {
+            displayName = "Syncthing settings folder";
+            summary = "Where Syncthing keeps its config";
+            input = "dir";
+          };
+        };
+      devices =
+        lib.mkOption {
+          type = lib.types.attrsOf lib.types.str;
+          default = { };
+          description = "syncthing device name -> device id";
+        }
+        // {
+          ui = {
+            displayName = "Syncthing devices";
+            summary = "name = device ID";
+          };
+        };
+      folders =
+        lib.mkOption {
+          type = lib.types.attrsOf lib.types.str;
+          default = { };
+          description = "syncthing folder label -> path";
+        }
+        // {
+          ui = {
+            displayName = "Syncthing folders";
+            summary = "name = path";
+          };
+        };
     };
   };
 

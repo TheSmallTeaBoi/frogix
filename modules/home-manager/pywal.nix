@@ -6,6 +6,22 @@
 }:
 let
   cfg = config.frogix.pywal;
+
+  # vitrina/Glint.qml for GTK: a light crossing the selected row
+  gtkGlint = lib.optionalString (config.frogix.look.idleMotion && !config.frogix.look.reduceMotion) ''
+    row:selected {
+        background-image: linear-gradient(90deg, transparent, alpha(white, 0.3), transparent);
+        background-repeat: no-repeat;
+        background-size: 45% 100%;
+        background-position: -90% 0;
+        animation: frogix-glint 12s ease-in-out infinite;
+    }
+    @keyframes frogix-glint {
+        0% { background-position: -90% 0; }
+        9% { background-position: 190% 0; }
+        100% { background-position: 190% 0; }
+    }
+  '';
   look = config.frogix.look;
   px = toString;
   apps = import ./pywal-apps.nix { inherit config lib pkgs; };
@@ -580,9 +596,9 @@ let
           awww_src="${walNext}/wallpaper.bmp"
         fi
         if [ "''${RICE_STYLE:-wave}" = "fade" ]; then
-          (awww img "$awww_src" --transition-type fade --transition-duration 0.45 --transition-fps 60 > /dev/null 2>&1 || true) &
+          tell awww img "$awww_src" --transition-type fade --transition-duration 0.45 --transition-fps 60
         else
-          (awww img "$awww_src" --transition-type none --filter Bilinear > /dev/null 2>&1 || true) &
+          tell awww img "$awww_src" --transition-type none --filter Bilinear
         fi
       fi
       # the login screen wears the last theme (modules/system/display.nix). it
@@ -979,67 +995,113 @@ let
   };
 in
 {
-  options.frogix.pywal.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "pywal16 rice engine: set-wal, light mode and every consumer template";
-  };
+  options.frogix.pywal.enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "pywal16 rice engine: set-wal, light mode and every consumer template";
+    }
+    // {
+      ui = {
+        displayName = "Wallpaper colours";
+        summary = "Theme apps from the wallpaper";
+        area = "Theme and wallpaper";
+        category = "Appearance";
+      };
+    };
 
-  options.frogix.pywal.darkBackend = lib.mkOption {
-    type = lib.types.str;
-    default = "frogix";
-    description = ''
-      Backend pywal uses to extract dark-mode palettes.
+  options.frogix.pywal.darkBackend =
+    lib.mkOption {
+      type = lib.types.str;
+      default = "frogix";
+      description = ''
+        Backend pywal uses to extract dark-mode palettes.
 
-      frogix is this repo's own engine. It takes only the hues from the wallpaper
-      and sets lightness itself: the background is equally dark for every
-      wallpaper, everything is readable, and the terminal gets 12 different
-      colours that match their names, so red is always a red.
+        The frogix engine keeps backgrounds dark with a hint of the wallpaper's
+        shadow colour. It samples six colours from the wallpaper and adjusts
+        their lightness for contrast. Each colour goes into the closest available
+        terminal slot, so a blue wallpaper can give every slot a shade of blue.
+        Status indicators keep their usual colours.
 
-      The others follow the wallpaper more literally. The k-means ones, such as
-      colorz, keep the background near black; wal can turn murky on bright or
-      pastel wallpapers.
+        The others follow the wallpaper more literally. The k-means ones, such as
+        colorz, keep the background near black; wal can turn murky on bright or
+        pastel wallpapers.
 
-      Must name a backend pywal16-full ships: wal, colorthief, fast_colorthief,
-      modern_colorthief, haishoku, colorz or frogix.
-    '';
-  };
+        Must name a backend pywal16-full ships: wal, colorthief, fast_colorthief,
+        modern_colorthief, haishoku, colorz or frogix.
+      '';
+    }
+    // {
+      ui = {
+        displayName = "Dark colour engine";
+        summary = "pywal backend";
+      };
+    };
 
-  options.frogix.pywal.lightBackend = lib.mkOption {
-    type = lib.types.str;
-    default = "frogix";
-    description = ''
-      Backend pywal uses to extract light-mode palettes. Takes the same names as
-      `frogix.pywal.darkBackend`. Accents from every backend but frogix are
-      darkened afterwards until they are readable on the light background.
-    '';
-  };
+  options.frogix.pywal.lightBackend =
+    lib.mkOption {
+      type = lib.types.str;
+      default = "frogix";
+      description = ''
+        Backend pywal uses to extract light-mode palettes. Takes the same names as
+        `frogix.pywal.darkBackend`. Accents from every backend but frogix are
+        darkened afterwards until they are readable on the light background.
+      '';
+    }
+    // {
+      ui = {
+        displayName = "Light colour engine";
+        summary = "pywal backend";
+      };
+    };
 
-  options.frogix.pywal.mode = lib.mkOption {
-    type = lib.types.enum [
-      "dark"
-      "light"
-      "auto"
-    ];
-    default = "dark";
-    description = "dark or light, or light during the day and dark at night with auto";
-  };
+  options.frogix.pywal.mode =
+    lib.mkOption {
+      type = lib.types.enum [
+        "dark"
+        "light"
+        "auto"
+      ];
+      default = "dark";
+      description = "dark or light, or light during the day and dark at night with auto";
+    }
+    // {
+      ui = {
+        displayName = "Appearance";
+        summary = "Dark, light or automatic";
+      };
+    };
 
-  options.frogix.pywal.matchMode = lib.mkOption {
-    type = lib.types.bool;
-    default = true;
-    description = ''
-      shuffle to wallpapers that suit the current mode: darker pictures in dark
-      mode, brighter ones in light mode. Wallpapers you pick yourself are never
-      affected
-    '';
-  };
+  options.frogix.pywal.matchMode =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        shuffle to wallpapers that suit the current mode: darker pictures in dark
+        mode, brighter ones in light mode. Wallpapers you pick yourself are never
+        affected
+      '';
+    }
+    // {
+      ui = {
+        displayName = "Match wallpaper to mode";
+        summary = "Dark pictures in dark mode";
+      };
+    };
 
-  options.frogix.pywal.cycleInterval = lib.mkOption {
-    type = lib.types.int;
-    default = 15;
-    description = "minutes between wallpaper shuffles (0 = pick one at login and stay on it)";
-  };
+  options.frogix.pywal.cycleInterval =
+    lib.mkOption {
+      type = lib.types.int;
+      default = 15;
+      description = "minutes between wallpaper shuffles (0 = pick one at login and stay on it)";
+    }
+    // {
+      ui = {
+        displayName = "Change wallpaper every";
+        summary = "Minutes; 0 keeps one";
+        unit = "min";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
 
@@ -1317,6 +1379,7 @@ in
             color: {on_accent};
         }
 
+        ${gtkGlint}
         /* Tabs: solid accent pill instead of a bottom underline */
         notebook > header {
             background-color: {background};
@@ -1976,6 +2039,7 @@ in
             color: {on_accent};
         }
 
+        ${gtkGlint}
         /* Tabs: solid accent pill, stripping GTK4's inset bottom accent bar */
         notebook,
         notebook > stack,
@@ -2446,6 +2510,12 @@ in
             --wal-on-error: {on_error};
             --wal-third: {third};
             --wal-info: {info};
+            --wal-color1: {color1};
+            --wal-color2: {color2};
+            --wal-color3: {color3};
+            --wal-color4: {color4};
+            --wal-color5: {color5};
+            --wal-color6: {color6};
         }
       '';
       # qt5ct / qt6ct palette (fusion style + custom colors).

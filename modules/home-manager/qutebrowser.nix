@@ -19,123 +19,206 @@ let
 in
 {
   options.frogix.qutebrowser = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = "qutebrowser with the pywal rice: palette colors, ricecdp live light/dark, qute-darkreader, containers, sponsorblock, and qute-ublock";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = "qutebrowser with the pywal rice: palette colors, ricecdp live light/dark, qute-darkreader, containers, sponsorblock, and qute-ublock";
+      }
+      // {
+        ui = {
+          displayName = "qutebrowser";
+          summary = "Keyboard-driven browser";
+          area = "Browser";
+          category = "Apps";
+        };
+      };
+
+    scrollFactor =
+      lib.mkOption {
+        type = lib.types.numbers.between 0.1 10;
+        default = 1.0;
+        example = 2.0;
+        description = ''
+          How far scrolling moves in qutebrowser, as a multiple of normal. niri
+          applies it to every wheel and touchpad scroll sent to the window,
+          high-resolution wheels included. Needs `frogix.niri`.
+        '';
+      }
+      // {
+        ui = {
+          displayName = "Scroll speed";
+          summary = "Multiple of normal";
+        };
+      };
 
     darkreader = {
-      enable = lib.mkOption {
+      enable =
+        lib.mkOption {
+          type = lib.types.bool;
+          default = cfg.enable;
+          description = ''
+            Fast Dark Reader-like website themer that remaps websites to the
+            active pywal colorscheme in both dark and light modes, updating open
+            tabs live on wallpaper and mode changes without reloading. Exposes a
+            floating per-site panel (`<Space>td`), quick site toggle
+            (`<Space>tD`), and
+            `:darkreader-{panel,toggle,global-toggle,mode,accent,status,reload}`.
+          '';
+        }
+        // {
+          ui = {
+            displayName = "Theme websites";
+            summary = "Match pages to your colours";
+          };
+        };
+
+      mode =
+        lib.mkOption {
+          type = lib.types.enum [
+            "dynamic"
+            "filter"
+          ];
+          default = "dynamic";
+          description = ''
+            Default website theming engine: `dynamic` rewrites page CSS rules and
+            custom properties to live pywal CSS variables (zero flash, <1 ms
+            palette swaps, preserves images/video); `filter` applies a GPU SVG
+            colour matrix tuned to the active palette. Can be switched per site at
+            runtime.
+          '';
+        }
+        // {
+          ui = {
+            displayName = "Website theming method";
+            summary = "Default engine";
+          };
+        };
+
+      accentTint =
+        lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = ''
+            Tint website primary links and blue UI accents with the active pywal
+            `accent` role. When disabled, keeps a contrast-adjusted palette blue
+            instead. Can be toggled per site at runtime.
+          '';
+        }
+        // {
+          ui = {
+            displayName = "Tint links";
+            summary = "Use the accent colour";
+          };
+        };
+    };
+
+    ublock.enable =
+      lib.mkOption {
         type = lib.types.bool;
         default = cfg.enable;
         description = ''
-          Fast Dark Reader-like website themer that remaps websites to the
-          active pywal colorscheme in both dark and light modes, updating open
-          tabs live on wallpaper and mode changes without reloading. Exposes a
-          floating per-site panel (`<Space>td`), quick site toggle
-          (`<Space>tD`), and
-          `:darkreader-{panel,toggle,global-toggle,mode,accent,status,reload}`.
+          uBlock Origin-like engine layered on top of qutebrowser's native Rust
+          Brave adblocker: $redirect surrogates, per-URL DocumentCreation cosmetic
+          CSS + native :has() + ##+js() scriptlets, incremental QWebChannel/Rust
+          generic cosmetic filtering (skipped when generichide is active),
+          budgeted procedural filters, and :ublock-{status,toggle,cosmetic-toggle,zap,reload}.
         '';
+      }
+      // {
+        ui = {
+          displayName = "Stronger ad blocking";
+          summary = "uBlock Origin-like";
+        };
       };
 
-      mode = lib.mkOption {
-        type = lib.types.enum [
-          "dynamic"
-          "filter"
-        ];
-        default = "dynamic";
-        description = ''
-          Default website theming engine: `dynamic` rewrites page CSS rules and
-          custom properties to live pywal CSS variables (zero flash, <1 ms
-          palette swaps, preserves images/video); `filter` applies a GPU SVG
-          colour matrix tuned to the active palette. Can be switched per site at
-          runtime.
-        '';
-      };
-
-      accentTint = lib.mkOption {
+    backForwardCache.enable =
+      lib.mkOption {
         type = lib.types.bool;
-        default = true;
+        default = cfg.enable;
         description = ''
-          Tint website primary links and blue UI accents with the active pywal
-          `accent` role. When disabled, keeps a contrast-adjusted palette blue
-          instead. Can be toggled per site at runtime.
+          Keep recently left pages in memory, so going back or forward shows them
+          at once, with scroll position and form contents intact, instead of
+          loading them again. Uses some extra RAM. Pages can opt out, in which
+          case they reload as before.
         '';
+      }
+      // {
+        ui = {
+          displayName = "Instant back and forward";
+          summary = "Keep recent pages in memory";
+        };
       };
-    };
-
-    ublock.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = cfg.enable;
-      description = ''
-        uBlock Origin-like engine layered on top of qutebrowser's native Rust
-        Brave adblocker: $redirect surrogates, per-URL DocumentCreation cosmetic
-        CSS + native :has() + ##+js() scriptlets, incremental QWebChannel/Rust
-        generic cosmetic filtering (skipped when generichide is active),
-        budgeted procedural filters, and :ublock-{status,toggle,cosmetic-toggle,zap,reload}.
-      '';
-    };
-
-    backForwardCache.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = cfg.enable;
-      description = ''
-        Keep recently left pages in memory, so going back or forward shows them
-        at once, with scroll position and form contents intact, instead of
-        loading them again. Uses some extra RAM. Pages can opt out, in which
-        case they reload as before.
-      '';
-    };
 
     # both off by default: they depend on the GPU and its VA-API driver
     hardwareVideo = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = false;
-        description = ''
-          Decode video on the GPU through VA-API, which QtWebEngine ships
-          turned off. Needs a working VA-API driver. Tested with
-          nvidia-vaapi-driver on an RTX 2060; if videos stay black, turn it
-          off again.
-        '';
-      };
-      blockAv1 = lib.mkOption {
-        type = lib.types.bool;
-        default = false;
-        description = ''
-          Make YouTube send VP9 or H.264 instead of AV1. For GPUs that cannot
-          decode AV1, such as NVIDIA cards older than the RTX 30 series.
-        '';
-      };
+      enable =
+        lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = ''
+            Decode video on the GPU through VA-API, which QtWebEngine ships
+            turned off. Needs a working VA-API driver. Tested with
+            nvidia-vaapi-driver on an RTX 2060; if videos stay black, turn it
+            off again.
+          '';
+        }
+        // {
+          ui = {
+            displayName = "GPU video decoding";
+            summary = "VA-API";
+          };
+        };
+      blockAv1 =
+        lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = ''
+            Make YouTube send VP9 or H.264 instead of AV1. For GPUs that cannot
+            decode AV1, such as NVIDIA cards older than the RTX 30 series.
+          '';
+        }
+        // {
+          ui = {
+            displayName = "Avoid AV1 video";
+            summary = "For GPUs that cannot decode it";
+          };
+        };
     };
 
-    sponsorblock.skipCategories = lib.mkOption {
-      type = lib.types.listOf (
-        lib.types.enum [
+    sponsorblock.skipCategories =
+      lib.mkOption {
+        type = lib.types.listOf (
+          lib.types.enum [
+            "sponsor"
+            "selfpromo"
+            "interaction"
+            "intro"
+            "outro"
+            "preview"
+            "hook"
+            "music_offtopic"
+            "filler"
+          ]
+        );
+        default = [ "sponsor" ];
+        example = [
           "sponsor"
           "selfpromo"
           "interaction"
-          "intro"
-          "outro"
-          "preview"
-          "hook"
-          "music_offtopic"
-          "filler"
-        ]
-      );
-      default = [ "sponsor" ];
-      example = [
-        "sponsor"
-        "selfpromo"
-        "interaction"
-      ];
-      description = ''
-        SponsorBlock categories skipped automatically on YouTube. Each skip shows
-        a notice with an Undo button. The other categories are only marked on
-        the seekbar, except `filler`, which is hidden unless listed here.
-      '';
-    };
+        ];
+        description = ''
+          SponsorBlock categories skipped automatically on YouTube. Each skip shows
+          a notice with an Undo button. The other categories are only marked on
+          the seekbar, except `filler`, which is hidden unless listed here.
+        '';
+      }
+      // {
+        ui = {
+          displayName = "Skip on YouTube";
+          summary = "SponsorBlock categories";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {

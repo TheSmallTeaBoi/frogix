@@ -1,8 +1,118 @@
 # frogix changelog
 
 User-facing changes, new modules, option renames, and breaking changes.
-Newest entries first. Each entry starts with a `## YYYY-MM-DD — <title>`
+Newest entries first.
+
+## 2026-12-28 — The desktop moves a little
+
+- Every few seconds a glint crosses whatever is selected (workspaces, Settings,
+  Discord, GTK lists); a new minute rolls into the bar's clock.
+- An unread notification is now a ripple across that clock instead of a dot,
+  and it clears when the notification is dismissed, expires or is closed.
+- The lock and login screens' wallpaper drifts slowly and their clock sways.
+- The kitty and Emacs cursors keep breathing when you stop typing.
+- Turn it off with `frogix.look.idleMotion` (Settings, Appearance). "Reduce
+  motion" turns it off too.
+
+## 2026-12-28 — Wait for wallpaper updates during theme changes
+
+- `rice-apply` now waits for `awww img` (with a timeout) before exiting,
+  so automatic switches from `wal-cycle` and `rice-auto` no longer kill
+  the wallpaper update while still changing the colorscheme.
+
+## 2026-12-28 — Clipboard previews
+
+- In the Mod+R clipboard launcher, hover a row or use the arrow keys to
+  preview an image or scroll through the full text before copying it.
+
+## 2026-12-28 — Faster Vitrina launchers
+
+- Mod+D and the other launcher shortcuts open a prepared panel without
+  starting a new Qt client. Emoji search prepares its index in the background.
+- Window search uses live niri updates. The clipboard and Open With pickers
+  reuse search data as you type.
+
+## 2026-12-28 — Single-line Discord names
+
+- Compact chat in Vesktop keeps names on one line beside the timestamp.
+  Names that exceed the available width end in an ellipsis.
+
+## 2026-12-28 — Smooth Discord message hover
+
+- Hovering a compact message in Vesktop now highlights just that message,
+  with a clean edge where it meets the next bubble.
+
+## 2026-12-28 — Wallpaper colours in the terminal
+
+- The frogix engine samples six colours from the wallpaper for terminal text
+  and their bright variants. A slot can change hue when the wallpaper has
+  a limited palette.
+- Vesktop uses those colours for chat participants and ANSI code blocks.
+
+## 2026-12-28 — Tidier Discord chat bubbles
+
+- Messages you send in Vesktop no longer show your name, and their timestamps
+  sit on the right.
+- In compact mode the other person's name heads each group instead of repeating
+  on every message, server tags are hidden, hover times sit beside the bubble,
+  wrapped lines are no longer indented, and replies are marked with a quote bar.
+- Bubbles are rounded on every corner, and consecutive messages from one person
+  join into a single shape. With `frogix.vesktop.switcher.enable` (the default)
+  the steps between different widths are curved.
+
+## 2026-12-28 — qutebrowser scroll speed
+
+- New `frogix.qutebrowser.scrollFactor` (default `1.0`) makes scrolling in qutebrowser faster or slower.
+
+## 2026-12-27 — Lyrics light up word by word
+
+- Where the lyrics entry has word timing, the current line in the Media tab now lights up word by word as it is sung instead of flipping in whole.
+- Lyrics no longer switch half a second before their timestamp.
+
+## 2026-12-27 — Workspace icons
+
+- A workspace on the bar gets an icon for what is on it (code, chat, video,
+  games and so on) instead of its number. Empty ones keep the number.
+- Edit which apps get which icon in Settings, or with
+  `frogix.vitrina.workspaceIcons`.
+- The two fixed niri workspaces are now named `web` and `chat`. If your host
+  config refers to the old icon names, update it.
+
+## 2026-12-27 — Perch CLI module
+
+- New opt-in `frogix.perch.enable` installs Perch AI's `perch` command.
+
+## 2026-12-27 — High resolution scrolling in Settings
+
+- Lists, pages and sliders in Settings follow high resolution wheels and
+  touchpads smoothly.
+- Scrolling on the bar changes volume by the amount turned, and moves one
+  workspace per whole notch instead of one per wheel event.
+
+## YYYY-MM-DD — <title>`
 heading; `frogix-changelog` uses those headings to track what you have read.
+
+## 2026-12-27 — Screen edges removed
+
+- The thin frame along the sides and bottom of the main screen is gone; only
+  its rounded corners remain, also with Floating bar on.
+- `frogix.look.frame` is removed. Delete it from your configuration if you set
+  it.
+
+## 2026-12-27 — Every setting in Settings
+
+- Settings has a new Configuration page listing every `frogix.*` option, read
+  from the modules and grouped by category, with a control for each kind: sliders, pickers for
+  folders, monitors, fonts, time zones and apps, and editable lists. Changing one edits `hosts/<name>/configuration.nix`, so the
+  file stays the only place it is kept; Apply rebuilds.
+- Apply moved there from the Updates page.
+- An option you set this way is locked on the other Settings pages, like any
+  option in your configuration. Remove it from the file to release it.
+
+## 2026-12-27 — Floating bar dialogs
+
+- With Floating bar on, the launcher, password prompt and other dialogs now
+  grow out of the middle pill instead of hanging below it.
 
 ## 2026-12-27 — NetworkManager, and prompts for Wi-Fi and Bluetooth
 

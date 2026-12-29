@@ -196,7 +196,7 @@ def activate(path, kind):
     tell("Waiting for your password")
     done = logged(["/run/wrappers/bin/pkexec", ACTIVATE, path])
     if done.returncode in (126, 127):
-        raise Stop("Cancelled. " + ("The update is downloaded, Apply below installs it." if kind == "frogix" else "Nothing has changed."))
+        raise Stop("Cancelled. " + ("The update is downloaded, Apply on the Configuration page installs it." if kind == "frogix" else "Nothing has changed."))
     if done.returncode:
         raise Stop("The new version is in place, but not everything started.\n" + last_words(done.stdout))
     said = {"restore": "You are back on the version you picked", "rebuild": "Your configuration is in use"}.get(kind, "Everything is up to date")

@@ -8,21 +8,44 @@ let
 in
 {
   options.frogix.git = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = "git with frogix defaults";
-    };
-    email = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "git user.email (null = don't set)";
-    };
-    name = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "git user.name (null = don't set)";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = "git with frogix defaults";
+      }
+      // {
+        ui = {
+          displayName = "Git setup";
+          summary = "frogix defaults";
+          area = "Editor and Git";
+          category = "Development";
+        };
+      };
+    email =
+      lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "git user.email (null = don't set)";
+      }
+      // {
+        ui = {
+          displayName = "Git email";
+          summary = "Signed on your commits";
+        };
+      };
+    name =
+      lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "git user.name (null = don't set)";
+      }
+      // {
+        ui = {
+          displayName = "Git name";
+          summary = "Signed on your commits";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {

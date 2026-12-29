@@ -117,36 +117,7 @@ Column {
                 }
             }
 
-            /* a real share while it is known, a wandering piece otherwise */
-            Rectangle {
-                id: track
-                readonly property bool known: (root.job.part ?? -1) >= 0
-                visible: root.busy
-                width: parent.width
-                height: 6
-                radius: 3
-                color: Colors.bg
-                clip: true
-
-                Rectangle {
-                    id: fill
-                    height: parent.height
-                    radius: 3
-                    color: Colors.accent
-                    width: track.known ? Math.max(6, track.width * root.job.part) : track.width * 0.25
-                    x: track.known ? 0 : wander.at * (track.width - width)
-                    Behavior on width { NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide } }
-                }
-
-                SequentialAnimation {
-                    id: wander
-                    property real at: 0
-                    running: track.visible && !track.known
-                    loops: Animation.Infinite
-                    NumberAnimation { target: wander; property: "at"; from: 0; to: 1; duration: 900; easing.type: Easing.InOutSine }
-                    NumberAnimation { target: wander; property: "at"; from: 1; to: 0; duration: 900; easing.type: Easing.InOutSine }
-                }
-            }
+            UpdateProgress { job: root.job }
         }
     }
 
@@ -190,26 +161,15 @@ Column {
     }
 
     SetGroup {
-        visible: !root.busy && root.info.found !== false
+        visible: !root.busy && root.info.found !== false && root.info.canPackages === true
 
         SetRow {
-            visible: root.info.canPackages === true
             title: "Apps and system packages"
             note: root.info.packages > 0 ? "From " + Qt.formatDate(new Date(root.info.packages * 1000), "d MMMM yyyy") : ""
 
             PushButton {
                 text: "Update packages"
                 onClicked: root.host.startUpdate(["packages"])
-            }
-        }
-
-        SetRow {
-            title: "Your configuration"
-            note: "Use the changes you made in " + (root.info.repo ?? "")
-
-            PushButton {
-                text: "Apply"
-                onClicked: root.host.startUpdate(["rebuild"])
             }
         }
     }

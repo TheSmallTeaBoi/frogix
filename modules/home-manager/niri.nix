@@ -30,6 +30,14 @@ let
     '';
   };
 
+  # A one-line socket message avoids starting Qt for every keypress. Older
+  # Vitrina instances still accept the standard IPC call during an upgrade.
+  launcherBinding = mode: {
+    spawn-sh._args = [
+      ''echo ${mode} | ${lib.getExe pkgs.netcat-openbsd} -U -w 1 "$XDG_RUNTIME_DIR/vitrina-launcher.sock" || exec ${pkgs.quickshell}/bin/qs -p "${config.xdg.configHome}/vitrina" ipc call vitrina launcher ${mode}''
+    ];
+  };
+
   # route media keys to a currently Playing player first; when nothing is
   # playing, fall back to playerctl's default (playerctld's most recently
   # active player, or the first available player).
@@ -70,24 +78,41 @@ let
 
 in
 {
-  options.frogix."niri".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "the full niri rice: compositor config, keybinds, hypridle/hyprlock";
-  };
+  options.frogix."niri".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "the full niri rice: compositor config, keybinds, hypridle/hyprlock";
+    }
+    // {
+      ui = {
+        displayName = "niri desktop";
+        summary = "Compositor, keys and idle handling";
+        area = "Desktop shell";
+        category = "Desktop";
+      };
+    };
 
-  options.frogix."niri".keepOnOutputs = lib.mkOption {
-    type = lib.types.listOf lib.types.str;
-    default = [ ];
-    description = ''
-      declared screens hypridle must not DPMS-blank at its timeout. every
-      other declared screen (main, left, right) is powered off and back on
-      with the rest. a host whose monitor cannot be blanked — it returns in
-      the wrong mode, or the output drop reflows the layout — lists it here;
-      the lock screen's black then covers that screen instead of
-      blanking it.
-    '';
-  };
+  options.frogix."niri".keepOnOutputs =
+    lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = ''
+        declared screens hypridle must not DPMS-blank at its timeout. every
+        other declared screen (main, left, right) is powered off and back on
+        with the rest. a host whose monitor cannot be blanked — it returns in
+        the wrong mode, or the output drop reflows the layout — lists it here;
+        the lock screen's black then covers that screen instead of
+        blanking it.
+      '';
+    }
+    // {
+      ui = {
+        displayName = "Screens to keep on";
+        summary = "Never blanked when idle";
+        input = "monitor";
+      };
+    };
 
   options.frogix.idle =
     let
@@ -100,9 +125,29 @@ in
         };
     in
     {
-      lock = minutes 8 "the screen locks";
-      screenOff = minutes 25 "the screens turn off";
-      sleep = minutes 0 "the computer goes to sleep";
+      lock = minutes 8 "the screen locks" // {
+        ui = {
+          displayName = "Lock after";
+          summary = "Minutes; 0 for never";
+          unit = "min";
+          area = "When idle";
+          category = "Desktop";
+        };
+      };
+      screenOff = minutes 25 "the screens turn off" // {
+        ui = {
+          displayName = "Screen off after";
+          summary = "Minutes; 0 for never";
+          unit = "min";
+        };
+      };
+      sleep = minutes 0 "the computer goes to sleep" // {
+        ui = {
+          displayName = "Sleep after";
+          summary = "Minutes; 0 for never";
+          unit = "min";
+        };
+      };
       commands = lib.mkOption {
         type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything);
         internal = true;
@@ -369,11 +414,11 @@ in
 
         workspace = lib.mkIf (left_screen != null) [
           {
-            _args = [ "󰖟" ]; # browser
+            _args = [ "web" ];
             open-on-output = main_screen;
           }
           {
-            _args = [ "" ]; # discord
+            _args = [ "chat" ];
             open-on-output = left_screen;
           }
         ];
@@ -433,16 +478,18 @@ in
         ++ lib.optionals config.frogix.vesktop.enable [
           {
             match._props.app-id = "vesktop";
-            open-on-workspace = ""; # discord
+            open-on-workspace = "chat";
             open-focused = false;
           }
         ]
         ++ lib.optionals config.frogix.qutebrowser.enable [
           {
             match._props.app-id = "qute";
-            open-on-workspace = "󰖟"; # browser
+            open-on-workspace = "web";
             open-focused = false;
             open-maximized = true;
+            # qutebrowser has no scroll speed setting of its own
+            scroll-factor = config.frogix.qutebrowser.scrollFactor;
           }
         ]
         ++ lib.optionals (right_screen != null) [
@@ -698,66 +745,11 @@ in
               ""
             ];
           };
-          "Mod+C" = {
-            spawn._args = [
-              "${pkgs.quickshell}/bin/qs"
-              "-p"
-              "${config.xdg.configHome}/vitrina"
-              "ipc"
-              "call"
-              "vitrina"
-              "launcher"
-              "calc"
-            ];
-          };
-          "Mod+D" = {
-            spawn._args = [
-              "${pkgs.quickshell}/bin/qs"
-              "-p"
-              "${config.xdg.configHome}/vitrina"
-              "ipc"
-              "call"
-              "vitrina"
-              "launcher"
-              "apps"
-            ];
-          };
-          "Mod+R" = {
-            spawn._args = [
-              "${pkgs.quickshell}/bin/qs"
-              "-p"
-              "${config.xdg.configHome}/vitrina"
-              "ipc"
-              "call"
-              "vitrina"
-              "launcher"
-              "clipboard"
-            ];
-          };
-          "Mod+Period" = {
-            spawn._args = [
-              "${pkgs.quickshell}/bin/qs"
-              "-p"
-              "${config.xdg.configHome}/vitrina"
-              "ipc"
-              "call"
-              "vitrina"
-              "launcher"
-              "emoji"
-            ];
-          };
-          "Mod+W" = {
-            spawn._args = [
-              "${pkgs.quickshell}/bin/qs"
-              "-p"
-              "${config.xdg.configHome}/vitrina"
-              "ipc"
-              "call"
-              "vitrina"
-              "launcher"
-              "windows"
-            ];
-          };
+          "Mod+C" = launcherBinding "calc";
+          "Mod+D" = launcherBinding "apps";
+          "Mod+R" = launcherBinding "clipboard";
+          "Mod+Period" = launcherBinding "emoji";
+          "Mod+W" = launcherBinding "windows";
           "Mod+N" = {
             spawn._args = [ "vitrina-nightlight" ];
           };

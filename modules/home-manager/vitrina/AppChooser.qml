@@ -67,15 +67,17 @@ Scope {
         return { id: id, name: entry ? entry.name : id, icon: entry ? entry.icon : "" }
     }
 
+    readonly property var catalog: DesktopEntries.applications.values
+        .filter(e => !e.noDisplay)
+        .map(e => ({ id: e.id, name: e.name, icon: e.icon, search: e.name.toLowerCase() }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+
     // the apps that say they can, the last used one first; or every app
     readonly property var rows: {
-        const all = DesktopEntries.applications.values
         const q = query.toLowerCase()
         let list
         if (everything || q.length > 0) {
-            list = all.filter(e => !e.noDisplay && e.name.toLowerCase().includes(q))
-                      .map(e => ({ id: e.id, name: e.name, icon: e.icon }))
-                      .sort((a, b) => a.name.localeCompare(b.name))
+            list = catalog.filter(e => e.search.includes(q))
         } else {
             list = view.choices.map(row)
         }

@@ -9,21 +9,44 @@ let
 in
 {
   options.frogix.shell = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = "fish shell, direnv and the core session environment";
-    };
-    editor = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "EDITOR/VISUAL in the session environment (null = unset; the editor is an opt-out area, so the module does not presume one)";
-    };
-    browser = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "BROWSER in the session environment (null = unset, xdg-open/MIME decides; the browser is an opt-out area, so the module does not presume one)";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = "fish shell, direnv and the core session environment";
+      }
+      // {
+        ui = {
+          displayName = "Shell setup";
+          summary = "fish, direnv and environment";
+          area = "Terminal";
+          category = "Development";
+        };
+      };
+    editor =
+      lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "EDITOR/VISUAL in the session environment (null = unset; the editor is an opt-out area, so the module does not presume one)";
+      }
+      // {
+        ui = {
+          displayName = "Default editor command";
+          summary = "The EDITOR and VISUAL variables";
+        };
+      };
+    browser =
+      lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "BROWSER in the session environment (null = unset, xdg-open/MIME decides; the browser is an opt-out area, so the module does not presume one)";
+      }
+      // {
+        ui = {
+          displayName = "Default browser command";
+          summary = "The BROWSER variable";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {

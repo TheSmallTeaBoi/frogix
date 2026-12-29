@@ -9,11 +9,20 @@ let
   cfg = config.frogix.gaming;
 in
 {
-  options.frogix.gaming.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "gamemode, gpu-screen-recorder and the game package rack";
-  };
+  options.frogix.gaming.enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "gamemode, gpu-screen-recorder and the game package rack";
+    }
+    // {
+      ui = {
+        displayName = "Gaming tools";
+        summary = "GameMode, screen recorder and games";
+        area = "Games and launchers";
+        category = "Gaming";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     programs.gpu-screen-recorder.enable = true;

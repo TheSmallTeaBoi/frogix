@@ -30,6 +30,12 @@ let
     Second="#bbca7f"
     Third="#5db199"
     Calm="${lib.boolToString config.home-manager.users.${config.frogix.user}.frogix.look.reduceMotion}"
+    Idle="${
+      let
+        inherit (config.home-manager.users.${config.frogix.user}.frogix) look;
+      in
+      lib.boolToString (look.idleMotion && !look.reduceMotion)
+    }"
     Font="${config.home-manager.users.${config.frogix.user}.frogix.look.uiFont}"
     BoldFont="${config.home-manager.users.${config.frogix.user}.frogix.look.boldFont}"
     Picture="${../home-manager/wallpaper.png}"
@@ -55,11 +61,20 @@ let
   '';
 in
 {
-  options.frogix.display.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "sddm + the niri session, and the session plumbing its config hard-references";
-  };
+  options.frogix.display.enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "sddm + the niri session, and the session plumbing its config hard-references";
+    }
+    // {
+      ui = {
+        displayName = "Graphical login";
+        summary = "Login screen and the niri session";
+        area = "Desktop shell";
+        category = "Desktop";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     # electron apps should run native wayland

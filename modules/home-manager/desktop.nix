@@ -7,11 +7,20 @@ let
   cfg = config.frogix.desktop;
 in
 {
-  options.frogix."desktop".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "user desktop entries";
-  };
+  options.frogix."desktop".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "user desktop entries";
+    }
+    // {
+      ui = {
+        displayName = "Desktop entries";
+        summary = "Your app launcher entries";
+        area = "Desktop shell";
+        category = "Desktop";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     # the entry launches vesktop, which frogix.vesktop owns — only emit it when

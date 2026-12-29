@@ -66,7 +66,7 @@ Scope {
             }
 
             Rectangle {
-                y: Colors.barHeight
+                y: Bar.floating ? 0 : Colors.barHeight
                 width: parent.width
                 height: parent.height - y
                 color: "#000000"
@@ -79,13 +79,14 @@ Scope {
             }
 
             Item {
-                y: Colors.barHeight
+                y: Bar.floating ? 0 : Colors.barHeight
                 width: parent.width
                 height: parent.height - y
                 clip: true
 
                 RectangularShadow {
                     x: panel.x
+                    y: panel.y - parent.y
                     width: panel.width
                     height: panel.height
                     radius: panel.radius
@@ -100,13 +101,16 @@ Scope {
             Rectangle {
                 id: panel
                 x: (win.width - width) / 2
-                y: Colors.barHeight
-                width: root.shown ? 440 : 352
-                height: root.shown ? content.implicitHeight + 48 : 0
+                y: Bar.top
+                width: root.shown ? 440 : (Bar.floating ? Bar.pillWidth : 352)
+                height: root.shown ? content.implicitHeight + 48 : Bar.shutHeight
+                // shut it covers the clock pill, so it fades to hand it back
+                opacity: !Bar.floating || root.shown ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: root.shown ? Motion.quick : Motion.panel; easing.type: Easing.InCubic } }
                 radius: Math.min(Colors.panelRadius, height / 2)
-                topLeftRadius: 0
-                topRightRadius: 0
-                visible: height > 0.5
+                topLeftRadius: Bar.floating ? radius : 0
+                topRightRadius: Bar.floating ? radius : 0
+                visible: height > 0.5 && opacity > 0.01
                 color: Colors.bg
                 clip: true
 
@@ -277,14 +281,14 @@ Scope {
             Fillet {
                 anchors.right: panel.left
                 y: Colors.barHeight
-                size: Math.min(Colors.panelRadius, panel.height)
+                size: Bar.floating ? 0 : Math.min(Colors.panelRadius, panel.height)
             }
 
             Fillet {
                 atLeft: true
                 anchors.left: panel.right
                 y: Colors.barHeight
-                size: Math.min(Colors.panelRadius, panel.height)
+                size: Bar.floating ? 0 : Math.min(Colors.panelRadius, panel.height)
             }
         }
     }

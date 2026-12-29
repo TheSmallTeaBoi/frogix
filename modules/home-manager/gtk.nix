@@ -8,11 +8,20 @@ let
   cfg = config.frogix.gtk;
 in
 {
-  options.frogix."gtk".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "gtk/qt theme stack and cursor (rice pins stay module defaults)";
-  };
+  options.frogix."gtk".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "gtk/qt theme stack and cursor (rice pins stay module defaults)";
+    }
+    // {
+      ui = {
+        displayName = "App theme";
+        summary = "GTK, Qt and cursor";
+        area = "Theme and wallpaper";
+        category = "Appearance";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     gtk = {

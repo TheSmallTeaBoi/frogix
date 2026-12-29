@@ -8,11 +8,20 @@ let
   cfg = config.frogix.steam;
 in
 {
-  options.frogix.steam.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "steam, steam hardware, gamescope session and the steam chroot libs";
-  };
+  options.frogix.steam.enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "steam, steam hardware, gamescope session and the steam chroot libs";
+    }
+    // {
+      ui = {
+        displayName = "Steam";
+        summary = "Steam, controllers and gamescope";
+        area = "Games and launchers";
+        category = "Gaming";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     hardware.steam-hardware.enable = true;

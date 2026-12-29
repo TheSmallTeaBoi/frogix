@@ -8,11 +8,20 @@ let
   cfg = config.frogix.musicMaking;
 in
 {
-  options.frogix.musicMaking.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "musnix realtime audio tweaks + the plugin rack (LV2/LADSPA/VST)";
-  };
+  options.frogix.musicMaking.enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "musnix realtime audio tweaks + the plugin rack (LV2/LADSPA/VST)";
+    }
+    // {
+      ui = {
+        displayName = "Music production";
+        summary = "Realtime audio and plugins";
+        area = "Sound and music";
+        category = "Sound and video";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     musnix.enable = true;

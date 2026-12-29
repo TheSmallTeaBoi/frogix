@@ -7,22 +7,47 @@ let
   cfg = config.frogix.beets;
 in
 {
-  options.frogix."beets".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "beets music tagger config";
-  };
+  options.frogix."beets".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "beets music tagger config";
+    }
+    // {
+      ui = {
+        displayName = "beets";
+        summary = "Music tagger";
+        area = "Sound and music";
+        category = "Sound and video";
+      };
+    };
 
-  options.frogix.beets.libraryDir = lib.mkOption {
-    type = lib.types.str;
-    default = "${config.home.homeDirectory}/Music";
-    description = "beets library directory";
-  };
-  options.frogix.beets.convertDest = lib.mkOption {
-    type = lib.types.str;
-    default = "${config.home.homeDirectory}/Music-lossy";
-    description = "beets convert plugin destination";
-  };
+  options.frogix.beets.libraryDir =
+    lib.mkOption {
+      type = lib.types.str;
+      default = "${config.home.homeDirectory}/Music";
+      description = "beets library directory";
+    }
+    // {
+      ui = {
+        displayName = "Music library folder";
+        summary = "Your music";
+        input = "dir";
+      };
+    };
+  options.frogix.beets.convertDest =
+    lib.mkOption {
+      type = lib.types.str;
+      default = "${config.home.homeDirectory}/Music-lossy";
+      description = "beets convert plugin destination";
+    }
+    // {
+      ui = {
+        displayName = "Converted copies folder";
+        summary = "Where beets puts conversions";
+        input = "dir";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     xdg.configFile."beets/config.yaml".text =

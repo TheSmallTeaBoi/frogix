@@ -9,51 +9,104 @@ let
 in
 {
   options.frogix.core = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = ''
-        desktop machine defaults: timezone, zram, fonts, qt, peripheral
-        hardware (uinput/bluetooth/opentabletdriver), and the hm-backup-sweep
-        that clears stale home-manager .back files before activation so
-        app-rewritten configs can't wedge the switch
-      '';
-    };
-    timeZone = lib.mkOption {
-      type = lib.types.str;
-      default = "UTC";
-      description = "system timezone";
-    };
-    zram = {
-      memoryPercent = lib.mkOption {
-        type = lib.types.int;
-        default = 50;
-        description = "zram swap size as percent of RAM";
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = ''
+          desktop machine defaults: timezone, zram, fonts, qt, peripheral
+          hardware (uinput/bluetooth/opentabletdriver), and the hm-backup-sweep
+          that clears stale home-manager .back files before activation so
+          app-rewritten configs can't wedge the switch
+        '';
+      }
+      // {
+        ui = {
+          displayName = "Desktop basics";
+          summary = "Time zone, fonts, zram and hardware support";
+          area = "Basics";
+          category = "System";
+        };
       };
-      algorithm = lib.mkOption {
+    timeZone =
+      lib.mkOption {
         type = lib.types.str;
-        default = "zstd";
-        description = "zram compression algorithm";
+        default = "UTC";
+        description = "system timezone";
+      }
+      // {
+        ui = {
+          displayName = "Time zone";
+          summary = "For example Europe/Madrid";
+          input = "timezone";
+        };
       };
+    zram = {
+      memoryPercent =
+        lib.mkOption {
+          type = lib.types.int;
+          default = 50;
+          description = "zram swap size as percent of RAM";
+        }
+        // {
+          ui = {
+            displayName = "Compressed swap size";
+            summary = "Percent of RAM";
+            unit = "%";
+          };
+        };
+      algorithm =
+        lib.mkOption {
+          type = lib.types.str;
+          default = "zstd";
+          description = "zram compression algorithm";
+        }
+        // {
+          ui = {
+            displayName = "Compression method";
+            summary = "How compressed swap packs memory";
+          };
+        };
     };
-    fonts = lib.mkOption {
-      type = lib.types.listOf lib.types.package;
-      default = with pkgs; [
-        noto-fonts
-        noto-fonts-color-emoji
-      ];
-      description = "extra system font packages (the rice's Maple Mono NF ships regardless — kitty/vitrina/emacs/qt hard-code it)";
-    };
-    iconPackages = lib.mkOption {
-      type = lib.types.listOf lib.types.package;
-      default = [ ];
-      description = "icon theme packages installed system-wide";
-    };
-    java.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "programs.java for the desktop";
-    };
+    fonts =
+      lib.mkOption {
+        type = lib.types.listOf lib.types.package;
+        default = with pkgs; [
+          noto-fonts
+          noto-fonts-color-emoji
+        ];
+        description = "extra system font packages (the rice's Maple Mono NF ships regardless — kitty/vitrina/emacs/qt hard-code it)";
+      }
+      // {
+        ui = {
+          displayName = "Extra fonts";
+          summary = "Font packages for the whole system";
+        };
+      };
+    iconPackages =
+      lib.mkOption {
+        type = lib.types.listOf lib.types.package;
+        default = [ ];
+        description = "icon theme packages installed system-wide";
+      }
+      // {
+        ui = {
+          displayName = "Icon themes";
+          summary = "Icon theme packages to install";
+        };
+      };
+    java.enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "programs.java for the desktop";
+      }
+      // {
+        ui = {
+          displayName = "Java";
+          summary = "Install Java for desktop programs";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {

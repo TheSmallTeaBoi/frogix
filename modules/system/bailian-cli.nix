@@ -66,16 +66,25 @@ in
     # deliberate break from the default-to-frogix.enable contract: the CLI is
     # only useful with a Model Studio account and is installed from an npm
     # tarball rather than nixpkgs; hosts opt in explicitly.
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = ''
-        install the official Alibaba Cloud Model Studio CLI (`bl`) from its
-        published npm tarball (not in nixpkgs). used by the herdr token-plan
-        quota meter (`bl usage token-plan`). impermanence persists ~/.bailian
-        when enabled so the OAuth login survives reboots
-      '';
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          install the official Alibaba Cloud Model Studio CLI (`bl`) from its
+          published npm tarball (not in nixpkgs). used by the herdr token-plan
+          quota meter (`bl usage token-plan`). impermanence persists ~/.bailian
+          when enabled so the OAuth login survives reboots
+        '';
+      }
+      // {
+        ui = {
+          displayName = "Model Studio CLI";
+          summary = "Alibaba's bl command";
+          area = "Agent tools";
+          category = "AI tools";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {

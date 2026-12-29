@@ -8,11 +8,20 @@ let
   cfg = config.frogix.nvidia;
 in
 {
-  options.frogix.nvidia.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "nvidia graphics stack: driver + vaapi env (firefox hw-accel prefs apply if a host enables firefox)";
-  };
+  options.frogix.nvidia.enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "nvidia graphics stack: driver + vaapi env (firefox hw-accel prefs apply if a host enables firefox)";
+    }
+    // {
+      ui = {
+        displayName = "NVIDIA driver";
+        summary = "Driver and video acceleration";
+        area = "Basics";
+        category = "System";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     environment.variables = {

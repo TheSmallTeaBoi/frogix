@@ -8,11 +8,18 @@ let
   cfg = config.frogix.shell;
 in
 {
-  options.frogix."shell".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = "fish + starship + tmux autostart shell stack";
-  };
+  options.frogix."shell".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = "fish + starship + tmux autostart shell stack";
+    }
+    // {
+      ui = {
+        displayName = "Terminal shell stack";
+        summary = "fish, starship and tmux";
+      };
+    };
 
   config = lib.mkIf cfg.enable {
     # herdr spawns panes from $SHELL = fish, whose interactive init execs into

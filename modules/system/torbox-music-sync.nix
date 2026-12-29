@@ -142,21 +142,45 @@ let
 in
 {
   options.frogix."torbox-music-sync" = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "weekly TorBox -> beets music sync";
-    };
-    musicDir = lib.mkOption {
-      type = lib.types.str;
-      default = "/home/${config.frogix.user}/Music";
-      description = "beets library root the sync imports into";
-    };
-    remotePath = lib.mkOption {
-      type = lib.types.str;
-      default = "nebula";
-      description = "path inside the torbox remote to sync from";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "weekly TorBox -> beets music sync";
+      }
+      // {
+        ui = {
+          displayName = "Weekly music sync";
+          summary = "Import music from TorBox";
+          area = "TorBox";
+          category = "Network and services";
+        };
+      };
+    musicDir =
+      lib.mkOption {
+        type = lib.types.str;
+        default = "/home/${config.frogix.user}/Music";
+        description = "beets library root the sync imports into";
+      }
+      // {
+        ui = {
+          displayName = "Music library";
+          summary = "Where imports go";
+          input = "dir";
+        };
+      };
+    remotePath =
+      lib.mkOption {
+        type = lib.types.str;
+        default = "nebula";
+        description = "path inside the torbox remote to sync from";
+      }
+      // {
+        ui = {
+          displayName = "TorBox folder";
+          summary = "Where to sync from";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {

@@ -3,6 +3,7 @@
   imports = [
     ./vitrina-agent.nix
     ./vitrina-portal.nix
+    ./config-schema.nix
     ./core.nix
     ./bailian-cli.nix
     ./computer-use-linux.nix
@@ -20,6 +21,7 @@
     ./music-making.nix
     ./networkd.nix
     ./packages.nix
+    ./perch.nix
     ./pi.nix
     ./romm.nix
     ./services.nix

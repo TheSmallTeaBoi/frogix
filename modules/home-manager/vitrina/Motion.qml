@@ -6,6 +6,21 @@ import Quickshell
 /* One set of timings and curves for the whole shell, so everything moves the
    same way. Curves are cubic beziers for Easing.BezierSpline. */
 Singleton {
+    id: motion
+
+    /* small motion while nothing is happening, from frogix.look.idleMotion */
+    property bool lively: true
+    readonly property bool idle: lively && !calm
+    /* everything that stirs on its own does it on this one beat, in short
+       bursts: the screen reads as one thing, and rests in between */
+    signal beat()
+    Timer {
+        interval: 12000
+        repeat: true
+        running: motion.idle
+        onTriggered: motion.beat()
+    }
+
     /* set by shell.qml from frogix.look.reduceMotion: things still fade, but
        nothing travels */
     property bool calm: false
@@ -14,6 +29,8 @@ Singleton {
     readonly property int fade: 180    // opacity
     readonly property int move: calm ? 1 : 340    // rows, pills, sliders, view changes
     readonly property int panel: calm ? 1 : 480   // the island and launcher opening
+    readonly property int launcherSearch: calm ? 1 : 160
+    readonly property int launcherClose: calm ? 1 : 200
     readonly property int palette: 600 // a new wallpaper's colours
     readonly property int stagger: calm ? 0 : 26  // between neighbours arriving together
 

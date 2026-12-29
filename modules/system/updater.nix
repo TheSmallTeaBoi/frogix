@@ -53,13 +53,22 @@ let
 in
 {
   options.frogix.updater = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      # needs a password prompt, which comes with the desktop
-      default = config.frogix.display.enable;
-      defaultText = lib.literalExpression "config.frogix.display.enable";
-      description = "install updates and go back to earlier versions from the Settings app, after asking for the password";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        # needs a password prompt, which comes with the desktop
+        default = config.frogix.display.enable;
+        defaultText = lib.literalExpression "config.frogix.display.enable";
+        description = "install updates and go back to earlier versions from the Settings app, after asking for the password";
+      }
+      // {
+        ui = {
+          displayName = "Updates from Settings";
+          summary = "Install and roll back in this app";
+          area = "Updates";
+          category = "System";
+        };
+      };
     host = lib.mkOption {
       type = lib.types.str;
       internal = true;

@@ -23,6 +23,10 @@ ShellRoot {
     readonly property var mainWs: wsByOutput[Quickshell.env("FROGIX_MAIN_SCREEN")] ?? null
 
     property var wsByOutput: ({})
+    property var niriWindows: []
+    property var focusedWindowId: null
+    property string focusedOutput: ""
+    property bool windowsSynced: false
 
     Process {
         id: wsSeed
@@ -36,7 +40,8 @@ ShellRoot {
                 } catch (e) {
                     return
                 }
-                applyWs(list)
+                if (!shell.focusedOutput)
+                    applyWs(list)
             }
         }
     }
@@ -57,15 +62,32 @@ ShellRoot {
                     applyWs(evt.WorkspacesChanged.workspaces)
                 } else if (evt.WorkspaceActivated) {
                     activateWs(evt.WorkspaceActivated.id, evt.WorkspaceActivated.focused)
+                } else if (evt.WindowsChanged) {
+                    shell.niriWindows = evt.WindowsChanged.windows
+                    shell.focusedWindowId = shell.niriWindows.find(w => w.is_focused)?.id ?? null
+                    shell.windowsSynced = true
+                } else if (evt.WindowFocusChanged) {
+                    shell.focusedWindowId = evt.WindowFocusChanged.id
+                } else if (evt.WindowOpenedOrChanged) {
+                    const w = evt.WindowOpenedOrChanged.window
+                    shell.niriWindows = shell.niriWindows.filter(o => o.id !== w.id).concat([w])
+                } else if (evt.WindowClosed) {
+                    shell.niriWindows = shell.niriWindows.filter(o => o.id !== evt.WindowClosed.id)
                 } else if (evt.WorkspaceUrgencyChanged) {
                     urgentWs(evt.WorkspaceUrgencyChanged.id, evt.WorkspaceUrgencyChanged.urgent)
                 }
             }
         }
-        onExited: (code) => wsRestart.restart()
+        onExited: (code) => {
+            shell.focusedOutput = ""
+            shell.windowsSynced = false
+            wsRestart.restart()
+        }
     }
 
     function applyWs(list) {
+        const focused = list.find(w => w.is_focused)
+        focusedOutput = focused ? focused.output || "" : ""
         const byOutput = {}
         for (let i = 0; i < list.length; i++) {
             const w = list[i]
@@ -105,6 +127,8 @@ ShellRoot {
                 state[out] = st
                 continue
             }
+            if (focused)
+                focusedOutput = out
             const list = st.list.map(w => ({
                 id: w.id,
                 idx: w.idx,
@@ -158,7 +182,8 @@ ShellRoot {
 
         onNotification: (n) => {
             n.tracked = true
-            shell.hasUnread = true
+            if (!shell.islandExpanded)
+                shell.unreadIds = Object.assign({}, shell.unreadIds, { [n.id]: true })
             const nextTimes = Object.assign({}, shell.notifTimes)
             nextTimes[n.id] = Date.now()
             shell.notifTimes = nextTimes
@@ -201,6 +226,30 @@ ShellRoot {
         const next = isAppMuted(name) ? mutedApps.filter(a => a.toLowerCase() !== key) : mutedApps.concat([name])
         mutedApps = next
         mutedAppsFile.setText(next.join("\n") + (next.length > 0 ? "\n" : ""))
+    }
+
+    /* quickshell leaves expiry to the shell: honour the sender's timeout, and
+       drop a transient one with its toast */
+    Timer {
+        interval: 500
+        repeat: true
+        running: ns.trackedNotifications.values.length > 0
+        onTriggered: {
+            const now = Date.now()
+            // a copy: expiring changes the list
+            for (const n of ns.trackedNotifications.values.slice()) {
+                const limit = n.expireTimeout > 0 ? n.expireTimeout : (n.transient ? 8000 : 0)
+                if (limit === 0 || now - (shell.notifTimes[n.id] ?? now) < limit)
+                    continue
+                if (n === shell.flashNotif) {
+                    if (shell.notifHovering)
+                        continue // being read
+                    shell.flashNotif = null
+                    shell.stopNotifCountdown()
+                }
+                n.expire()
+            }
+        }
     }
 
     property var flashNotif: null
@@ -670,6 +719,7 @@ ShellRoot {
     property var prefs: ({})
     property var pendingPrefs: ({})
     readonly property bool floatingBar: pref("look.floatingBar") === true
+    Binding { target: Bar; property: "floating"; value: shell.floatingBar }
     readonly property int barInset: floatingBar ? Look.gap : 0
     readonly property int barExtent: Colors.barHeight + barInset
     // Niri adds the window gap after the exclusive zone. Its focus ring
@@ -734,6 +784,12 @@ ShellRoot {
         target: Motion
         property: "calm"
         value: shell.pref("look.reduceMotion") === true
+    }
+
+    Binding {
+        target: Motion
+        property: "lively"
+        value: shell.pref("look.idleMotion") !== false
     }
 
     property var lists: ({ opens: {}, startup: [], apps: [], layouts: [] })
@@ -1433,19 +1489,15 @@ ShellRoot {
     property var islandWindow: null
     property bool launcherOpen: false
     property bool launcherClosing: false
-    property bool launcherReady: false
     property var launcherScreen: null
     property string launcherMode: "apps"
     property string launcherQuery: ""
     property int launcherIndex: 0
     property var launcherItems: []
     property string launcherHint: ""
-    property bool launcherLoading: false
     property var windowData: []
     property string notifTarget: ""
-    property string emojiRaw: ""
-    property var emojiData: []
-    property bool emojiLoaded: false
+    property var emojiData: null
     property var fileResults: []
 
     property var clipboardHist: []
@@ -1460,6 +1512,23 @@ ShellRoot {
     readonly property var launcherModeInfo: {
         const found = launcherModes.find(m => m.id === launcherMode)
         return found ? found : launcherModes[0]
+    }
+
+    // Keybindings send one line over a local socket to avoid starting Qt
+    // for each keypress. Keep the regular IPC entry points for other callers.
+    SocketServer {
+        path: shell.runtimeDir + "/vitrina-launcher.sock"
+        active: true
+        handler: Socket {
+            id: keySocket
+            parser: SplitParser {
+                onRead: mode => {
+                    keySocket.connected = false
+                    if (shell.launcherModes.some(m => m.id === mode))
+                        shell.openLauncher(mode)
+                }
+            }
+        }
     }
 
     IpcHandler {
@@ -1534,12 +1603,13 @@ ShellRoot {
        the query and its results are merged with apps and the calculator */
     Process {
         id: fileProc
+        property string query: ""
         stdout: StdioCollector {
             onStreamFinished: {
-                const lines = this.text.split("\n").filter(l => l.length > 0)
-                shell.fileResults = lines
-                if (shell.launcherOpen && shell.launcherMode === "apps")
-                    shell.refreshLauncher()
+                if (!shell.launcherOpen || shell.launcherMode !== "apps" || fileProc.query !== shell.launcherQuery.trim())
+                    return
+                shell.fileResults = this.text.split("\n").filter(l => l.length > 0)
+                shell.refreshLauncher()
             }
         }
     }
@@ -1550,29 +1620,18 @@ ShellRoot {
         onTriggered: {
             /* plocate ANDs multiple patterns, so split into terms like the app
                search does; -b matches basenames and -i ignores case */
-            const terms = shell.launcherQuery.trim().split(/\s+/).filter(t => t.length > 0)
-            if (terms.length === 0)
-                return
-            fileProc.command = ["plocate", "-i", "-b", "-l", "12", "--"].concat(terms)
-            fileProc.running = false
+            fileProc.query = shell.launcherQuery.trim()
+            fileProc.command = ["plocate", "-i", "-b", "-l", "12", "--"].concat(fileProc.query.split(/\s+/))
             fileProc.running = true
         }
     }
 
     function scheduleFileSearch() {
-        if (!launcherOpen || launcherMode !== "apps") {
-            fileSearchTimer.stop()
-            return
-        }
-        if (launcherQuery.trim().length < 2) {
-            fileSearchTimer.stop()
-            if (fileResults.length > 0) {
-                fileResults = []
-                refreshLauncher()
-            }
-            return
-        }
-        fileSearchTimer.restart()
+        fileSearchTimer.stop()
+        fileProc.running = false
+        fileResults = []
+        if (launcherOpen && launcherMode === "apps" && launcherQuery.trim().length >= 2)
+            fileSearchTimer.restart()
     }
 
     /* qalc fallback for the operation slot: the JS evaluator covers plain
@@ -1581,17 +1640,16 @@ ShellRoot {
        are sent, since qalc happily reads bare words as units. */
     property string calcQuery: ""
     property string calcResult: ""
-    property bool calcRunning: false
 
     Process {
         id: calcProc
         stdout: StdioCollector {
             onStreamFinished: {
+                if (!shell.launcherOpen || shell.calcQuery !== shell.launcherQuery.trim())
+                    return
                 const text = this.text.replace(/\x1b\[[0-9;]*m/g, "").trim()
                 shell.calcResult = text.replace(/\s*\n\s*/g, " ")
-                shell.calcRunning = false
-                if (shell.launcherOpen)
-                    shell.refreshLauncher()
+                shell.refreshLauncher()
             }
         }
     }
@@ -1600,11 +1658,7 @@ ShellRoot {
         id: calcTimer
         interval: 160
         onTriggered: {
-            const q = shell.launcherQuery.trim()
-            shell.calcQuery = q
-            shell.calcRunning = true
-            calcProc.command = ["qalc", "-t", "--color=0", "--", q]
-            calcProc.running = false
+            calcProc.command = ["qalc", "-t", "--color=0", "--", shell.calcQuery]
             calcProc.running = true
         }
     }
@@ -1618,18 +1672,14 @@ ShellRoot {
     }
 
     function scheduleCalc() {
-        const q = launcherQuery.trim()
-        if (q === calcQuery)
-            return
-        if (!launcherOpen || !calcEligible()) {
-            calcTimer.stop()
-            calcQuery = q
-            calcResult = ""
-            calcRunning = false
-            return
-        }
+        calcTimer.stop()
+        calcProc.running = false
+        calcQuery = ""
         calcResult = ""
-        calcTimer.restart()
+        if (launcherOpen && (launcherMode === "apps" || launcherMode === "calc") && calcEligible()) {
+            calcQuery = launcherQuery.trim()
+            calcTimer.restart()
+        }
     }
 
     function operationItem() {
@@ -1650,49 +1700,42 @@ ShellRoot {
 
     function openLauncher(mode) {
         const target = launcherModes.some(m => m.id === mode) ? mode : "apps"
-        if (launcherOpen && launcherMode === target) {
+        if (launcherOpen) {
             if (launcherClosing) {
                 /* mid-close-animation: the toggle acts as a cancel */
                 launcherClosing = false
                 launcherCloseTimer.stop()
-            } else {
+            } else if (launcherMode === target) {
                 closeLauncher()
             }
+            setLauncherMode(target)
             return
         }
-        launcherClosing = false
-        launcherCloseTimer.stop()
         launcherMode = target
         launcherQuery = ""
         launcherIndex = 0
-        fileResults = []
-        launcherOpen = true
-        launcherReady = false
-        launcherScreen = null
-        /* niri only gives exclusive keyboard focus to layer surfaces on the
-           active output, so the overlay must map on the focused screen */
-        launcherScreenProc.running = false
-        launcherScreenProc.running = true
+        /* Use the event stream for the active output. During startup or a
+           reconnect, ask niri before mapping the exclusive keyboard surface. */
+        launcherScreen = Quickshell.screens.find(s => s.name === focusedOutput) || null
+        if (!launcherScreen)
+            launcherScreenProc.running = true
         if (islandWindow) {
             islandWindow.powerOpen = false
             islandWindow.trayOpen = false
         }
-        if (target === "windows")
+        if (target === "windows" && !windowsSynced)
             windowProc.running = true
-        else if (target === "emoji")
-            ensureEmoji()
-        else if (target === "clipboard")
-            clipboardFile.reload()
-        refreshLauncher()
         scheduleFileSearch()
         scheduleCalc()
+        launcherOpen = true
+        if (target !== "apps" || !appIndex)
+            refreshLauncher()
     }
 
     function closeLauncher() {
         if (!launcherOpen || launcherClosing)
             return
-        /* keep the overlay alive briefly so the panel can shrink back to
-           pill size before its window is destroyed */
+        /* Keep input until the panel finishes shrinking. */
         launcherClosing = true
         launcherCloseTimer.restart()
     }
@@ -1703,17 +1746,11 @@ ShellRoot {
         launcherMode = mode
         launcherQuery = ""
         launcherIndex = 0
-        if (mode === "windows")
+        if (mode === "windows" && !windowsSynced)
             windowProc.running = true
-        else if (mode === "emoji")
-            ensureEmoji()
-        else if (mode === "clipboard")
-            clipboardFile.reload()
-        if (mode !== "apps")
-            fileResults = []
-        refreshLauncher()
         scheduleFileSearch()
         scheduleCalc()
+        refreshLauncher()
     }
 
     function setLauncherQuery(query) {
@@ -1722,9 +1759,9 @@ ShellRoot {
             return
         launcherQuery = next
         launcherIndex = 0
-        refreshLauncher()
         scheduleFileSearch()
         scheduleCalc()
+        refreshLauncher()
     }
 
     function cycleLauncherMode(step) {
@@ -1834,21 +1871,18 @@ ShellRoot {
     function refreshLauncher() {
         if (!launcherOpen)
             return
-        launcherLoading = false
         if (launcherMode === "apps") {
             launcherItems = everythingLauncherItems()
             launcherHint = "No apps, files or math match."
         } else if (launcherMode === "windows") {
-            launcherLoading = windowProc.running
             launcherItems = windowLauncherItems()
-            launcherHint = launcherLoading ? "Loading windows…" : "No windows match."
+            launcherHint = !windowsSynced && windowProc.running ? "Loading windows…" : "No windows match."
         } else if (launcherMode === "calc") {
             launcherItems = calcLauncherItems()
             launcherHint = "Type an expression — e.g. (12 + 3) * 4 or sqrt(2). Enter copies the result."
         } else if (launcherMode === "emoji") {
-            ensureEmoji()
-            launcherItems = emojiLauncherItems()
-            launcherHint = emojiLoaded ? "No emoji match." : "Emoji dataset is not installed yet."
+            launcherItems = emojiData ? rankedLauncherItems(emojiData, 200) : []
+            launcherHint = !emojiData ? "Loading emoji…" : emojiData.length ? "No emoji match." : "Emoji dataset is not installed yet."
         } else if (launcherMode === "clipboard") {
             launcherItems = clipboardLauncherItems()
             launcherHint = "No clipboard history entries match."
@@ -1857,7 +1891,7 @@ ShellRoot {
             launcherIndex = Math.max(0, launcherItems.length - 1)
     }
 
-    property var appIconCache: ({})
+    property var appIconCache: Object.create(null)
 
     function resolveAppIcon(iconName) {
         if (!iconName || iconName.length === 0)
@@ -1867,34 +1901,52 @@ ShellRoot {
         return appIconCache[iconName]
     }
 
-    function appLauncherItems() {
-        const terms = launcherTerms()
+    property var appIndex: null
+
+    /* Keep the alphabetical order across searches, then collect matches in
+       priority order without sorting or rebuilding the rows on every key. */
+    function rankedLauncherItems(index, limit) {
         const query = launcherNorm(launcherQuery).trim()
-        const out = []
-        const apps = DesktopEntries.applications.values
-        for (let i = 0; i < apps.length; i++) {
-            const entry = apps[i]
-            if (entry.noDisplay)
+        if (!query)
+            return index.slice(0, limit).map(row => row.item)
+        const terms = query.split(/\s+/)
+        const prefixes = []
+        const titles = []
+        const others = []
+        for (let i = 0; i < index.length; i++) {
+            const row = index[i]
+            if (!launcherMatches(row.haystack, terms))
                 continue
-            const haystack = launcherNorm([entry.name, entry.genericName, entry.comment, entry.id, entry.keywords.join(" "), entry.categories.join(" ")].join(" "))
-            if (!launcherMatches(haystack, terms))
-                continue
-            const name = launcherNorm(entry.name)
-            const score = query.length === 0 ? 0 : (name.startsWith(query) ? 0 : (name.includes(query) ? 1 : 2))
-            out.push({
-                score: score,
-                name: entry.name,
-                item: {
-                    kind: "app",
-                    entryId: entry.id,
-                    title: entry.name,
-                    subtitle: entry.genericName.length > 0 ? entry.genericName : entry.comment,
-                    icon: resolveAppIcon(entry.icon)
-                }
-            })
+            const group = row.name.startsWith(query) ? prefixes : row.name.includes(query) ? titles : others
+            if (group.length < limit)
+                group.push(row.item)
+            if (prefixes.length === limit)
+                return prefixes
         }
-        out.sort((a, b) => a.score - b.score || a.name.localeCompare(b.name))
-        return out.slice(0, 200).map(x => x.item)
+        return prefixes.concat(titles, others).slice(0, limit)
+    }
+
+    function appLauncherItems() {
+        if (!appIndex) {
+            const rows = []
+            for (const entry of DesktopEntries.applications.values) {
+                if (entry.noDisplay)
+                    continue
+                rows.push({
+                    name: launcherNorm(entry.name),
+                    haystack: launcherNorm([entry.name, entry.genericName, entry.comment, entry.id, entry.keywords.join(" "), entry.categories.join(" ")].join(" ")),
+                    item: {
+                        kind: "app",
+                        entryId: entry.id,
+                        title: entry.name,
+                        subtitle: entry.genericName || entry.comment,
+                        icon: entry.icon
+                    }
+                })
+            }
+            appIndex = rows.sort((a, b) => a.item.title.localeCompare(b.item.title))
+        }
+        return rankedLauncherItems(appIndex, launcherQuery.trim() ? 12 : 200)
     }
 
     function actionLauncherItems() {
@@ -1974,8 +2026,7 @@ ShellRoot {
             out.push(calc)
         if (query.length > 0)
             out.push.apply(out, actionLauncherItems().slice(0, 4))
-        const apps = appLauncherItems()
-        out.push.apply(out, query.length === 0 ? apps : apps.slice(0, 12))
+        out.push.apply(out, appLauncherItems())
         out.push.apply(out, fileLauncherItems())
         return out
     }
@@ -1990,7 +2041,7 @@ ShellRoot {
                 path: path,
                 title: base,
                 subtitle: path.slice(0, Math.max(0, path.length - base.length - 1)),
-                icon: Quickshell.iconPath("text-x-generic", true)
+                icon: resolveAppIcon("text-x-generic")
             })
         }
         return out
@@ -1999,8 +2050,9 @@ ShellRoot {
     function windowLauncherItems() {
         const terms = launcherTerms()
         const out = []
-        for (let i = 0; i < windowData.length; i++) {
-            const win = windowData[i]
+        const windows = windowsSynced ? niriWindows : windowData
+        for (const win of windows) {
+            const focused = windowsSynced ? win.id === focusedWindowId : win.is_focused
             const title = win.title && win.title.length > 0 ? win.title : (win.app_id || "Untitled")
             const app = win.app_id || ""
             if (!launcherMatches(launcherNorm(title + " " + app), terms))
@@ -2009,95 +2061,31 @@ ShellRoot {
             if (app.length > 0) {
                 const entry = DesktopEntries.heuristicLookup(app)
                 if (entry && entry.icon.length > 0)
-                    icon = Quickshell.iconPath(entry.icon, true)
+                    icon = resolveAppIcon(entry.icon)
                 if (icon.length === 0)
-                    icon = Quickshell.iconPath(app, true)
+                    icon = resolveAppIcon(app)
             }
             out.push({
                 kind: "window",
                 windowId: win.id,
                 title: title,
-                subtitle: app + (win.is_focused ? "  ·  focused" : ""),
+                focused: focused,
+                subtitle: app + (focused ? "  ·  focused" : ""),
                 icon: icon
             })
         }
-        out.sort((a, b) => (a.subtitle.endsWith("focused") ? 0 : 1) - (b.subtitle.endsWith("focused") ? 0 : 1) || a.title.localeCompare(b.title))
+        out.sort((a, b) => b.focused - a.focused || a.title.localeCompare(b.title))
         return out
-    }
-
-    function ensureEmoji() {
-        if (emojiLoaded || emojiRaw.length === 0)
-            return
-        const lines = emojiRaw.split("\n")
-        const out = []
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i]
-            if (line.length === 0)
-                continue
-            const parts = line.split("\t")
-            if (parts.length < 2)
-                continue
-            const category = parts[1] || ""
-            const subcategory = parts[2] || ""
-            const name = parts[3] || ""
-            const keywords = parts[4] || ""
-            out.push({
-                char: parts[0],
-                name: name,
-                category: category,
-                haystack: launcherNorm([category, subcategory, name, keywords].join(" "))
-            })
-        }
-        emojiData = out
-        emojiLoaded = true
-    }
-
-    function emojiLauncherItems() {
-        if (!emojiLoaded)
-            return []
-        const terms = launcherTerms()
-        const query = launcherNorm(launcherQuery).trim()
-        const out = []
-        for (let i = 0; i < emojiData.length; i++) {
-            const emoji = emojiData[i]
-            if (!launcherMatches(emoji.haystack, terms))
-                continue
-            const name = launcherNorm(emoji.name)
-            const score = query.length === 0 ? 0 : (name.startsWith(query) ? 0 : (name.includes(query) ? 1 : 2))
-            out.push({ score: score, emoji: emoji })
-        }
-        out.sort((a, b) => a.score - b.score || a.emoji.name.localeCompare(b.emoji.name))
-        return out.slice(0, 200).map(x => ({
-            kind: "emoji",
-            char: x.emoji.char,
-            title: x.emoji.name,
-            subtitle: x.emoji.category,
-            icon: "",
-            copyText: x.emoji.char
-        }))
     }
 
     function clipboardLauncherItems() {
         const terms = launcherTerms()
-        const query = launcherNorm(launcherQuery).trim()
-        const out = []
-        for (let i = 0; i < clipboardHist.length; i++) {
-            const entry = clipboardHist[i]
-            const haystack = launcherNorm(entry.value)
-            if (!launcherMatches(haystack, terms))
-                continue
-            /* score by recency when idle, alphabetically when searching */
-            const score = query.length === 0 ? i : 0
-            const display = entry.value.replace(/\n/g, " ").trim()
-            out.push({
-                score: score,
-                display: display,
-                value: entry.value,
-                filePath: entry.filePath
-            })
+        let entries = clipboardHist
+        if (terms.length > 0) {
+            entries = entries.filter(entry => launcherMatches(entry.haystack, terms))
+            entries.sort((a, b) => a.display.localeCompare(b.display))
         }
-        out.sort((a, b) => query.length === 0 ? a.score - b.score : (a.score - b.score || a.display.localeCompare(b.display)))
-        return out.slice(0, 100).map(x => ({
+        return entries.slice(0, 100).map(x => ({
             kind: "clipboard",
             title: x.display.length > 80 ? x.display.slice(0, 80) + "…" : x.display,
             subtitle: x.filePath.length > 0 ? "image" : "text",
@@ -2132,7 +2120,7 @@ ShellRoot {
         const item = operationItem()
         if (item)
             return [item]
-        if (calcEligible() || (calcRunning && expression === calcQuery))
+        if (expression === calcQuery)
             return [{
                 kind: "calc-pending",
                 title: "…",
@@ -2373,41 +2361,60 @@ ShellRoot {
     }
 
     function launcherFinishClose() {
-        /* drop the window first — resetting closing while the panel still
-           exists would flip it back to "shown" before destruction */
         launcherOpen = false
-        launcherReady = false
         launcherClosing = false
         launcherQuery = ""
+        scheduleFileSearch()
+        scheduleCalc()
         launcherIndex = 0
-        launcherItems = []
-        launcherHint = ""
+        prepareLauncher()
     }
 
     Timer {
         id: launcherCloseTimer
-        interval: Motion.panel + 20 // let the panel finish shrinking
+        interval: Motion.launcherClose + 20 // let the panel finish shrinking
         onTriggered: shell.launcherFinishClose()
     }
 
     Timer {
         id: launcherFocusTimer
         property int windowId: 0
-        /* must outlast the close animation — the overlay holds keyboard
-           focus until its window is destroyed */
-        interval: Motion.panel + 100
+        /* Wait for niri to return keyboard focus after the close animation. */
+        interval: launcherCloseTimer.interval + 80
         onTriggered: {
             if (windowId > 0)
                 Quickshell.execDetached(["sh", "-c", `${shell.niriSockInit} exec niri msg action focus-window --id ${windowId}`])
         }
     }
 
+    // The first icon lookup builds Qt's theme cache. Do it before the first
+    // keypress, then keep the default rows ready between openings.
+    function prepareLauncher() {
+        if (launcherOpen)
+            return
+        launcherMode = "apps"
+        launcherItems = appLauncherItems()
+        launcherHint = "No apps, files or math match."
+        for (const item of launcherItems.slice(0, 6))
+            resolveAppIcon(item.icon)
+    }
+
+    Timer {
+        id: launcherWarmup
+        interval: 100
+        running: true
+        onTriggered: shell.prepareLauncher()
+    }
+
     Connections {
         target: DesktopEntries
         function onApplicationsChanged() {
-            shell.appIconCache = ({})
-            if (shell.launcherOpen && (shell.launcherMode === "apps" || shell.launcherMode === "all"))
+            shell.appIndex = null
+            shell.appIconCache = Object.create(null)
+            if (shell.launcherOpen && shell.launcherMode === "apps")
                 shell.refreshLauncher()
+            else
+                launcherWarmup.restart()
         }
     }
 
@@ -2423,8 +2430,8 @@ ShellRoot {
                 } catch (e) {
                     name = ""
                 }
-                shell.launcherScreen = Quickshell.screens.find(s => s.name === name) || shell.mainScreen
-                shell.launcherReady = true
+                if (shell.launcherOpen && !shell.launcherScreen)
+                    shell.launcherScreen = Quickshell.screens.find(s => s.name === name) || shell.mainScreen
             }
         }
     }
@@ -2433,10 +2440,6 @@ ShellRoot {
         id: windowProc
         command: ["sh", "-c", `${shell.niriSockInit} exec niri msg --json windows`]
         running: false
-        onRunningChanged: {
-            if (shell.launcherOpen && shell.launcherMode === "windows")
-                shell.refreshLauncher()
-        }
         stdout: StdioCollector {
             onStreamFinished: {
                 let list = []
@@ -2480,16 +2483,25 @@ ShellRoot {
         }
     }
 
+    WorkerScript {
+        id: emojiIndex
+        source: "EmojiIndex.mjs"
+        onMessage: rows => {
+            shell.emojiData = rows
+            if (shell.launcherOpen && shell.launcherMode === "emoji")
+                shell.refreshLauncher()
+        }
+    }
+
     FileView {
-        id: emojiFile
         path: `${Quickshell.env("HOME")}/.local/share/vitrina/emojis.txt`
         printErrors: false
-        onLoaded: {
-            shell.emojiRaw = text()
+        onLoaded: emojiIndex.sendMessage(text())
+        onLoadFailed: {
+            shell.emojiData = []
             if (shell.launcherOpen && shell.launcherMode === "emoji")
-                shell.ensureEmoji()
+                shell.refreshLauncher()
         }
-        onLoadFailed: shell.emojiRaw = ""
     }
 
     /* clipboard history is served by clipse (https://github.com/savedra1/clipse),
@@ -2512,8 +2524,8 @@ ShellRoot {
                         if (entry.value && entry.value.length > 0) {
                             out.push({
                                 value: entry.value,
-                                pinned: entry.pinned === true,
-                                recorded: entry.recorded || "",
+                                display: entry.value.replace(/\n/g, " ").trim(),
+                                haystack: launcherNorm(entry.value),
                                 /* clipse stores images as "📷 name.png" in value
                                    and the real file in filePath ("null" for text) */
                                 filePath: entry.filePath && entry.filePath !== "null" ? entry.filePath : ""
@@ -2523,6 +2535,7 @@ ShellRoot {
                 }
             } catch (e) {
                 /* JSON parse may fail while clipse is writing; keep old data */
+                return
             }
             shell.clipboardHist = out
             if (shell.launcherOpen && shell.launcherMode === "clipboard")
@@ -2539,7 +2552,7 @@ ShellRoot {
         id: clipboardCopyTimer
         property string value: ""
         property string filePath: ""
-        interval: 260 /* must outlast the close animation — drop keyboard focus first */
+        interval: launcherCloseTimer.interval + 60 /* drop keyboard focus first */
         onTriggered: {
             if (filePath.length > 0)
                 /* image entry: put the real PNG on the clipboard rather than
@@ -2564,7 +2577,17 @@ ShellRoot {
     property string artistName: ""
     property string trackName: ""
     property var players: []
-    property bool hasUnread: false
+    /* unread is only ever about a notification that still exists, so one that
+       is dismissed, expired or closed by its app takes the mark with it */
+    property var unreadIds: ({})
+    readonly property bool hasUnread: ns.trackedNotifications.values.some(n => unreadIds[n.id] === true)
+
+    function markRead(n) {
+        const next = Object.assign({}, unreadIds)
+        if (n)
+            delete next[n.id]
+        unreadIds = n ? next : ({})
+    }
     property real lastMpris: 0
 
     /* lyrics for the header and the Media tab, fetched from lrclib.net and
@@ -2577,6 +2600,8 @@ ShellRoot {
     property bool lyricsSynced: false
     property int lyricsTries: 0
     property int lyricIndex: -1
+    /* playhead in seconds, for the word-by-word lighting in LyricsView */
+    property real lyricPos: 0
     readonly property string lyricLine: (isPlaying && lyricsSynced && lyricIndex >= 0 && lyricIndex < lyrics.length) ? lyrics[lyricIndex].text : ""
 
     function clearAll() {
@@ -2690,8 +2715,10 @@ ShellRoot {
         running: shell.lyricsSynced && (shell.isPlaying || shell.islandExpanded)
         repeat: true
         triggeredOnStart: true
-        /* switch half a second early so the next line can be anticipated */
-        onTriggered: shell.lyricIndex = Lyrics.indexAt(shell.lyrics, shell.playerPos() + 0.5)
+        onTriggered: {
+            shell.lyricPos = shell.playerPos()
+            shell.lyricIndex = Lyrics.indexAt(shell.lyrics, shell.lyricPos)
+        }
     }
 
     /* Browsers (qutebrowser publishes as chromium, plus firefox et al.)
@@ -2872,11 +2899,11 @@ ShellRoot {
             lyricsSettle.stop()
     }
 
-    /* seconds until the next line is displayed, half a second early */
+    /* seconds until the next line is displayed */
     function lyricRemaining() {
         if (lyricIndex < 0 || lyricIndex + 1 >= lyrics.length)
             return 0
-        return Math.max(0, lyrics[lyricIndex + 1].time - playerPos() - 0.5)
+        return Math.max(0, lyrics[lyricIndex + 1].time - playerPos())
     }
 
     function runPower(cmd) {
@@ -3272,6 +3299,7 @@ ShellRoot {
 
         PanelWindow {
             id: island
+            Binding { target: Bar; property: "pillWidth"; value: headRow.width + 28 }
             required property var modelData
             screen: modelData
             anchors {
@@ -3283,9 +3311,8 @@ ShellRoot {
                sizes: tall enough for a toast, or the whole screen until a
                panel has finished closing. the mask keeps the rest click-through */
             implicitHeight: (island.menuOpen || closeSettle.running) ? modelData.height : 300
-            /* ignore other layers' exclusive zones so the bar spans the full
-               monitor width instead of being inset by the side frame edges;
-               frameEdge ("top") reserves the bar and its inset for tiled windows */
+            /* ignore other layers' exclusive zones, the bar's own reservation
+               among them */
             exclusiveZone: -1
             color: "transparent"
             readonly property bool menuOpen: island.expanded || island.powerOpen || island.trayOpen
@@ -3344,6 +3371,7 @@ ShellRoot {
             onExpandedChanged: {
                 shell.islandExpanded = expanded
                 if (expanded) {
+                    shell.markRead()
                     shell.flashNotif = null
                     shell.notifHovering = false
                     shell.stopNotifCountdown()
@@ -3498,7 +3526,6 @@ ShellRoot {
                 powerOpen = false
                 if (expanded) {
                     playerIndex = 0
-                    shell.hasUnread = false
                     wifiNetsProc.running = true
                     btDevicesProc.running = true
                     connStatusProc.running = true
@@ -3550,15 +3577,14 @@ ShellRoot {
 
             Fillet {
                 atLeft: true
-                x: Colors.frame
-                y: Colors.barHeight
-                size: shell.floatingBar ? 0 : Colors.frameRadius
+                y: shell.floatingBar ? 0 : Colors.barHeight
+                size: Colors.frameRadius
             }
 
             Fillet {
-                x: parent.width - Colors.frame - size
-                y: Colors.barHeight
-                size: shell.floatingBar ? 0 : Colors.frameRadius
+                x: parent.width - size
+                y: shell.floatingBar ? 0 : Colors.barHeight
+                size: Colors.frameRadius
             }
 
             Fillet {
@@ -3779,7 +3805,7 @@ ShellRoot {
                            before the next line swaps in */
                         const rem = shell.lyricRemaining()
                         if (rem > 0)
-                            return Math.max(300, Math.min(rem * 1000 - 200, 8000))
+                            return Math.max(300, Math.min(rem * 1000, 8000))
                         /* last line has no deadline — use a readable pace */
                         return Math.max(1200, Math.min(overflow * 30, 8000))
                     }
@@ -3856,15 +3882,79 @@ ShellRoot {
                     anchors.verticalCenter: parent.verticalCenter
                 }
 
-                Text {
+                /* a digit each, so a new minute rolls in. While a notification
+                   is unread a ripple keeps crossing them */
+                Row {
                     id: clockText
-                    text: Qt.formatDateTime(clk.date, "HH:mm")
-                    color: Colors.fg
-                    font.pixelSize: 15
-                    font.family: Look.boldFont
-                    font.weight: Font.Black
+                    readonly property string time: Qt.formatDateTime(clk.date, "HH:mm")
+                    readonly property bool unread: island.hasUnread && !island.expanded
+                    signal ripple()
+                    signal settle()
                     height: parent.height
-                    verticalAlignment: Text.AlignVCenter
+                    onUnreadChanged: if (!unread) settle()
+
+                    Timer {
+                        interval: 3000
+                        repeat: true
+                        triggeredOnStart: true
+                        running: clockText.unread
+                        onTriggered: clockText.ripple()
+                    }
+
+                    Repeater {
+                        model: 5
+
+                        Item {
+                            id: clockDigit
+                            required property int index
+                            readonly property string value: clockText.time.charAt(index)
+                            property real lit: 0
+                            width: digitText.implicitWidth
+                            height: parent.height
+                            onValueChanged: if (Motion.idle) roll.restart()
+
+                            Text {
+                                id: digitText
+                                text: clockDigit.value
+                                color: Qt.tint(Colors.fg, Qt.alpha(Colors.accent, clockDigit.lit))
+                                font.pixelSize: 15
+                                font.family: Look.boldFont
+                                font.weight: Font.Black
+                                height: parent.height
+                                verticalAlignment: Text.AlignVCenter
+                            }
+
+                            ParallelAnimation {
+                                id: roll
+                                NumberAnimation { target: digitText; property: "y"; from: 9; to: 0; duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.pop }
+                                NumberAnimation { target: digitText; property: "opacity"; from: 0; to: 1; duration: Motion.fade }
+                            }
+
+                            SequentialAnimation {
+                                id: ripple
+                                // one digit behind the other
+                                PauseAnimation { duration: clockDigit.index * 80 }
+                                ParallelAnimation {
+                                    NumberAnimation { target: digitText; property: "y"; to: Motion.calm ? 0 : -3; duration: 180; easing.type: Easing.OutQuad }
+                                    NumberAnimation { target: clockDigit; property: "lit"; to: 1; duration: 180 }
+                                }
+                                ParallelAnimation {
+                                    NumberAnimation { target: digitText; property: "y"; to: 0; duration: 340; easing.type: Easing.OutBack }
+                                    NumberAnimation { target: clockDigit; property: "lit"; to: 0; duration: 500 }
+                                }
+                            }
+
+                            Connections {
+                                target: clockText
+                                function onRipple() { ripple.restart() }
+                                function onSettle() {
+                                    ripple.stop()
+                                    digitText.y = 0
+                                    clockDigit.lit = 0
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Text {
@@ -3931,20 +4021,6 @@ ShellRoot {
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
                     visible: shell.caffeine
-                    scale: visible ? 1 : 0
-
-                    Behavior on scale {
-                        NumberAnimation { duration: Motion.move; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.pop }
-                    }
-                }
-
-                Rectangle {
-                    width: 6
-                    height: 6
-                    radius: 3
-                    color: Colors.accent
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: island.hasUnread && !island.expanded
                     scale: visible ? 1 : 0
 
                     Behavior on scale {
@@ -4113,6 +4189,7 @@ ShellRoot {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
+                                    shell.markRead(shell.flashNotif)
                                     shell.flashNotif = null
                                     shell.notifHovering = false
                                     shell.stopNotifCountdown()
@@ -4181,6 +4258,7 @@ ShellRoot {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
+                                        shell.markRead(shell.flashNotif)
                                         modelData.invoke()
                                         shell.flashNotif = null
                                         shell.notifHovering = false
@@ -4220,12 +4298,15 @@ ShellRoot {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: (mouse) => {
                         if (mouse.button === Qt.RightButton) {
+                            shell.markRead(shell.flashNotif)
                             shell.flashNotif = null
                             shell.notifHovering = false
                             shell.stopNotifCountdown()
                             return
                         }
-                        if (shell.handleNotificationClick(shell.flashNotif)) {
+                        const clicked = shell.flashNotif
+                        if (shell.handleNotificationClick(clicked)) {
+                            shell.markRead(clicked)
                             shell.flashNotif = null
                             shell.notifHovering = false
                             shell.stopNotifCountdown()
@@ -4447,11 +4528,16 @@ ShellRoot {
                 WheelHandler {
                     enabled: !island.expanded && !notifRow.active
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    // in percents, a whole notch being five of them. a high
+                    // resolution wheel reports small parts of a notch
+                    property real turned: 0
+
                     onWheel: (event) => {
-                        if (event.angleDelta.y === 0)
-                            return
-                        const step = event.angleDelta.y > 0 ? 0.05 : -0.05
-                        Wp.setSinkVolume(Wp.sinkVol + step)
+                        turned += event.angleDelta.y
+                        const percents = Math.trunc(turned / 24)
+                        turned -= percents * 24
+                        if (percents !== 0)
+                            Wp.setSinkVolume(Wp.sinkVol + percents / 100)
                         event.accepted = true
                     }
                 }
@@ -5077,6 +5163,7 @@ ShellRoot {
                                 lines: shell.lyrics
                                 synced: shell.lyricsSynced
                                 currentLine: shell.lyricIndex
+                                lyricPos: shell.lyricPos
                             }
 
                                                 Row {
@@ -7447,7 +7534,7 @@ ShellRoot {
 
             Rectangle {
                 id: workspaceBg
-                x: Colors.frame + shell.barInset
+                x: Look.gap
                 y: shell.barInset
                 width: wsPill.width > 0 ? wsPill.width + 8 : 0
                 height: Colors.barHeight
@@ -7459,14 +7546,27 @@ ShellRoot {
                 id: wsPill
                 anchors.centerIn: workspaceBg
                 list: mainWs ? mainWs.list : []
+                windows: shell.niriWindows
                 onPicked: (idx) => shell.focusWorkspace(idx)
 
                 WheelHandler {
+                    id: workspaceWheel
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    // one workspace for each whole notch, however finely the
+                    // wheel reports it
+                    property real turned: 0
+                    property Timer forget: Timer {
+                        interval: 400
+                        onTriggered: workspaceWheel.turned = 0
+                    }
+
                     onWheel: (event) => {
-                        if (event.angleDelta.y === 0)
-                            return
-                        shell.stepWorkspace(event.angleDelta.y < 0)
+                        turned += event.angleDelta.y
+                        const notches = Math.trunc(turned / 120)
+                        turned -= notches * 120
+                        for (let i = 0; i < Math.abs(notches); i++)
+                            shell.stepWorkspace(notches < 0)
+                        forget.restart()
                         event.accepted = true
                     }
                 }
@@ -7774,7 +7874,8 @@ ShellRoot {
                         id: powerPill
                         property string confirmLabel: ""
                         anchors.right: parent.right
-                        anchors.rightMargin: Colors.frame + shell.barInset
+                        anchors.rightMargin: powerOpen && !shell.floatingBar ? 0 : Look.gap
+                        Behavior on anchors.rightMargin { NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide } }
                         y: shell.barInset
                         width: powerOpen ? (confirmLabel.length > 0 ? 236 : 190) : Colors.barHeight
                         height: powerOpen ? (powerCol.implicitHeight + 20) : Colors.barHeight
@@ -7960,38 +8061,27 @@ ShellRoot {
     }
     }
 
-    /* the four edges of the frame each reserve their own strip, so tiled
-       windows stay inside and scroll under it. reserving the top here rather
-       than on the island keeps the island at full screen width so the top
-       corner fillets and power menu sit flush against the side strips */
+    /* reserves the bar and its inset for tiled windows: the island's own
+       window draws the bar but ignores exclusive zones */
     Variants {
-        model: {
-            const out = []
-            for (const s of Quickshell.screens.filter(s => s === shell.mainScreen))
-                for (const edge of ["top", "left", "right", "bottom"])
-                    out.push({ screen: s, edge: edge })
-            return out
-        }
+        model: Quickshell.screens.filter(s => s === shell.mainScreen)
 
         PanelWindow {
-            id: frameEdge
             required property var modelData
-            readonly property string edge: modelData.edge
-            screen: modelData.screen
+            screen: modelData
             anchors {
-                top: frameEdge.edge !== "bottom"
-                bottom: frameEdge.edge !== "top"
-                left: frameEdge.edge !== "right"
-                right: frameEdge.edge !== "left"
+                top: true
+                left: true
+                right: true
             }
-            implicitWidth: Colors.frame
-            implicitHeight: frameEdge.edge === "top" ? shell.barReservation : Colors.frame
-            exclusiveZone: frameEdge.edge === "top" ? shell.barReservation : Colors.frame
-            color: frameEdge.edge === "top" ? "transparent" : Colors.bg
+            implicitHeight: shell.barReservation
+            exclusiveZone: shell.barReservation
+            color: "transparent"
             mask: Region {}
         }
     }
 
+    /* the screen's lower corners, rounded */
     Variants {
         model: Quickshell.screens.filter(s => s === shell.mainScreen)
 
@@ -8003,28 +8093,20 @@ ShellRoot {
                 left: true
                 right: true
             }
-            implicitHeight: Colors.frame + Colors.frameRadius
+            implicitHeight: Colors.frameRadius
             exclusiveZone: -1
             color: "transparent"
             mask: Region {}
 
-            Rectangle {
-                anchors.bottom: parent.bottom
-                width: parent.width
-                height: Colors.frame
-                color: Colors.bg
-            }
-
             Fillet {
                 atLeft: true
                 atBottom: true
-                x: Colors.frame
                 size: Colors.frameRadius
             }
 
             Fillet {
                 atBottom: true
-                x: parent.width - Colors.frame - size
+                x: parent.width - size
                 size: Colors.frameRadius
             }
         }
@@ -8088,6 +8170,7 @@ ShellRoot {
                     anchors.bottomMargin: 8
                     interactive: false
                     list: wsByOutput[wsFlash.modelData.name] ? wsByOutput[wsFlash.modelData.name].list : []
+                    windows: shell.niriWindows
                 }
             }
 
@@ -8475,138 +8558,126 @@ ShellRoot {
         }
     }
 
-    Variants {
-        /* fresh layer surface on every open — niri only grants keyboard
-           focus to newly mapped layer surfaces, so the launcher must live
-           in its own short-lived overlay window rather than the island */
-        model: shell.launcherOpen && shell.launcherReady && shell.launcherScreen ? [shell.launcherScreen] : []
+    /* Like the hotkey overlay, keep the surface ready and release both input
+       regions when closed. Remapping it would rebuild the scene graph. */
+    PanelWindow {
+        id: launcherWin
+        readonly property bool opened: shell.launcherOpen && shell.launcherScreen !== null
+        readonly property int dropY: Bar.floating || screen === shell.mainScreen ? Bar.top : 0
+        screen: shell.launcherScreen || shell.mainScreen || null
+        anchors {
+            top: true
+            bottom: true
+            left: true
+            right: true
+        }
+        exclusiveZone: -1
+        color: "transparent"
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        mask: Region {
+            item: launcherWin.opened ? outsideArea : null
+        }
 
-        PanelWindow {
-            id: launcherWin
-            required property var modelData
-            readonly property int dropY: modelData === shell.mainScreen ? shell.barExtent : 0
-            screen: modelData
-            anchors {
-                top: true
-                bottom: true
-                left: true
-                right: true
+        /* click anywhere outside the panel to dismiss */
+        MouseArea {
+            id: outsideArea
+            anchors.fill: parent
+            onClicked: shell.closeLauncher()
+        }
+
+        Item {
+            /* keeps the shadow off the bar */
+            y: launcherWin.dropY
+            width: parent.width
+            height: parent.height - y
+            clip: true
+
+            RectangularShadow {
+                x: launcherPanel.x
+                width: launcherPanel.width
+                height: launcherPanel.height
+                radius: launcherPanel.radius
+                offset.y: 10
+                blur: 44
+                color: "#80000000"
+                opacity: launcherPanel.shown ? 1 : 0
+                visible: opacity > 0.01
+
+                Behavior on opacity {
+                    id: shadowFade
+                    NumberAnimation { duration: shadowFade.targetValue > 0 ? Motion.panel : Motion.launcherClose }
+                }
             }
-            exclusiveZone: -1
-            color: "transparent"
-            WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-            mask: Region {
-                item: outsideArea
+        }
+
+        Rectangle {
+            id: launcherPanel
+            readonly property bool shown: launcherWin.opened && !shell.launcherClosing
+            readonly property int openWidth: 740
+            /* 160px header/margins + 6 * 60px rows - 3px trailing spacing = 517px
+               so 6 complete rows fit cleanly with zero sliced text at the bottom edge */
+            readonly property int openHeight: Math.min(517, launcherWin.height - 100)
+
+            x: (launcherWin.width - launcherPanel.width) / 2
+            y: launcherWin.dropY
+            width: shown ? openWidth : (Bar.floating ? Bar.pillWidth : openWidth * 0.8)
+            height: shown ? openHeight : Bar.shutHeight
+            // shut it covers the clock pill, so it fades to hand it back
+            opacity: !Bar.floating || shown ? 1 : 0
+            Behavior on opacity {
+                id: panelFade
+                NumberAnimation { duration: panelFade.targetValue > 0 ? Motion.launcherSearch : Motion.launcherClose; easing.type: Easing.InCubic }
+            }
+            radius: Math.min(Colors.panelRadius, height / 2)
+            topLeftRadius: Bar.floating ? radius : 0
+            topRightRadius: Bar.floating ? radius : 0
+            visible: height > 0.5 && opacity > 0.01
+            color: Colors.bg
+            border.width: 1
+            border.color: Colors.hairline
+            clip: true
+
+            Behavior on width {
+                id: panelWidth
+                NumberAnimation { duration: panelWidth.targetValue === launcherPanel.openWidth ? Motion.launcherSearch : Motion.launcherClose; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
             }
 
-            /* click anywhere outside the panel to dismiss */
+            Behavior on height {
+                id: panelHeight
+                NumberAnimation { duration: panelHeight.targetValue > Bar.shutHeight ? Motion.panel : Motion.launcherClose; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
+            }
+
+            /* swallow clicks inside the panel so they don't fall
+               through to the dismiss handler */
             MouseArea {
-                id: outsideArea
                 anchors.fill: parent
-                onClicked: shell.closeLauncher()
             }
 
-            Item {
-                /* keeps the shadow off the bar */
-                y: launcherWin.dropY
-                width: parent.width
-                height: parent.height - y
-                clip: true
-
-                RectangularShadow {
-                    x: launcherPanel.x
-                    width: launcherPanel.width
-                    height: launcherPanel.height
-                    radius: launcherPanel.radius
-                    offset.y: 10
-                    blur: 44
-                    color: "#80000000"
-                    opacity: launcherPanel.shown ? 1 : 0
-                    visible: opacity > 0.01
-
-                    Behavior on opacity {
-                        NumberAnimation { duration: Motion.fade }
-                    }
-                }
+            Launcher {
+                /* keep the content at its open size and screen-centred
+                   while the panel animates, so it is masked rather than
+                   reflowed into a scrambled pile during the close */
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 0
+                width: launcherPanel.openWidth
+                height: launcherPanel.openHeight
+                host: shell
+                shown: launcherPanel.shown
             }
+        }
 
-            Rectangle {
-                id: launcherPanel
-                property bool shown: false
-                property bool closing: shell.launcherClosing
-                readonly property int openWidth: 740
-                /* 160px header/margins + 6 * 60px rows - 3px trailing spacing = 517px
-                   so 6 complete rows fit cleanly with zero sliced text at the bottom edge */
-                readonly property int openHeight: Math.min(517, launcherWin.height - 100)
+        Fillet {
+            anchors.right: launcherPanel.left
+            y: launcherWin.dropY
+            size: Bar.floating ? 0 : Math.min(Colors.panelRadius, launcherPanel.height)
+        }
 
-                onClosingChanged: launcherPanel.shown = !launcherPanel.closing
-
-                x: (launcherWin.width - launcherPanel.width) / 2
-                y: launcherWin.dropY
-                width: shown ? openWidth : openWidth * 0.8
-                height: shown ? openHeight : 0
-                radius: Math.min(Colors.panelRadius, height / 2)
-                topLeftRadius: 0
-                topRightRadius: 0
-                visible: height > 0.5
-                color: Colors.bg
-                border.width: 1
-                border.color: Colors.hairline
-                        clip: true
-
-                Component.onCompleted: openTimer.restart()
-
-                Timer {
-                    id: openTimer
-                    interval: 16
-                    onTriggered: launcherPanel.shown = true
-                }
-
-                Behavior on width {
-                    NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: launcherPanel.shown ? Motion.swell : Motion.glide }
-                }
-
-                Behavior on height {
-                    NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: launcherPanel.shown ? Motion.swell : Motion.glide }
-                }
-
-                /* swallow clicks inside the panel so they don't fall
-                   through to the dismiss handler */
-                MouseArea {
-                    anchors.fill: parent
-                }
-
-                Launcher {
-                    /* keep the content at its open size and screen-centred
-                       while the panel animates, so it is masked rather than
-                       reflowed into a scrambled pile during the close */
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    y: 0
-                    width: launcherPanel.openWidth
-                    height: launcherPanel.openHeight
-                    host: shell
-                    opacity: launcherPanel.shown ? 1 : 0
-                    transform: Translate {
-                        y: launcherPanel.shown ? 0 : -18
-                        Behavior on y { NumberAnimation { duration: Motion.panel; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide } }
-                    }
-                    Behavior on opacity { NumberAnimation { duration: Motion.fade } }
-                }
-            }
-
-            Fillet {
-                anchors.right: launcherPanel.left
-                y: launcherWin.dropY
-                size: Math.min(Colors.panelRadius, launcherPanel.height)
-            }
-
-            Fillet {
-                atLeft: true
-                anchors.left: launcherPanel.right
-                y: launcherWin.dropY
-                size: Math.min(Colors.panelRadius, launcherPanel.height)
-            }
+        Fillet {
+            atLeft: true
+            anchors.left: launcherPanel.right
+            y: launcherWin.dropY
+            size: Bar.floating ? 0 : Math.min(Colors.panelRadius, launcherPanel.height)
         }
     }
 }

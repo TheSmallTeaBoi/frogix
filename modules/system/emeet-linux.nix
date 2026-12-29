@@ -130,46 +130,91 @@ let
 in
 {
   options.frogix."emeet-linux" = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = "emeet-linux webcam control panel with hotplug preset replay";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = "emeet-linux webcam control panel with hotplug preset replay";
+      }
+      // {
+        ui = {
+          displayName = "Webcam controls";
+          summary = "EMEET control panel";
+          area = "EMEET webcam";
+          category = "Sound and video";
+        };
+      };
 
     applyPreset = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Re-apply a saved emeet-linux preset when the camera is plugged in.";
-      };
+      enable =
+        lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Re-apply a saved emeet-linux preset when the camera is plugged in.";
+        }
+        // {
+          ui = {
+            displayName = "Restore camera preset";
+            summary = "Apply a saved preset when plugged in";
+          };
+        };
 
-      usbId = lib.mkOption {
-        type = lib.types.strMatching "[0-9a-f]{4}:[0-9a-f]{4}";
-        default = "328f:00e7";
-        description = "Vendor:product id of the camera, as `lsusb` prints it.";
-      };
+      usbId =
+        lib.mkOption {
+          type = lib.types.strMatching "[0-9a-f]{4}:[0-9a-f]{4}";
+          default = "328f:00e7";
+          description = "Vendor:product id of the camera, as `lsusb` prints it.";
+        }
+        // {
+          ui = {
+            displayName = "Camera USB id";
+            summary = "vendor:product, as lsusb shows it";
+          };
+        };
 
-      preset = lib.mkOption {
-        type = lib.types.str;
-        default = "default";
-        description = ''
-          Name of the preset to replay, as saved in the app's Presets tab.
-          Single word: it ends up in a systemd ExecStart line.
-        '';
-      };
+      preset =
+        lib.mkOption {
+          type = lib.types.str;
+          default = "default";
+          description = ''
+            Name of the preset to replay, as saved in the app's Presets tab.
+            Single word: it ends up in a systemd ExecStart line.
+          '';
+        }
+        // {
+          ui = {
+            displayName = "Preset name";
+            summary = "As saved in the app";
+          };
+        };
 
-      user = lib.mkOption {
-        type = lib.types.str;
-        default = config.frogix.user;
-        description = "User whose emeet-linux presets are read.";
-      };
+      user =
+        lib.mkOption {
+          type = lib.types.str;
+          default = config.frogix.user;
+          description = "User whose emeet-linux presets are read.";
+        }
+        // {
+          ui = {
+            displayName = "Preset owner";
+            summary = "User whose presets are used";
+          };
+        };
 
-      presetFile = lib.mkOption {
-        type = lib.types.str;
-        default = "${config.users.users.${cfg.applyPreset.user}.home}/.config/emeet-linux/presets.json";
-        defaultText = lib.literalExpression ''"''${config.users.users.''${cfg.applyPreset.user}.home}/.config/emeet-linux/presets.json"'';
-        description = "JSON file the app writes its presets to.";
-      };
+      presetFile =
+        lib.mkOption {
+          type = lib.types.str;
+          default = "${config.users.users.${cfg.applyPreset.user}.home}/.config/emeet-linux/presets.json";
+          defaultText = lib.literalExpression ''"''${config.users.users.''${cfg.applyPreset.user}.home}/.config/emeet-linux/presets.json"'';
+          description = "JSON file the app writes its presets to.";
+        }
+        // {
+          ui = {
+            displayName = "Preset file";
+            summary = "Where the app keeps its presets";
+            input = "file";
+          };
+        };
     };
   };
 

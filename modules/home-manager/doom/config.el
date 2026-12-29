@@ -149,3 +149,8 @@
 ;;
 ;; You can also try 'gd' (or 'C-c c d') to jump to their definition and see how
 ;; they are implemented.
+
+;; idle motion: the cursor keeps breathing (frogix.look.idleMotion)
+(when (file-exists-p "~/.config/frogix/idle-motion")
+  (setq blink-cursor-blinks 0)
+  (blink-cursor-mode 1))

@@ -6,6 +6,7 @@ result
 
 # agent state
 .pi/
+.perch/
 
 # Python caches
 __pycache__/

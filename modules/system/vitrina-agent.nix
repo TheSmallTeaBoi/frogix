@@ -9,16 +9,25 @@ let
   home = config.home-manager.users.${config.frogix.user};
 in
 {
-  options.frogix."vitrina-agent".enable = lib.mkOption {
-    type = lib.types.bool;
-    default = config.frogix.enable;
-    description = ''
-      ask Bluetooth pairing questions, and Wi-Fi and VPN passwords, in vitrina.
-      Without something to ask, devices that want a code do not pair and
-      vitrina cannot join a secured network it has no password for. Turn it off
-      to use other agents such as blueman or nm-applet. Needs vitrina.
-    '';
-  };
+  options.frogix."vitrina-agent".enable =
+    lib.mkOption {
+      type = lib.types.bool;
+      default = config.frogix.enable;
+      description = ''
+        ask Bluetooth pairing questions, and Wi-Fi and VPN passwords, in vitrina.
+        Without something to ask, devices that want a code do not pair and
+        vitrina cannot join a secured network it has no password for. Turn it off
+        to use other agents such as blueman or nm-applet. Needs vitrina.
+      '';
+    }
+    // {
+      ui = {
+        displayName = "Pairing and Wi-Fi prompts";
+        summary = "Ask in the desktop shell";
+        area = "Desktop shell";
+        category = "Desktop";
+      };
+    };
 
   config = lib.mkIf (cfg.enable && config.frogix.display.enable && home.frogix.vitrina.enable) {
     systemd.user.services.vitrina-agent = {

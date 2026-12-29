@@ -127,6 +127,7 @@
 
     pi.enable = true;
     "bailian-cli".enable = true;
+    perch.enable = true;
     "computer-use-linux".enable = true;
 
     services = {
@@ -182,6 +183,7 @@
           # history/sessions, settings, todos. Wiping it on reboot logs you
           # out of claude and loses session state; the onboarding config in
           # ~/.claude.json is persisted separately in user.files.
+          ".codex" # Codex CLI login, sessions, history and memories
           ".config"
           ".gemini"
           {
@@ -367,6 +369,7 @@
     frogix.sunshine.output = "DP-3";
     frogix.emacs.orgDirectory = "/storage/Personal/Org/";
 
+    frogix.qutebrowser.scrollFactor = 2.0;
     frogix.qutebrowser.hardwareVideo = {
       enable = true;
       blockAv1 = true; # the RTX 2060 has no AV1 decoder
@@ -412,5 +415,109 @@
       # Others
       marketplace = "https://www.facebook.com/marketplace";
     };
+    frogix.vitrina.workspaceIcons = [
+      {
+        icon = "";
+        apps = [
+          "steam_app_*"
+          "gamescope"
+          "*.exe"
+        ];
+      }
+      {
+        icon = "";
+        apps = [
+          "emacs"
+          "code"
+          "codium"
+          "dev.zed.Zed"
+          "jetbrains-*"
+          "title:nvim"
+          "herdr-app"
+        ];
+      }
+      {
+        icon = "";
+        apps = [
+          "vesktop"
+          "discord"
+          "org.telegram.desktop"
+          "signal"
+          "Element"
+          "title:iamb"
+        ];
+      }
+      {
+        icon = "";
+        apps = [
+          "mpv"
+          "vlc"
+          "com.stremio.stremio"
+        ];
+      }
+      {
+        icon = "";
+        apps = [
+          "feishin"
+          "spotify"
+        ];
+      }
+      {
+        icon = "";
+        apps = [
+          "thunderbird"
+          "org.gnome.Geary"
+        ];
+      }
+      {
+        icon = "";
+        apps = [
+          "obsidian"
+          "org.pwmt.zathura"
+          "org.gnome.Evince"
+          "libreoffice-*"
+          "calibre-*"
+        ];
+      }
+      {
+        icon = "";
+        apps = [
+          "org.gnome.Loupe"
+          "gimp"
+          "org.kde.krita"
+          "org.inkscape.Inkscape"
+        ];
+      }
+      {
+        icon = "󰖟";
+        apps = [
+          "org.qutebrowser.qutebrowser"
+          "qute"
+          "firefox"
+          "chromium*"
+          "google-chrome"
+          "librewolf"
+          "zen*"
+        ];
+      }
+      {
+        icon = "";
+        apps = [
+          "kitty"
+          "foot"
+          "Alacritty"
+          "com.mitchellh.ghostty"
+          "org.wezfurlong.wezterm"
+        ];
+      }
+      {
+        icon = "";
+        apps = [
+          "nemo"
+          "org.gnome.Nautilus"
+          "thunar"
+        ];
+      }
+    ];
   };
 }

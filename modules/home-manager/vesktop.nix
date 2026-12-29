@@ -58,25 +58,42 @@ let
 in
 {
   options.frogix."vesktop" = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = "vesktop with hw accel and arRPC";
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = "vesktop with hw accel and arRPC";
+      }
+      // {
+        ui = {
+          displayName = "Vesktop";
+          summary = "Discord client";
+          area = "Chat";
+          category = "Apps";
+        };
+      };
 
-    switcher.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.enable;
-      description = ''
-        Replace Discord's Ctrl+K with the frogix switcher: unread channels
-        grouped by server, your most visited channels, and Tab to browse a server's
-        channels by category. It also fills Discord's home page in place of
-        the friends list (still one click away), with a home button at the
-        left of every channel header. It is a Vencord plugin, so enabling it builds
-        Vencord from source and pins it to the nixpkgs version instead of
-        letting Vesktop download updates.
-      '';
-    };
+    switcher.enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.enable;
+        description = ''
+          Replace Discord's Ctrl+K with the frogix switcher: unread channels
+          grouped by server, your most visited channels, and Tab to browse a server's
+          channels by category. It also fills Discord's home page in place of
+          the friends list (still one click away), with a home button at the
+          left of every channel header. It is a Vencord plugin, so enabling it builds
+          Vencord from source and pins it to the nixpkgs version instead of
+          letting Vesktop download updates. It also carries the small script that
+          curves the joins between chat bubbles of different widths.
+        '';
+      }
+      // {
+        ui = {
+          displayName = "Quick switcher";
+          summary = "Replaces Ctrl+K";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {
@@ -122,6 +139,7 @@ in
           "--vt-radius-card:  20px;"
           "--vt-radius-panel: 28px;"
           "--vt-radius-sm:    14px;"
+          "--vt-beat:         12s;"
           "'Nunito'"
           "'Frogix Bold'"
           "'Maple Mono NF'"
@@ -132,6 +150,7 @@ in
           "--vt-radius-card:  ${px look.radius.card}px;"
           "--vt-radius-panel: ${px look.radius.panel}px;"
           "--vt-radius-sm:    ${px look.radius.control}px;"
+          "--vt-beat:         ${if look.idleMotion && !look.reduceMotion then "12s" else "0s"};"
           "'${look.uiFont}'"
           "'${look.boldFont}'"
           "'${look.monoFont}'"

@@ -27,6 +27,8 @@ Item {
 
         Image {
             anchors.fill: parent
+            // held by ctl, so every face of one lock shows the same moment
+            scale: 1 + 0.07 * face.ctl.drift
             source: face.main && face.ctl.wallpaper ? "file://" + face.ctl.wallpaper : ""
             sourceSize: Qt.size(face.width, face.height)
             fillMode: Image.PreserveAspectCrop
@@ -63,6 +65,18 @@ Item {
                         font.weight: Font.Black
                         font.pixelSize: 172
                         color: digit.index === 2 ? Colors.accent : Colors.fg
+                    }
+
+                    SequentialAnimation {
+                        id: sway
+                        PauseAnimation { duration: digit.index * 110 }
+                        NumberAnimation { target: glyph; property: "y"; to: -10; duration: 450; easing.type: Easing.InOutSine }
+                        NumberAnimation { target: glyph; property: "y"; to: 0; duration: 650; easing.type: Easing.InOutSine }
+                    }
+
+                    Connections {
+                        target: Motion
+                        function onBeat() { if (face.ctl.shown && !hop.running) sway.restart() }
                     }
 
                     SequentialAnimation {

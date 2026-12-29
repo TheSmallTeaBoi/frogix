@@ -1379,6 +1379,31 @@ false
 
 
 
+## frogix.perch.enable
+
+
+
+install the Perch AI terminal agent (` perch `) from its published npm
+tarball (not in nixpkgs, proprietary). sign in with ` perch login `.
+impermanence persists ~/.perch when enabled so the login survives
+reboots
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+
 ## frogix.pi.enable
 
 
@@ -2320,8 +2345,6 @@ false
 
 ## frogix.torbox.mountPoint
 
-
-
 where the webdav remote is mounted
 
 
@@ -2407,6 +2430,8 @@ string
 
 
 ## frogix.updater.enable
+
+
 
 install updates and go back to earlier versions from the Settings app, after asking for the password
 
@@ -3710,7 +3735,7 @@ config.frogix.look.uiFont
 
 
 
-how much space the desktop gives itself: compact keeps the bar, the frame
+how much space the desktop gives itself: compact keeps the bar
 and the gaps thin, roomy makes them larger and easier to hit
 
 
@@ -3751,25 +3776,6 @@ false
 
 
 
-## frogix.look.frame
-
-
-
-thickness of the frame around the main screen
-
-
-
-*Type:*
-unsigned integer, meaning >=0
-
-
-
-*Default:*
-from ` frogix.look.density `
-
-
-
-
 ## frogix.look.gap
 
 
@@ -3785,6 +3791,33 @@ unsigned integer, meaning >=0
 
 *Default:*
 from ` frogix.look.density `
+
+
+
+
+## frogix.look.idleMotion
+
+
+
+Small animations while nothing is happening: a light crossing whatever
+is selected (workspaces, Settings, Discord, GTK lists), a cursor that
+keeps breathing (kitty, Emacs), and a slow drift on the lock and login
+screens. ` reduceMotion ` turns them off too. The Settings switch acts
+on the desktop shell at once; other apps and the login screen follow
+the configuration.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
 
 
 
@@ -4071,10 +4104,11 @@ signed integer
 
 Backend pywal uses to extract dark-mode palettes.
 
-frogix is this repo’s own engine. It takes only the hues from the wallpaper
-and sets lightness itself: the background is equally dark for every
-wallpaper, everything is readable, and the terminal gets 12 different
-colours that match their names, so red is always a red.
+The frogix engine keeps backgrounds dark with a hint of the wallpaper’s
+shadow colour. It samples six colours from the wallpaper and adjusts
+their lightness for contrast. Each colour goes into the closest available
+terminal slot, so a blue wallpaper can give every slot a shade of blue.
+Status indicators keep their usual colours.
 
 The others follow the wallpaper more literally. The k-means ones, such as
 colorz, keep the background near black; wal can turn murky on bright or
@@ -4336,6 +4370,38 @@ boolean
 
 ```nix
 false
+```
+
+
+
+
+## frogix.qutebrowser.scrollFactor
+
+
+
+How far scrolling moves in qutebrowser, as a multiple of normal. niri
+applies it to every wheel and touchpad scroll sent to the window,
+high-resolution wheels included. Needs ` frogix.niri `.
+
+
+
+*Type:*
+integer or floating point number between 0.1 and 10 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+1.0
+```
+
+
+
+*Example:*
+
+```nix
+2.0
 ```
 
 
@@ -4841,7 +4907,8 @@ channels by category. It also fills Discord’s home page in place of
 the friends list (still one click away), with a home button at the
 left of every channel header. It is a Vencord plugin, so enabling it builds
 Vencord from source and pins it to the nixpkgs version instead of
-letting Vesktop download updates.
+letting Vesktop download updates. It also carries the small script that
+curves the joins between chat bubbles of different widths.
 
 
 
@@ -4877,6 +4944,61 @@ boolean
 ```nix
 false
 ```
+
+
+
+
+## frogix.vitrina.workspaceIcons
+
+
+
+the icon a workspace gets on the bar for what is on it: the first entry
+naming one of its windows wins, so their order is their priority.
+workspaces with only other windows get a plain window icon
+
+
+
+*Type:*
+list of (submodule)
+
+
+
+*Default:*
+icons for games, code, chat, video, music, mail, documents, pictures, web, terminals and files
+
+
+
+
+## frogix.vitrina.workspaceIcons.*.apps
+
+
+
+app ids, where * stands for anything, or title:text for a window title containing text
+
+
+
+*Type:*
+list of string
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+
+## frogix.vitrina.workspaceIcons.*.icon
+
+a glyph of Maple Mono NF
+
+
+
+*Type:*
+string
 
 
 
@@ -4981,6 +5103,8 @@ the app frogix installs for it, if that area is enabled
 
 
 ## frogix.xdg.apps.files
+
+
 
 app that opens folders, as the name of its desktop file. null leaves it to other settings
 

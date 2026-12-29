@@ -74,19 +74,28 @@ let
 in
 {
   options.frogix."computer-use-linux" = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = config.frogix.pi.enable;
-      description = ''
-        accessibility plumbing (AT-SPI bus, GTK/Qt bridge env) that
-        @agent-sh/computer-use-linux needs to read this desktop. the binary
-        itself is not installed here: it ships inside the pi package
-        npm:@agent-sh/computer-use-linux (see frogix.pi.settings.packages),
-        which downloads it when pi starts. disabling this makes computer-use's
-        apps/state tools come back empty; changes take effect for new login
-        sessions only (the variables are PAM session variables)
-      '';
-    };
+    enable =
+      lib.mkOption {
+        type = lib.types.bool;
+        default = config.frogix.pi.enable;
+        description = ''
+          accessibility plumbing (AT-SPI bus, GTK/Qt bridge env) that
+          @agent-sh/computer-use-linux needs to read this desktop. the binary
+          itself is not installed here: it ships inside the pi package
+          npm:@agent-sh/computer-use-linux (see frogix.pi.settings.packages),
+          which downloads it when pi starts. disabling this makes computer-use's
+          apps/state tools come back empty; changes take effect for new login
+          sessions only (the variables are PAM session variables)
+        '';
+      }
+      // {
+        ui = {
+          displayName = "Computer use support";
+          summary = "Lets agents read and control the desktop";
+          area = "Agent tools";
+          category = "AI tools";
+        };
+      };
   };
 
   config = lib.mkIf cfg.enable {
