@@ -1700,6 +1700,8 @@ ShellRoot {
 
     function openLauncher(mode) {
         const target = launcherModes.some(m => m.id === mode) ? mode : "apps"
+        if (launcherOpen && launcherScreen && !Quickshell.screens.includes(launcherScreen))
+            launcherFinishClose()
         if (launcherOpen) {
             if (launcherClosing) {
                 /* mid-close-animation: the toggle acts as a cancel */
@@ -8690,125 +8692,136 @@ ShellRoot {
     }
 
     /* Like the hotkey overlay, keep the surface ready and release both input
-       regions when closed. Remapping it would rebuild the scene graph. */
-    PanelWindow {
-        id: launcherWin
-        readonly property bool opened: shell.launcherOpen && shell.launcherScreen !== null
-        readonly property int dropY: Bar.floating || screen === shell.mainScreen ? Bar.top : 0
-        screen: shell.launcherScreen || shell.mainScreen || null
-        anchors {
-            top: true
-            bottom: true
-            left: true
-            right: true
-        }
-        exclusiveZone: -1
-        color: "transparent"
-        WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-        mask: Region {
-            item: launcherWin.opened ? outsideArea : null
+       regions when closed. Wrapping it in Variants lets Quickshell recreate the
+       layer surface after a monitor disconnects and reconnects. */
+    Variants {
+        model: {
+            const target = Quickshell.screens.includes(shell.launcherScreen)
+                ? shell.launcherScreen
+                : shell.mainScreen
+            return target ? [target] : []
         }
 
-        /* click anywhere outside the panel to dismiss */
-        MouseArea {
-            id: outsideArea
-            anchors.fill: parent
-            onClicked: shell.closeLauncher()
-        }
+        PanelWindow {
+            id: launcherWin
+            required property var modelData
+            readonly property bool opened: shell.launcherOpen && shell.launcherScreen === modelData
+            readonly property int dropY: Bar.floating || screen === shell.mainScreen ? Bar.top : 0
+            screen: modelData
+            anchors {
+                top: true
+                bottom: true
+                left: true
+                right: true
+            }
+            exclusiveZone: -1
+            color: "transparent"
+            WlrLayershell.layer: WlrLayer.Overlay
+            WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+            mask: Region {
+                item: launcherWin.opened ? outsideArea : null
+            }
 
-        Item {
-            /* keeps the shadow off the bar */
-            y: launcherWin.dropY
-            width: parent.width
-            height: parent.height - y
-            clip: true
+            /* click anywhere outside the panel to dismiss */
+            MouseArea {
+                id: outsideArea
+                anchors.fill: parent
+                onClicked: shell.closeLauncher()
+            }
 
-            RectangularShadow {
-                x: launcherPanel.x
-                width: launcherPanel.width
-                height: launcherPanel.height
-                radius: launcherPanel.radius
-                offset.y: 10
-                blur: 44
-                color: "#80000000"
-                opacity: launcherPanel.shown ? 1 : 0
-                visible: opacity > 0.01
+            Item {
+                /* keeps the shadow off the bar */
+                y: launcherWin.dropY
+                width: parent.width
+                height: parent.height - y
+                clip: true
 
-                Behavior on opacity {
-                    id: shadowFade
-                    NumberAnimation { duration: shadowFade.targetValue > 0 ? Motion.panel : Motion.launcherClose }
+                RectangularShadow {
+                    x: launcherPanel.x
+                    width: launcherPanel.width
+                    height: launcherPanel.height
+                    radius: launcherPanel.radius
+                    offset.y: 10
+                    blur: 44
+                    color: "#80000000"
+                    opacity: launcherPanel.shown ? 1 : 0
+                    visible: opacity > 0.01
+
+                    Behavior on opacity {
+                        id: shadowFade
+                        NumberAnimation { duration: shadowFade.targetValue > 0 ? Motion.panel : Motion.launcherClose }
+                    }
                 }
             }
-        }
 
-        Rectangle {
-            id: launcherPanel
-            readonly property bool shown: launcherWin.opened && !shell.launcherClosing
-            readonly property int openWidth: 740
-            /* 160px header/margins + 6 * 60px rows - 3px trailing spacing = 517px
-               so 6 complete rows fit cleanly with zero sliced text at the bottom edge */
-            readonly property int openHeight: Math.min(517, launcherWin.height - 100)
+            Rectangle {
+                id: launcherPanel
+                readonly property bool shown: launcherWin.opened && !shell.launcherClosing
+                readonly property int openWidth: 740
+                /* 160px header/margins + 6 * 60px rows - 3px trailing spacing = 517px
+                   so 6 complete rows fit cleanly with zero sliced text at the bottom edge */
+                readonly property int openHeight: Math.min(517, launcherWin.height - 100)
 
-            x: (launcherWin.width - launcherPanel.width) / 2
-            y: launcherWin.dropY
-            width: shown ? openWidth : (Bar.floating ? Bar.pillWidth : openWidth * 0.8)
-            height: shown ? openHeight : Bar.shutHeight
-            // shut it covers the clock pill, so it fades to hand it back
-            opacity: !Bar.floating || shown ? 1 : 0
-            Behavior on opacity {
-                id: panelFade
-                NumberAnimation { duration: panelFade.targetValue > 0 ? Motion.launcherSearch : Motion.launcherClose; easing.type: Easing.InCubic }
+                x: (launcherWin.width - launcherPanel.width) / 2
+                y: launcherWin.dropY
+                width: shown ? openWidth : (Bar.floating ? Bar.pillWidth : openWidth * 0.8)
+                height: shown ? openHeight : Bar.shutHeight
+                // shut it covers the clock pill, so it fades to hand it back
+                opacity: !Bar.floating || shown ? 1 : 0
+                Behavior on opacity {
+                    id: panelFade
+                    NumberAnimation { duration: panelFade.targetValue > 0 ? Motion.launcherSearch : Motion.launcherClose; easing.type: Easing.InCubic }
+                }
+                radius: Math.min(Colors.panelRadius, height / 2)
+                topLeftRadius: Bar.floating ? radius : 0
+                topRightRadius: Bar.floating ? radius : 0
+                visible: height > 0.5 && opacity > 0.01
+                color: Colors.bg
+                border.width: 1
+                border.color: Colors.hairline
+                clip: true
+
+                Behavior on width {
+                    id: panelWidth
+                    NumberAnimation { duration: panelWidth.targetValue === launcherPanel.openWidth ? Motion.launcherSearch : Motion.launcherClose; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
+                }
+
+                Behavior on height {
+                    id: panelHeight
+                    NumberAnimation { duration: panelHeight.targetValue > Bar.shutHeight ? Motion.panel : Motion.launcherClose; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
+                }
+
+                /* swallow clicks inside the panel so they don't fall
+                   through to the dismiss handler */
+                MouseArea {
+                    anchors.fill: parent
+                }
+
+                Launcher {
+                    /* keep the content at its open size and screen-centred
+                       while the panel animates, so it is masked rather than
+                       reflowed into a scrambled pile during the close */
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 0
+                    width: launcherPanel.openWidth
+                    height: launcherPanel.openHeight
+                    host: shell
+                    shown: launcherPanel.shown
+                }
             }
-            radius: Math.min(Colors.panelRadius, height / 2)
-            topLeftRadius: Bar.floating ? radius : 0
-            topRightRadius: Bar.floating ? radius : 0
-            visible: height > 0.5 && opacity > 0.01
-            color: Colors.bg
-            border.width: 1
-            border.color: Colors.hairline
-            clip: true
 
-            Behavior on width {
-                id: panelWidth
-                NumberAnimation { duration: panelWidth.targetValue === launcherPanel.openWidth ? Motion.launcherSearch : Motion.launcherClose; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
+            Fillet {
+                anchors.right: launcherPanel.left
+                y: launcherWin.dropY
+                size: Bar.floating ? 0 : Math.min(Colors.panelRadius, launcherPanel.height)
             }
 
-            Behavior on height {
-                id: panelHeight
-                NumberAnimation { duration: panelHeight.targetValue > Bar.shutHeight ? Motion.panel : Motion.launcherClose; easing.type: Easing.BezierSpline; easing.bezierCurve: Motion.glide }
+            Fillet {
+                atLeft: true
+                anchors.left: launcherPanel.right
+                y: launcherWin.dropY
+                size: Bar.floating ? 0 : Math.min(Colors.panelRadius, launcherPanel.height)
             }
-
-            /* swallow clicks inside the panel so they don't fall
-               through to the dismiss handler */
-            MouseArea {
-                anchors.fill: parent
-            }
-
-            Launcher {
-                /* keep the content at its open size and screen-centred
-                   while the panel animates, so it is masked rather than
-                   reflowed into a scrambled pile during the close */
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: 0
-                width: launcherPanel.openWidth
-                height: launcherPanel.openHeight
-                host: shell
-                shown: launcherPanel.shown
-            }
-        }
-
-        Fillet {
-            anchors.right: launcherPanel.left
-            y: launcherWin.dropY
-            size: Bar.floating ? 0 : Math.min(Colors.panelRadius, launcherPanel.height)
-        }
-
-        Fillet {
-            atLeft: true
-            anchors.left: launcherPanel.right
-            y: launcherWin.dropY
-            size: Bar.floating ? 0 : Math.min(Colors.panelRadius, launcherPanel.height)
         }
     }
 }

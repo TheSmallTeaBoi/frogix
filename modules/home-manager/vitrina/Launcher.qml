@@ -54,6 +54,14 @@ Item {
         onActivated: root.host.launcherMove(-1)
     }
 
+    Component.onCompleted: {
+        if (root.host.launcherOpen) {
+            root.syncInput()
+            root.focusInput()
+            resultList.positionViewAtBeginning()
+        }
+    }
+
     Connections {
         target: root.host
 

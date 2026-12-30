@@ -11,7 +11,7 @@ const cl = classNameFactory("vc-fsw-");
 const SYMBOL: Record<Kind, string> = { dm: "@", text: "#", voice: "🔊", thread: "↳", guild: "", action: "⌘" };
 
 /** undefined: everything, null: DMs, string: one server */
-type Scope = { guildId: string | null; name: string; } | undefined;
+export type Scope = { guildId: string | null; name: string; } | undefined;
 
 function Icon({ src, name }: { src?: string; name: string; }) {
     return src
@@ -77,11 +77,13 @@ interface Props {
     onClose?(): void;
     /** Set when it fills the home page instead of floating over the chat */
     page?: { requests: number; openFriends(): void; };
+    /** Start already scoped to a server or DMs */
+    initialScope?: Scope;
 }
 
-export function Switcher({ onClose, page }: Props) {
+export function Switcher({ onClose, page, initialScope }: Props) {
     const [query, setQuery] = useState("");
-    const [scope, setScope] = useState<Scope>();
+    const [scope, setScope] = useState<Scope>(initialScope);
     const [selectedKey, setSelectedKey] = useState<string>();
     const input = useRef<HTMLInputElement>(null);
     const results = useRef<HTMLDivElement>(null);

@@ -15,7 +15,7 @@ import "./style.css";
 import * as DataStore from "@api/DataStore";
 import ErrorBoundary from "@components/ErrorBoundary";
 import definePlugin from "@utils/types";
-import { closeModal, GuildReadStateStore, MessageStore, openModal, SelectedGuildStore, UserStore } from "@webpack/common";
+import { closeModal, GuildReadStateStore, GuildStore, MessageStore, openModal, SelectedGuildStore, UserStore } from "@webpack/common";
 
 import { Home, HomeButton } from "./Home";
 import { startJoins, stopJoins } from "./joins";
@@ -46,10 +46,22 @@ const SafeSwitcher = ErrorBoundary.wrap(Switcher);
 const SafeHomeButton = ErrorBoundary.wrap(HomeButton, { noop: true });
 
 function onKeyDown(e: KeyboardEvent) {
-    if (e.key.toLowerCase() !== "k" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
-    // Runs in the capture phase on window, so Discord's own Ctrl+K never fires
+    const key = e.key.toLowerCase();
+    if ((key !== "k" && key !== "t") || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+    // Runs in the capture phase on window, so Discord's own Ctrl+K / Ctrl+T never fires
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (key === "t") {
+        const guildId = SelectedGuildStore.getGuildId();
+        const guild = guildId ? GuildStore.getGuild(guildId) : undefined;
+        if (!guild) return;
+        if (modalKey) return close();
+        modalKey = openModal(
+            () => <SafeSwitcher onClose={close} initialScope={{ guildId: guild.id, name: guild.name }} />,
+            { onCloseCallback: () => modalKey = undefined }
+        );
+        return;
+    }
     if (modalKey) return close();
     // The home page already is the switcher
     const homeInput = document.querySelector<HTMLInputElement>(".vc-fsw-page .vc-fsw-input");

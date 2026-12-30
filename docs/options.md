@@ -4902,7 +4902,8 @@ false
 
 
 
-Replace Discord’s Ctrl+K with the frogix switcher: unread channels
+Replace Discord’s Ctrl+K with the frogix switcher (and Ctrl+T with the
+current server’s channel view, disabled outside servers): unread channels
 grouped by server, your most visited channels, and Tab to browse a server’s
 channels by category. It also fills Discord’s home page in place of
 the friends list (still one click away), with a home button at the

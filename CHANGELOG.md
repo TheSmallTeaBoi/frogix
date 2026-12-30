@@ -3,6 +3,18 @@
 User-facing changes, new modules, option renames, and breaking changes.
 Newest entries first.
 
+## 2026-12-30 — Vitrina launcher survives monitor disconnects
+
+- The Vitrina launcher now recreates its Wayland layer surface after a monitor
+  disconnects and reconnects (such as power-cycling a display after idle),
+  instead of staying unmapped until Vitrina is restarted.
+
+## 2026-12-29 — Ctrl+T opens the current server in Vesktop's switcher
+
+- Pressing `Ctrl+T` in Vesktop now opens the frogix quick switcher directly in
+  the current server's channel view, and is disabled when you are not in a
+  server.
+
 ## 2026-12-29 — qutebrowser matches Vitrina
 
 - Tabs are now rounded pills on a sunken bar, with a solid accent pill that
