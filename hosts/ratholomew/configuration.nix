@@ -519,5 +519,6 @@
         ];
       }
     ];
+    frogix.look.density = "compact";
   };
 }
